@@ -408,7 +408,13 @@ class HourlyHistoryQueryTest(unittest.TestCase):
                 bucket = self.bucket(self.request(end=START + 24 * HOUR, period="day"))
                 self.assertIsNone(bucket["value"])
                 self.assertEqual(bucket["eligible_intervals"], [])
-        self.assertEqual(bucket["legacy_reason"], "legacy_calendar_mismatch")
+                calendar_changed = changes.keys() & {"calendar_verified", "timezone"}
+                self.assertEqual(
+                    bucket["legacy_reason"],
+                    "legacy_calendar_mismatch"
+                    if calendar_changed
+                    else "legacy_day_not_eligible",
+                )
 
     def test_missing_legacy_adoption_evidence_is_not_treated_as_false(self):
         evidence = self.legacy()

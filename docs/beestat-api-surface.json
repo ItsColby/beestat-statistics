@@ -43,9 +43,9 @@
   ],
   "schema_version": 1,
   "snapshot": {
-    "captured_at": "2026-10-23T08:03:11.650409+00:00",
-    "commit_date": "2026-10-23T03:26:33Z",
-    "commit_sha": "53b9464256017bbb9bd39144c723bcb6261edd7a"
+    "captured_at": "2026-12-01T16:43:25.218326+00:00",
+    "commit_date": "2026-11-24T13:43:55Z",
+    "commit_sha": "116d96ee3409e0be3e84eb9d16a3e25b80378ea3"
   },
   "source": {
     "api_docs_url": "https://api.beestat.io/doc",
@@ -79,7 +79,7 @@
       "exposed": null
     },
     "api/ecobee_thermostat.php": {
-      "blob_sha": "7c365a8ef5655a0c04e179485642548ebe709961",
+      "blob_sha": "c478b507892d873cf3e947b8831c76c915fce2e0",
       "checks": {},
       "exposed": {
         "private": [
@@ -97,7 +97,7 @@
       "exposed": null
     },
     "api/runtime.php": {
-      "blob_sha": "11451607123c946ac2ddea10d2c4c84aaba0bbe4",
+      "blob_sha": "d57812e52ba1506ebbc625e5507f43cc2ca1bb39",
       "checks": {},
       "exposed": {
         "private": [
@@ -162,7 +162,7 @@
       }
     },
     "api/thermostat.php": {
-      "blob_sha": "a8d0faab312dbe6a3bdcff89f2c7c039b0ad9002",
+      "blob_sha": "7d2b5bdd81460bfe8401d5b996e0899e82b72d1f",
       "checks": {},
       "exposed": {
         "private": [

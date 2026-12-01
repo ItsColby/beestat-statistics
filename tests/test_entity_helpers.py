@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from unittest.mock import patch
 
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.typing import UNDEFINED
 
 from custom_components.beestat_statistics import config_model, entity
 
@@ -33,6 +34,12 @@ class FakeCoordinator:
     def async_add_listener(self, listener):
         self.listeners.append(listener)
         return lambda: None
+
+
+def _device_field(info, key):
+    """Read a DeviceInfo field whether Core exposes a TypedDict or a dataclass."""
+    value = info.get(key) if isinstance(info, dict) else getattr(info, key, None)
+    return None if value is UNDEFINED else value
 
 
 class EntityHelpersTest(unittest.TestCase):
@@ -89,15 +96,15 @@ class EntityHelpersTest(unittest.TestCase):
         thermostat_info = self.entity.thermostat_device_info(thermostat)
         sensor_info = self.entity.room_sensor_device_info(sensor)
         self.assertEqual(
-            thermostat_info["identifiers"],
+            _device_field(thermostat_info, "identifiers"),
             {("beestat_statistics", "thermostat_1")},
         )
         self.assertEqual(
-            sensor_info["identifiers"],
+            _device_field(sensor_info, "identifiers"),
             {("beestat_statistics", "sensor_2")},
         )
-        self.assertNotIn("via_device", thermostat_info)
-        self.assertNotIn("via_device", sensor_info)
+        self.assertIsNone(_device_field(thermostat_info, "via_device"))
+        self.assertIsNone(_device_field(sensor_info, "via_device"))
 
     def test_homekit_devices_link_without_cross_integration_device_info(self) -> None:
         thermostat = self.config_model.ConfiguredThermostat(

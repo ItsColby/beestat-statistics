@@ -17,6 +17,7 @@ blueprint:
       selector:
         entity:
           filter:
+            integration: beestat_statistics
             domain: sensor
             device_class: duration
     threshold_days:

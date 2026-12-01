@@ -118,8 +118,6 @@ class ImportResult:
     cumulative_seed_count: int
     legacy_imported_series: int = 0
     legacy_imported_rows: int = 0
-    hourly_imported_series: int | None = 0
-    hourly_imported_rows: int | None = 0
     hourly_blocked_reason: str | None = None
     coverage_incomplete: bool = False
 
@@ -171,8 +169,6 @@ def _combined_import_result(
         cumulative_seed_count=legacy.cumulative_seed_count if legacy else 0,
         legacy_imported_series=legacy.imported_series if legacy else 0,
         legacy_imported_rows=legacy.imported_rows if legacy else 0,
-        hourly_imported_series=None if hourly_blocked_reason else 0,
-        hourly_imported_rows=None if hourly_blocked_reason else 0,
         hourly_blocked_reason=hourly_blocked_reason,
         coverage_incomplete=bool(hourly_blocked_reason)
         or any(result.coverage_incomplete for result in parts),

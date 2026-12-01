@@ -298,6 +298,27 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
             translations["options"]["abort"]["no_automatic_mappings"].strip()
         )
 
+    def test_config_flow_abort_reasons_are_translated(self) -> None:
+        """Every abort reason the flow or Core raises has its own string."""
+
+        source = (
+            ROOT / "custom_components/beestat_statistics/config_flow.py"
+        ).read_text(encoding="utf-8")
+        manifest = _json_file("custom_components/beestat_statistics/manifest.json")
+        reasons = set(re.findall(r"async_abort\(\s*reason=\"([a-z_]+)\"", source))
+        if "_abort_if_unique_id_mismatch" in source:
+            reasons.add("unique_id_mismatch")
+        if manifest.get("single_config_entry"):
+            reasons.add("single_instance_allowed")
+        translations = _json_file(
+            "custom_components/beestat_statistics/translations/en.json"
+        )
+        known = set(translations["config"]["abort"]) | set(
+            translations["options"]["abort"]
+        )
+        self.assertGreaterEqual(len(reasons), 3)
+        self.assertEqual(reasons - known, set())
+
 
 def _is_logger_call(node: ast.AST) -> bool:
     return (

@@ -47,6 +47,7 @@ from tests.hourly_history_support import (
     _objects,
     _provider,
 )
+from tests.real_time_wait import wait_for_event
 
 _FENCE = canonical_json({"kind": "history_invalidated_root", "token": "0" * 64})
 
@@ -135,7 +136,7 @@ async def test_backup_pause_waits_for_a_running_sweep_and_blocks_new_ones(
 
     def slow(*args):
         started.set()
-        release.wait(5)
+        wait_for_event(release, 5)
         return original(*args)
 
     keep = {"proof": set(), "operation": set()}
@@ -172,7 +173,7 @@ async def test_replaced_writer_waits_for_and_closes_a_running_sweep(
 
     def slow(*args):
         started.set()
-        release.wait(5)
+        wait_for_event(release, 5)
         return original(*args)
 
     keep = {"proof": set(), "operation": set()}

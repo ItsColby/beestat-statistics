@@ -21,6 +21,7 @@ from .const import (
     STATISTIC_SOURCE,
 )
 from .hourly_history_contract import METHOD_VERSION, quantity_id, unmapped_sensor
+from .hourly_import_core import HourlyImportError
 from .hourly_statistics import HourlyBucket, HourlySeries
 
 _V3_SUFFIX = "_hourly_v3"
@@ -85,7 +86,7 @@ def build_history_series(
             continue
         physical_id = quantity_id(resource)
         if physical_id in used:
-            raise ValueError("history_quantity_identity_ambiguous")
+            raise HourlyImportError("history_quantity_identity_ambiguous")
         used.add(physical_id)
         _check_parent(resource, parents)
         descriptor, metadata, factor = _descriptor(item, resource)
@@ -94,11 +95,11 @@ def build_history_series(
             metadata["statistic_id"] = descriptor["statistic_id"]
         native_id = descriptor["statistic_id"]
         if native_id in owners and owners[native_id] != physical_id:
-            raise ValueError("history_statistic_identity_collision")
+            raise HourlyImportError("history_statistic_identity_collision")
         owners[native_id] = physical_id
         for alias in descriptor["legacy_statistic_ids"]:
             if alias in aliases and aliases[alias] != physical_id:
-                raise ValueError("history_legacy_identity_collision")
+                raise HourlyImportError("history_legacy_identity_collision")
             aliases[alias] = physical_id
         blocked = item.blocked_reason
         if blocked:
@@ -129,7 +130,7 @@ def _daily_only(
     # Saved ownership cannot be erased by unbinding or reusing its alias.
     _check_parent(resource, parents)
     if item.statistic_id.removesuffix(HOURLY_V2_SUFFIX) in aliases:
-        raise ValueError("history_legacy_identity_collision")
+        raise HourlyImportError("history_legacy_identity_collision")
     return True
 
 
@@ -138,7 +139,7 @@ def _check_parent(resource: Mapping[str, Any], parents: dict[int, int]) -> None:
     if sensor is not None:
         thermostat = resource["thermostat_id"]
         if sensor in parents and parents[sensor] != thermostat:
-            raise ValueError("history_sensor_parent_changed")
+            raise HourlyImportError("history_sensor_parent_changed")
         parents[sensor] = thermostat
 
 
@@ -148,10 +149,10 @@ def _descriptor(
     base = item.statistic_id
     quantity = resource["quantity"]
     if _STATISTIC_ID.fullmatch(base) is None or not base.endswith(HOURLY_V2_SUFFIX):
-        raise ValueError("history_source_statistic_identity_invalid")
+        raise HourlyImportError("history_source_statistic_identity_invalid")
     if not base.endswith(f"_{quantity}{HOURLY_V2_SUFFIX}"):
         # Configured sensors use their actual field as the suffix as well.
-        raise ValueError("history_source_quantity_mismatch")
+        raise HourlyImportError("history_source_quantity_mismatch")
     metadata = {
         **item.metadata,
         "source": STATISTIC_SOURCE,
@@ -174,7 +175,7 @@ def _descriptor(
             str(item.metadata["name"]).removesuffix(" Hourly") + " Hourly Departure"
         )
     if bool(item.metadata.get("has_sum")) != (factor is not None):
-        raise ValueError("history_source_representation_mismatch")
+        raise HourlyImportError("history_source_representation_mismatch")
     native = _native_statistic_id(base, kind)
     metadata["statistic_id"] = native
     descriptor = {
@@ -218,9 +219,9 @@ def _saved_bindings(saved: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any
     parents: dict[int, int] = {}
     for key, descriptor in saved.items():
         if not isinstance(descriptor, dict) or quantity_id(descriptor) != key:
-            raise ValueError("history_saved_identity_invalid")
+            raise HourlyImportError("history_saved_identity_invalid")
         if descriptor.get("quantity_id") != key:
-            raise ValueError("history_saved_identity_invalid")
+            raise HourlyImportError("history_saved_identity_invalid")
         _check_parent(descriptor, parents)
         native = descriptor.get("statistic_id")
         if (
@@ -228,9 +229,9 @@ def _saved_bindings(saved: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any
             or _STATISTIC_ID.fullmatch(native) is None
             or not native.endswith(_V3_SUFFIX)
         ):
-            raise ValueError("history_saved_statistic_identity_invalid")
+            raise HourlyImportError("history_saved_statistic_identity_invalid")
         if native in native_owners:
-            raise ValueError("history_statistic_identity_collision")
+            raise HourlyImportError("history_statistic_identity_collision")
         native_owners.add(native)
         aliases = descriptor.get("legacy_statistic_ids")
         if (
@@ -243,9 +244,9 @@ def _saved_bindings(saved: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any
                 for alias in aliases
             )
         ):
-            raise ValueError("history_saved_legacy_identity_invalid")
+            raise HourlyImportError("history_saved_legacy_identity_invalid")
         if alias_owners.intersection(aliases):
-            raise ValueError("history_legacy_identity_collision")
+            raise HourlyImportError("history_legacy_identity_collision")
         alias_owners.update(aliases)
         result[key] = deepcopy(descriptor)
     return result
@@ -262,14 +263,14 @@ def _bind_saved(current: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any
         "method_version",
     ):
         if saved.get(field) != current[field]:
-            raise ValueError("history_saved_quantity_contract_changed")
+            raise HourlyImportError("history_saved_quantity_contract_changed")
     old_representation = saved.get("representation")
     if not isinstance(old_representation, dict) or any(
         old_representation.get(key) != value
         for key, value in current["representation"].items()
         if key != "v2_statistic_id"
     ):
-        raise ValueError("history_saved_representation_changed")
+        raise HourlyImportError("history_saved_representation_changed")
     old_v2 = old_representation.get("v2_statistic_id")
     if (
         not isinstance(old_v2, str)
@@ -278,7 +279,7 @@ def _bind_saved(current: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any
         or old_v2.removesuffix(HOURLY_V2_SUFFIX) not in saved["legacy_statistic_ids"]
         or saved["statistic_id"] != _native_statistic_id(old_v2, current["kind"])
     ):
-        raise ValueError("history_saved_representation_changed")
+        raise HourlyImportError("history_saved_representation_changed")
     return {
         **current,
         "statistic_id": saved["statistic_id"],

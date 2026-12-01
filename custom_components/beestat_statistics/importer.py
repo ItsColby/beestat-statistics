@@ -598,8 +598,6 @@ class BeestatStatisticsImporter:
             writer_result={
                 "legacy_imported_series": result.legacy_imported_series,
                 "legacy_imported_rows": result.legacy_imported_rows,
-                "hourly_imported_series": result.hourly_imported_series,
-                "hourly_imported_rows": result.hourly_imported_rows,
                 "hourly_blocked_reason": result.hourly_blocked_reason,
             },
         )

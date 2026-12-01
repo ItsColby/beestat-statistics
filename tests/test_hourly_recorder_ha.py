@@ -30,6 +30,7 @@ from custom_components.beestat_statistics.hourly_rows import (
     HourlyStatisticRow,
 )
 from tests.hourly_support import RECORDER_NOW, hourly_metadata, known_beestat_ids
+from tests.real_time_wait import wait_for_event, wait_within
 
 pytestmark = pytest.mark.usefixtures("started_recorder")
 
@@ -201,8 +202,7 @@ async def test_cancelled_wait_requires_native_reconciliation_before_stable_repla
     class GateRecorderTask(RecorderTask):
         def run(self, instance):
             instance.hass.loop.call_soon_threadsafe(paused.set)
-            if not release.wait(timeout=10):
-                raise TimeoutError("Recorder contract gate was not released")
+            wait_for_event(release, 10)
 
     async def submit_and_wait():
         async_add_external_statistics(
@@ -213,9 +213,9 @@ async def test_cancelled_wait_requires_native_reconciliation_before_stable_repla
 
     recorder.queue_task(GateRecorderTask())
     try:
-        await asyncio.wait_for(paused.wait(), timeout=5)
+        await wait_within(paused.wait(), timeout=5)
         writer = asyncio.create_task(submit_and_wait())
-        await asyncio.wait_for(submitted.wait(), timeout=5)
+        await wait_within(submitted.wait(), timeout=5)
         assert not writer.done()
         assert await _read(hass, {RUNTIME_ID}, drain=False) == {}
         writer.cancel()
@@ -334,7 +334,11 @@ async def test_temperature_departure_uses_delta_conversion_and_native_mean_only_
     [
         (START, START, "invalid_snapshot_range"),
         (START, START - HOUR, "invalid_snapshot_range"),
-        (START, START + 745 * HOUR, "invalid_snapshot_range"),
+        (
+            START,
+            START + (MAX_BOUNDED_SNAPSHOT_HOURS + 1) * HOUR,
+            "invalid_snapshot_range",
+        ),
         (START + timedelta(minutes=1), START + HOUR, "invalid_statistic_timestamp"),
         (START, START + HOUR + timedelta(minutes=1), "invalid_statistic_timestamp"),
         (START.replace(tzinfo=None), START + HOUR, "invalid_statistic_timestamp"),
@@ -400,12 +404,11 @@ async def test_cancelled_snapshot_does_not_cancel_queued_effect_or_replacement_f
     class GateRecorderTask(RecorderTask):
         def run(self, instance):
             instance.hass.loop.call_soon_threadsafe(paused.set)
-            if not release.wait(timeout=10):
-                raise TimeoutError("Hourly writer gate was not released")
+            wait_for_event(release, 10)
 
     get_instance(hass).queue_task(GateRecorderTask())
     try:
-        await asyncio.wait_for(paused.wait(), timeout=5)
+        await wait_within(paused.wait(), timeout=5)
         adapter.submit(
             _rate_metadata(),
             (HourlyStatisticRow(START, mean=25),),

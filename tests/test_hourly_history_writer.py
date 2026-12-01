@@ -40,6 +40,7 @@ from tests import history_contract as contract
 from tests.history_support import Recorder as FixtureRecorder
 from tests.history_support import Store as FixtureStore
 from tests.history_support import identity, source
+from tests.real_time_wait import wait_within
 
 HOUR = timedelta(hours=1)
 START = datetime(2026, 1, 31, 23, tzinfo=UTC)
@@ -789,7 +790,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         self.store.gate = asyncio.Event()
         self.store.gate_call = self.store.calls + 1
         task = self.create_task(self.writer.async_advance_history(context=self.context))
-        await asyncio.wait_for(self.store.gate_entered.wait(), 3)
+        await wait_within(self.store.gate_entered.wait(), 3)
         self.assertIsNotNone(self.writer._state["pending"])
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
@@ -1124,7 +1125,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             cold.async_check_history_material(material, context=self.context)
         )
         try:
-            await asyncio.wait_for(reached.wait(), 3)
+            await wait_within(reached.wait(), 3)
             await self.writer._invalidate_history_root(root_before["token"])
             self.assertFalse(self.writer.has_pending_store_save())
             self.assertEqual(self.store.value, root_before)
@@ -1133,7 +1134,21 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         finally:
             release.set()
         with self.assertRaisesRegex(core.HourlyImportError, "root_changed"):
-            await asyncio.wait_for(task, 3)
+            await wait_within(task, 3)
+
+    async def test_plan_blocks_with_the_reason_when_saved_descriptor_drifted(self):
+        await self.accept()
+        await self.complete()
+        request = await self.request(
+            operation_id="after-drift",
+            expected_revision=self.writer._state["revision"],
+        )
+        with unittest.mock.patch.object(representation, "METHOD_VERSION", "drifted"):
+            plan = await self.writer.async_plan_history(request, context=self.context)
+        self.assertEqual(plan["status"], "blocked", plan)
+        self.assertEqual(
+            plan["blocking_reasons"], ["history_saved_quantity_contract_changed"]
+        )
 
     async def test_initial_native_identity_collision_blocks_without_saves(self):
         self.recorder.metadata[NATIVE] = {"statistic_id": NATIVE}
@@ -1346,7 +1361,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         self.store.async_write_object = gated
         token = self.store.value["token"]
         task = self.create_task(self.writer._invalidate_history_root(token))
-        await asyncio.wait_for(entered.wait(), 3)
+        await wait_within(entered.wait(), 3)
         self.assertEqual(self.writer.history_status()["status"], "blocked")
         request = {
             "quantity_ids": [KEY],

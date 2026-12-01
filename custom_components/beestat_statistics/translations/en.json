@@ -266,7 +266,9 @@
       "account_identity_unavailable": "The connection could not be saved because Beestat returned no usable thermostat identity.",
       "configuration_changed": "The saved configuration changed while this form was open. Reopen the form to review the current settings.",
       "reauth_successful": "Beestat authentication updated.",
-      "reconfigure_successful": "Beestat connection updated."
+      "reconfigure_successful": "Beestat connection updated.",
+      "single_instance_allowed": "Beestat Statistics is already configured. Only one connection is supported.",
+      "unique_id_mismatch": "This Beestat account does not match the one this connection was set up with."
     }
   },
   "exceptions": {

@@ -2800,9 +2800,14 @@ def _runtime_data(
                 thermostat_rows=tuple(thermostat_rows or ()),
                 sensor_rows=tuple(sensor_rows or ()),
                 thermostats={},
+                thermostat_settings={},
                 projected_at=datetime.now(UTC),
             ),
-        )
+        ),
+        importer=types.SimpleNamespace(
+            hourly=types.SimpleNamespace(status=dict),
+            history_configuration=dict,
+        ),
     )
 
 

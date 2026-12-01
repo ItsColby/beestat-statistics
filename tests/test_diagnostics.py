@@ -69,6 +69,9 @@ class DiagnosticsTest(unittest.TestCase):
                 "last_import_summary_fallback_reason",
                 "last_import_cumulative_seed_count",
                 "last_import_writers",
+                "last_import_hourly_coverage_incomplete",
+                "hourly_history_status",
+                "hourly_history_revision",
                 "last_filter_alert_dismiss_attempt_at",
                 "last_filter_alert_dismiss_thermostat_id",
                 "last_filter_alert_dismiss_matched",
@@ -199,9 +202,11 @@ class DiagnosticsTest(unittest.TestCase):
                 last_import_cumulative_seed_count=5,
                 last_import_writers={
                     "legacy_imported_rows": 2,
-                    "hourly_imported_rows": 0,
                     "hourly_blocked_reason": "secret-key",
                 },
+                last_import_hourly_coverage_incomplete=True,
+                hourly_history_status="blocked",
+                hourly_history_revision=3,
                 last_filter_alert_dismiss_attempt_at=None,
                 last_filter_alert_dismiss_thermostat_id=1001,
                 last_filter_alert_dismiss_matched=1,
@@ -289,6 +294,14 @@ class DiagnosticsTest(unittest.TestCase):
                     "end": "2026-07-02 00:00:00",
                 }
             ],
+        )
+        self.assertEqual(
+            (
+                result["coordinator"]["last_import_hourly_coverage_incomplete"],
+                result["coordinator"]["hourly_history_status"],
+                result["coordinator"]["hourly_history_revision"],
+            ),
+            (True, "blocked", 3),
         )
         self.assertNotIn("secret-key", text)
         self.assertNotIn("fingerprint-secret", text)

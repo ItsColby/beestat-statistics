@@ -147,7 +147,7 @@ remain provisional. Pending corrections suppress affected values until verified.
 | Runtime summary latest date / lag / stale | Age of daily summary coverage. |
 | Cloud data end / lag / stale | Age of the source's data horizon, independent of a successful request. |
 | Status / sync timestamps | Acquisition and import health. |
-| Import partial / skipped windows | Whether source windows were omitted or selected hourly coverage is incomplete; skipped-window counts describe acquisition gaps. Import partial's `last_import_hourly_coverage_incomplete` and `last_import_hourly_blocked_reason` attributes identify an hourly cause when no window was skipped. Writer counts distinguish continuing daily imports from hourly work, and `hourly_blocked_reason` identifies a held hourly pass. Null hourly counts mean its effects could not be confirmed. |
+| Import partial / skipped windows | Whether source windows were omitted or selected hourly coverage is incomplete; skipped-window counts describe acquisition gaps. Import partial's `last_import_hourly_coverage_incomplete` and `last_import_hourly_blocked_reason` attributes identify an hourly cause when no window was skipped. Writer details report the continuing daily import counts, and `hourly_blocked_reason` identifies a held hourly pass. |
 
 Profiles do not establish live hold state. Reported sensor use is separate from
 configured membership and Follow Me weighting; missing metadata is unknown.
@@ -490,3 +490,6 @@ To uninstall, remove the integration entry, remove its Marketplace download if
 present, and restart Home Assistant after removing the integration files.
 Native integration entities are removed and future imports stop; imported
 external statistics may remain. Shared HomeKit/Ecobee devices are preserved.
+The hourly-history journal (`.storage/beestat_statistics.<entry_id>.hourly_import`)
+and its object store (the same path plus `.objects`) also stay after removal as
+a recovery set; delete them yourself only if you no longer need it.

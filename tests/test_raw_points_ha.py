@@ -22,6 +22,7 @@ from custom_components.beestat_statistics.api import BeestatClient
 from custom_components.beestat_statistics.config_model import ConfiguredSensor
 from custom_components.beestat_statistics.const import DOMAIN
 from tests.api_support import _FakeContent, _FakeResponse, _FakeSession
+from tests.real_time_wait import wait_within
 from tests.runtime_support import _coordinator_data
 
 NOW = datetime(2026, 9, 10, 18, tzinfo=UTC)
@@ -262,7 +263,7 @@ async def test_native_runtime_change_discards_inflight_response(
         hass, freezer, monkeypatch, [response]
     )
     task = asyncio.create_task(_call(hass, entry, Context(user_id=hass_admin_user.id)))
-    await asyncio.wait_for(started.wait(), 1)
+    await wait_within(started.wait(), 1)
     if changed_owner == "metadata":
         coordinator.data = replace(
             coordinator.data, fetched_at=NOW + timedelta(seconds=1)
@@ -292,7 +293,7 @@ async def test_native_unload_cancels_read_and_rejects_queued_request(
     )
     context = Context(user_id=hass_admin_user.id)
     task = asyncio.create_task(_call(hass, entry, context))
-    await asyncio.wait_for(started.wait(), 1)
+    await wait_within(started.wait(), 1)
     queued = asyncio.create_task(_call(hass, entry, context))
     await asyncio.sleep(0)
     await entry._async_process_on_unload(hass)

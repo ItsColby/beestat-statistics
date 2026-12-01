@@ -16,6 +16,7 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.beestat_statistics.const import thermostat_entity_unique_id
 from custom_components.beestat_statistics.date import BeestatFilterChangedDate
+from tests.real_time_wait import within
 from tests.runtime_support import _coordinator_data
 
 
@@ -73,7 +74,7 @@ async def test_queued_filter_button_cannot_save_after_platform_unload(
                 new=AsyncMock(return_value=0),
             ) as dismiss,
         ):
-            async with asyncio.timeout(5):
+            async with within(5, "filter button presses"):
                 tasks.append(
                     asyncio.create_task(
                         hass.services.async_call(

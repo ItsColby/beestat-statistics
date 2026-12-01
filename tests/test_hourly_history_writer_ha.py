@@ -431,14 +431,7 @@ async def test_fence_check_rejects_a_failed_predecessor_fence_task(
 ):
     runtime, importer = await _fence_manager(hass, freezer, monkeypatch, tmp_path)
 
-    async def failed() -> None:
-        raise OSError("fence write failed")
-
-    task = hass.async_create_task(failed())
-    task._beestat_history_fence = _TOKEN
-    with pytest.raises(OSError, match="fence write failed"):
-        await task
-    hass.data.setdefault(_SAVES, {})[runtime.entry.entry_id] = task
+    await _finished_task(hass, runtime.entry.entry_id, _TOKEN, outcome="failed")
     with pytest.raises(
         HourlyImportError, match="history_invalidation_fence_unverified"
     ):
