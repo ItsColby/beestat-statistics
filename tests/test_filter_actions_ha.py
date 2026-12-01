@@ -46,6 +46,7 @@ from custom_components.beestat_statistics.importer import BeestatStatisticsImpor
 from custom_components.beestat_statistics.statistics_builder import (
     detailed_runtime_statistic_ids,
 )
+from tests.real_time_wait import wait_for_event, wait_within
 from tests.runtime_support import _coordinator_data
 
 
@@ -351,13 +352,12 @@ async def test_queued_rebuild_is_visible_before_next_import_seed_read(
 
         def run(self, instance):
             instance.hass.loop.call_soon_threadsafe(paused.set)
-            if not release.wait(timeout=10):
-                raise TimeoutError("Recorder test gate was not released")
+            wait_for_event(release, 10)
 
     async def prepare_and_pause(*args, **kwargs):
         prepared = await prepare_import(*args, **kwargs)
         queue_task(GateRecorderTask())
-        await asyncio.wait_for(paused.wait(), timeout=5)
+        await wait_within(paused.wait(), timeout=5)
         return prepared
 
     def queue_and_release(task):

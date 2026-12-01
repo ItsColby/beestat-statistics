@@ -40,6 +40,7 @@ from custom_components.beestat_statistics.const import (
     DOMAIN,
     MIN_SCAN_INTERVAL_SECONDS,
 )
+from tests.real_time_wait import within
 
 pytestmark = pytest.mark.usefixtures("recorder_mock")
 
@@ -178,7 +179,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
                     hass.config_entries.async_setup(entry.entry_id)
                 )
                 if cancel_at == "platform_forwarding":
-                    async with asyncio.timeout(10):
+                    async with within(10, "platform forwarding"):
                         await forwarding_started.wait()
                         await button_loaded.wait()
                     assert (
@@ -198,7 +199,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
                     # by advancing the clock to the import's scheduled deadline.
                     freezer.move_to(import_at)
                     async_fire_time_changed_exact(hass, import_at)
-                async with asyncio.timeout(10):
+                async with within(10, "acquisition and cancellation"):
                     await acquisition_started.wait()
                     old_runtime = entry.runtime_data
                     setup_task.cancel("setup cancelled")

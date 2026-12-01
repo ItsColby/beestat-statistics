@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -847,12 +846,6 @@ async def test_entity_names_resolve_from_translations_only(
     }
     entities = _entities_by_platform(coordinator)
     names = _resolved_names(entities, translations)
-
-    if os.environ.get("BEESTAT_NAME_DUMP"):
-        Path(os.environ["BEESTAT_NAME_DUMP"]).write_text(
-            json.dumps({f"{d}/{u}": n for (d, u), n in names.items()}, indent=1),
-            encoding="utf-8",
-        )
 
     assert sum(len(items) for items in entities.values()) > 60
     for domain, items in entities.items():

@@ -303,11 +303,7 @@ async def _async_handle_get_configuration(
         point_lookback_days=entry_point_lookback_days(entry),
         scan_interval_seconds=entry_scan_interval_seconds(entry),
         thermostat_rows=runtime.coordinator.data.thermostat_rows,
-        thermostat_settings=getattr(
-            runtime.coordinator.data,
-            "thermostat_settings",
-            {},
-        ),
+        thermostat_settings=data.thermostat_settings,
         runtime_quality={
             thermostat.thermostat_id: filter_forecast_quality_attributes(
                 build_filter_forecast(
@@ -320,36 +316,28 @@ async def _async_handle_get_configuration(
             )
             for thermostat in data.config.thermostats
         },
-        hourly_statistics=(
-            {
-                **runtime.importer.hourly.status(),
-                "history_v3": runtime.importer.history_configuration(),
-            }
-            if getattr(runtime, "importer", None) is not None
-            else None
-        ),
+        hourly_statistics={
+            **runtime.importer.hourly.status(),
+            "history_v3": runtime.importer.history_configuration(),
+        },
     )
 
 
 def _loaded_hourly_importer(
     hass: HomeAssistant, entry_id: str
-) -> BeestatStatisticsImporter:
-    _entry, runtime = _loaded_entry(
-        hass,
-        entry_id,
-        ready=lambda runtime: getattr(runtime, "importer", None) is not None,
-    )
-    return runtime.importer
+) -> tuple[ConfigEntry, BeestatStatisticsImporter]:
+    entry, runtime = _loaded_entry(hass, entry_id, ready=lambda _runtime: True)
+    return entry, runtime.importer
 
 
 async def _async_handle_hourly_service(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
-    importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    entry, importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
     try:
         return await importer.async_get_hourly_history(dict(call.data))
     except BeestatAuthError:
-        importer._coordinator.beestat_config_entry.async_start_reauth_if_available(hass)
+        entry.async_start_reauth_if_available(hass)
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="beestat_auth_failed"
         ) from None
@@ -379,7 +367,7 @@ async def _async_handle_history_service(
 ) -> ServiceResponse:
     """Keep evidence admission and history effects behind an active admin."""
     await _admin_required(hass, call, "hourly_history_admin_required")
-    importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    _entry, importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
     try:
         request = dict(call.data)
         if call.service == SERVICE_STAGE_HOURLY_SOURCE:
@@ -410,7 +398,7 @@ async def _async_handle_raw_points_service(
     """Export only a bounded fixed resource read for an active admin caller."""
 
     await _admin_required(hass, call, "raw_points_admin_required")
-    importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    _entry, importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
     try:
         request = parse_raw_point_request(
             call.data["resource"],

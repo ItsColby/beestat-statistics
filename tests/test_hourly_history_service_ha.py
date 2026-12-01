@@ -23,6 +23,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.beestat_statistics import hourly_history_planning
 from custom_components.beestat_statistics import importer as importer_module
+from custom_components.beestat_statistics.api import BeestatAuthError
 from custom_components.beestat_statistics.const import DOMAIN
 from custom_components.beestat_statistics.hourly_history_contract import (
     MAX_SOURCE_BYTES,
@@ -52,6 +53,7 @@ from tests.hourly_history_support import (
     _stage,
     _upload,
 )
+from tests.real_time_wait import wait_any, wait_for_event, wait_within
 
 
 @pytest.mark.parametrize("action", ["coverage", "plan"])
@@ -113,7 +115,7 @@ async def test_query_projection_off_loop_keeps_snapshot_and_rechecks_context(
         assert "check_current" not in context and "config" not in context
         assert snapshot is material
         started.set()
-        assert release.wait(5)
+        wait_for_event(release, 5)
         projected_requests.append(deepcopy(request))
         return {"status": "projected"}
 
@@ -121,7 +123,7 @@ async def test_query_projection_off_loop_keeps_snapshot_and_rechecks_context(
     request = {"quantity_ids": [QUANTITY]}
     task = asyncio.create_task(runtime.importer.async_get_hourly_history(request))
     try:
-        assert await asyncio.to_thread(started.wait, 5)
+        await asyncio.to_thread(wait_for_event, started, 5)
         request["quantity_ids"].append("changed-by-caller")
         if change_context == "configuration":
             hass.config_entries.async_update_entry(
@@ -633,19 +635,11 @@ async def test_context_change_during_native_read_discards_response_without_write
     task = asyncio.create_task(_call(runtime, service, request, context))
     signal = asyncio.create_task(started.wait())
     try:
-        done, _ = await asyncio.wait(
-            (signal, task), timeout=1, return_when=asyncio.FIRST_COMPLETED
-        )
+        done = await wait_any((signal, task), 1)
         if task in done:
             task.result()
         if signal not in done:
-            if task in done:
-                raise AssertionError("Native read ended before reaching the barrier")
-            raise AssertionError(
-                "Native read did not reach the barrier within 1 second; "
-                "this real-time bound may fail under load. "
-                "Rerun the test when the host is less busy."
-            )
+            raise AssertionError("Native read ended before reaching the barrier")
         if changed == "runtime":
             runtime.entry.runtime_data = SimpleNamespace(
                 client=runtime.client,
@@ -730,14 +724,14 @@ async def test_cancelled_apply_caller_does_not_cancel_durable_acceptance_or_work
             context,
         )
     )
-    await asyncio.wait_for(accepted.wait(), 2)
+    await wait_within(accepted.wait(), 2)
     assert (await runtime.store.async_load())["phase"] == "prepared"
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     proceed.set()
-    await asyncio.wait_for(completed.wait(), 2)
-    await asyncio.wait_for(runtime.importer._history_worker, 2)
+    await wait_within(completed.wait(), 2)
+    await wait_within(runtime.importer._history_worker, 2)
     state = await runtime.store.async_load()
     assert state["operation"]["status"] == "completed"
     assert state["operation"]["plan_digest"] == plan["plan_digest"]
@@ -788,3 +782,27 @@ async def test_retired_coverage_and_selection_routes_fail_before_effects(
     runtime.snapshots.assert_not_called()
     runtime.submit.assert_not_called()
     _assert_no_source_io(runtime)
+
+
+@pytest.mark.usefixtures("unload_entries")
+async def test_hourly_history_auth_failure_starts_reauth_and_reports_it(
+    hass, hass_admin_user, freezer, monkeypatch, tmp_path
+):
+    runtime = await _runtime(hass, freezer, monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        runtime.importer,
+        "async_get_hourly_history",
+        AsyncMock(side_effect=BeestatAuthError("rejected")),
+    )
+    reauth = Mock()
+    monkeypatch.setattr(runtime.entry, "async_start_reauth_if_available", reauth)
+    request = _request(runtime, "get_hourly_coverage")
+    with pytest.raises(HomeAssistantError) as caught:
+        await _call(
+            runtime,
+            "get_hourly_coverage",
+            request,
+            Context(user_id=hass_admin_user.id),
+        )
+    assert caught.value.translation_key == "beestat_auth_failed"
+    reauth.assert_called_once_with(hass)

@@ -977,7 +977,7 @@ async def _async_validated_fingerprint(
 
 
 def _account_fingerprint(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Return a non-reversible fingerprint for the discovered Beestat account."""
+    """Return a stable account-comparison token, not a privacy control."""
 
     row_ids = sorted(
         {

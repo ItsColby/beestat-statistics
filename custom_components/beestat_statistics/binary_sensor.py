@@ -486,6 +486,7 @@ class BeestatThermostatAlertProblemBinarySensor(
         {
             "active_alert_count",
             "active_alerts",
+            "alert_category",
         }
     )
 

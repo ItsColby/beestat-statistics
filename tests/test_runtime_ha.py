@@ -135,8 +135,6 @@ async def test_import_writer_status_is_detached_projected_and_cleared(
     writers = {
         "legacy_imported_series": 1,
         "legacy_imported_rows": 2,
-        "hourly_imported_series": 0,
-        "hourly_imported_rows": 0,
         "hourly_blocked_reason": "incomplete_coverage",
     }
     expected = dict(writers)
@@ -677,10 +675,10 @@ async def test_point_window_adjacent_bad_days_outcome_depends_on_alignment(
 
 
 @pytest.mark.usefixtures("unload_entries")
-async def test_point_window_ninth_consecutive_failure_aborts(
+async def test_point_window_budget_exceeding_failure_aborts(
     hass: HomeAssistant, freezer: Any
 ) -> None:
-    """Eight consecutive failures are tolerated and the ninth aborts the pass."""
+    """Consecutive failures within the budget are tolerated; one more aborts."""
 
     now = datetime(2026, 7, 31, 0, tzinfo=UTC)
     freezer.move_to(now)
@@ -704,7 +702,7 @@ async def test_point_window_ninth_consecutive_failure_aborts(
         await importer._async_read_runtime_window(
             "runtime_thermostat", 1, now - timedelta(days=30), now, skipped_windows
         )
-    assert reads == 9
+    assert reads == MAX_TRANSIENT_WINDOW_FAILURES + 1
 
 
 @pytest.mark.usefixtures("unload_entries")

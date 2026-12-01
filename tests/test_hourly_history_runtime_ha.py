@@ -42,6 +42,7 @@ from tests.hourly_history_support import (
     _provider,
     _response,
 )
+from tests.real_time_wait import wait_for_event, wait_within
 
 
 async def _refresh(runtime, *, days=1):
@@ -553,8 +554,7 @@ async def test_detached_serialization_cannot_publish_after_context_or_task_ends(
         worker_threads.append(threading.get_ident())
         loop.call_soon_threadsafe(started.set)
         try:
-            if not proceed.wait(5):
-                raise AssertionError("serialization worker was not released")
+            wait_for_event(proceed, 5)
             return original(response)
         finally:
             loop.call_soon_threadsafe(finished.set)
@@ -562,7 +562,7 @@ async def test_detached_serialization_cannot_publish_after_context_or_task_ends(
     monkeypatch.setattr(hourly_history_runtime, "_serialize_capture", paused_capture)
     task = asyncio.create_task(_refresh(runtime))
     try:
-        await asyncio.wait_for(started.wait(), 2)
+        await wait_within(started.wait(), 2)
         assert worker_threads != [loop_thread]
         if interruption == "configuration":
             data = runtime.coordinator.data
@@ -582,7 +582,7 @@ async def test_detached_serialization_cannot_publish_after_context_or_task_ends(
                 await task
     finally:
         proceed.set()
-        await asyncio.wait_for(finished.wait(), 2)
+        await wait_within(finished.wait(), 2)
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

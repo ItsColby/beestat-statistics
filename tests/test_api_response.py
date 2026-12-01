@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 from custom_components.beestat_statistics import api
 from tests.api_support import _FakeResponse, _FakeSession
+from tests.real_time_wait import wait_for_event, wait_within
 
 ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "beestat_statistics"
 
@@ -501,8 +502,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
             worker_threads.append(threading.get_ident())
             loop.call_soon_threadsafe(started.set)
             try:
-                if not proceed.wait(5):
-                    raise AssertionError("decode worker was not released")
+                wait_for_event(proceed, 5)
                 return original_decode(chunks)
             finally:
                 loop.call_soon_threadsafe(finished.set)
@@ -519,14 +519,14 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                 client._async_call_raw("runtime_thermostat", "read", None, trace=trace)
             )
             try:
-                await asyncio.wait_for(started.wait(), 2)
+                await wait_within(started.wait(), 2)
                 self.assertNotEqual(worker_threads, [loop_thread])
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
             finally:
                 proceed.set()
-                await asyncio.wait_for(finished.wait(), 2)
+                await wait_within(finished.wait(), 2)
         self.assertEqual(trace.attempts, [])
         self.assertEqual(session.call_count, 1)
         sleep.assert_not_awaited()

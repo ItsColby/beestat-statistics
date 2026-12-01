@@ -414,7 +414,7 @@ it, advances the root revision and clears pending in one root save. Batches
 sealed by v2026.10.10 and v2026.10.11 embed the proof as `proof` instead;
 verifying one writes that proof object, so an operation interrupted across an
 upgrade resumes unchanged. A plan returned by an earlier release has a
-different digest and is refused with `history_plan_changed`; plan again.
+different digest and is refused; plan again.
 Cancellation cannot turn uncertain effects into
 success or a new plan. Recovery uses that same immutable intent; a third native
 state or metadata mismatch holds the operation. Partially verified batches do
