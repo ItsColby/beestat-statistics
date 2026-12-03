@@ -26,6 +26,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import frame
 from homeassistant.helpers.entity_platform import EntityPlatform
 from homeassistant.helpers.typing import UNDEFINED
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -133,19 +134,39 @@ async def test_fallback_ownership_uses_native_device_metadata(
 
 async def test_service_device_is_registered_once_in_the_real_registry(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The service device exists after registration and repeats are idempotent."""
+    """The service device registers idempotently without dict-style DeviceInfo use."""
 
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
 
-    async_register_service_device(hass, entry)
-    async_register_service_device(hass, entry)
+    # Core reports each deprecated call site once per process; start clean so an
+    # earlier test cannot hide the report.
+    with patch.object(frame, "_REPORTED_INTEGRATIONS", set()):
+        async_register_service_device(hass, entry)
+        async_register_service_device(hass, entry)
 
+    assert "DeviceInfo" not in caplog.text
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     assert [
-        (device.identifiers, device.name, device.entry_type) for device in devices
-    ] == [({(DOMAIN, "service")}, "Beestat Statistics", dr.DeviceEntryType.SERVICE)]
+        (
+            device.identifiers,
+            device.name,
+            device.manufacturer,
+            device.entry_type,
+            device.configuration_url,
+        )
+        for device in devices
+    ] == [
+        (
+            {(DOMAIN, "service")},
+            "Beestat Statistics",
+            "Beestat",
+            dr.DeviceEntryType.SERVICE,
+            "https://app.beestat.io/",
+        )
+    ]
 
 
 async def test_native_child_device_is_not_an_ordinary_beestat_fallback(
