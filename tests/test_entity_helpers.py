@@ -37,8 +37,8 @@ class FakeCoordinator:
 
 
 def _device_field(info, key):
-    """Read a DeviceInfo field whether Core exposes a TypedDict or a dataclass."""
-    value = info.get(key) if isinstance(info, dict) else getattr(info, key, None)
+    """Read a DeviceInfo dataclass field, mapping an unset field to None."""
+    value = getattr(info, key)
     return None if value is UNDEFINED else value
 
 
@@ -111,8 +111,8 @@ class EntityHelpersTest(unittest.TestCase):
             _device_field(sensor_info, "identifiers"),
             {("beestat_statistics", "sensor_2")},
         )
-        self.assertIsNone(_device_field(thermostat_info, "via_device"))
-        self.assertIsNone(_device_field(sensor_info, "via_device"))
+        self.assertIsNone(_device_field(thermostat_info, "via_device_id"))
+        self.assertIsNone(_device_field(sensor_info, "via_device_id"))
 
         self.assertIsNone(
             self.entity.thermostat_device_info(

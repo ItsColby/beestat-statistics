@@ -61,9 +61,9 @@ def async_register_service_device(
     """Register the Beestat service device before child devices reference it."""
 
     registry = dr.async_get(hass)
-    registry.async_get_or_create(
+    registry.async_get_or_create_from_info(
         config_entry_id=entry.entry_id,
-        **service_device_info(),
+        device_info=service_device_info(),
     )
 
 

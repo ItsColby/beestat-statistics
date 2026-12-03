@@ -8,7 +8,7 @@ Keep your existing HomeKit/Ecobee integration for live thermostat control.
 
 ## Get connected
 
-You need Home Assistant **2026.11.3 or later**, Recorder, and a Beestat API key
+You need Home Assistant **2026.12.0 or later**, Recorder, and a Beestat API key
 for an account that exposes at least one identifiable thermostat. Matching local
 HomeKit/Ecobee devices are useful but are not required for history imports.
 
