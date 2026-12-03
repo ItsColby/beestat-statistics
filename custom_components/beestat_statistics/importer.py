@@ -548,7 +548,9 @@ class BeestatStatisticsImporter:
             blocked = blocked or partition.hourly_blocked_reason
             history_blocked = await self._async_refresh_hourly_history(
                 lookback_days=lookback_days,
-                rebuilding=rebuild_start is not None or rebuild_end is not None,
+                rebuilding=rebuild_start is not None
+                or rebuild_end is not None
+                or thermostat_id is not None,
             )
             blocked = blocked or history_blocked
             # A failed save can invalidate the manager's in-memory state, and

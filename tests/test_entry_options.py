@@ -300,6 +300,30 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restarted.refresh_skip_sync_values, [])
         self.assertEqual(restarted.dismissed_thermostat_ids, [])
 
+    async def test_replay_survives_a_timezone_change_across_midnight(self):
+        coordinator = _FakeCoordinator()
+        changed_at = datetime(2026, 7, 6, 1, tzinfo=UTC)
+        await self.entry_options.async_mark_filter_changed(
+            coordinator,
+            1001,
+            changed_at,
+            source="service",
+            request_id="completion-1",
+            expected_boundary=(None, None, None),
+        )
+        restarted = _FakeCoordinator()
+        restarted.config_entry.options = coordinator.config_entry.options
+        restarted.local_tz = ZoneInfo("UTC")
+        response = await self.entry_options.async_mark_filter_changed(
+            restarted,
+            1001,
+            changed_at,
+            source="service",
+            request_id="completion-1",
+            expected_boundary=(None, None, None),
+        )
+        self.assertEqual(response["status"], "already_recorded")
+
     async def test_stale_prior_and_reused_request_cannot_overwrite_new_cycle(self):
         coordinator = _FakeCoordinator()
         changed_at = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
