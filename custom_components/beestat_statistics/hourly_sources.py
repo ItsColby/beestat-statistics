@@ -39,6 +39,7 @@ from .hourly_history_contract import (
 )
 
 _MANIFEST_FIELDS = frozenset(SourceManifest.__annotations__)
+_RESOURCE_KEY = re.compile(r"runtime_(?:thermostat|sensor):[1-9][0-9]*")
 _CONFIDENCE = {"provider": "provider_ordered", "archive": "archive_qualified"}
 
 
@@ -1115,9 +1116,7 @@ def _provider_orders(
         return {}
     checked: dict[str, list[str]] = {}
     for resource, names in order.items():
-        if re.fullmatch(
-            r"runtime_(?:thermostat|sensor):[1-9][0-9]*", resource
-        ) is None or isinstance(names, str):
+        if _RESOURCE_KEY.fullmatch(resource) is None or isinstance(names, str):
             raise ValueError("history_source_provider_order_invalid")
         if (
             not names
@@ -1135,7 +1134,7 @@ def _provider_supersessions(
     """Bind exact predecessor declarations without creating a total ordering."""
     checked: dict[str, dict[str, list[str]]] = {}
     for resource, acquisitions in (relation or {}).items():
-        if re.fullmatch(r"runtime_(?:thermostat|sensor):[1-9][0-9]*", resource) is None:
+        if _RESOURCE_KEY.fullmatch(resource) is None:
             raise ValueError("history_source_provider_supersedes_invalid")
         normalized: dict[str, list[str]] = {}
         for newer, older in acquisitions.items():

@@ -461,6 +461,7 @@ def configured_mapping_device_conflicts(
                 and inherited_sensor_parents
                 and (parent := inherited_sensor_parents.get(resource_id)) is not None
             ):
+                # Built-in sensors inherit their parent before applying overrides.
                 # Validate that effective claim, including the parent anchor, with
                 # the same native proof used for explicit thermostat mappings.
                 parent_mapping = {

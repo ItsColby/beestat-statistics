@@ -9,7 +9,7 @@ from math import ceil, floor, fsum, isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .config_rows import as_bool, finite_float_or_none
+from .config_rows import as_bool, finite_float_or_none, parse_iso_date_prefix
 
 _STEP = 300
 
@@ -135,9 +135,7 @@ def local_day_bounds(day: date, local_tz: ZoneInfo) -> tuple[datetime, datetime]
 def _summary_days(rows: Iterable[Mapping[str, Any]]) -> dict[date, Mapping[str, Any]]:
     effective: dict[date, Mapping[str, Any]] = {}
     for row in rows:
-        try:
-            day = date.fromisoformat(str(row.get("date", "")))
-        except ValueError:
+        if (day := parse_iso_date_prefix(row.get("date"))) is None:
             continue
         effective[day] = row
     return {

@@ -915,7 +915,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
             (row.get("count"), row.get("sum_fan"), row.get("deleted"))
             for row in summary_rows or []
             if row_resource_id(row, "thermostat_id") == thermostat.thermostat_id
-            and _parse_date(row.get("date")) == local_date
+            and parse_iso_date_prefix(row.get("date")) == local_date
         )
         source = _thermostat_row(thermostat_rows, thermostat.thermostat_id) or {}
         source_end = parse_source_datetime(source.get("data_end"))
@@ -1195,7 +1195,10 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
             return thermostat.filter_changed_date, "home_assistant"
         if thermostat.filter_changed_entity_id is not None:
             state = self.hass.states.get(thermostat.filter_changed_entity_id)
-            if state is not None and (parsed := _parse_date(state.state)) is not None:
+            if (
+                state is not None
+                and (parsed := parse_iso_date_prefix(state.state)) is not None
+            ):
                 return parsed, "helper"
         if changed_date := _beestat_filter_changed_date(thermostat_row):
             return changed_date, "beestat"
@@ -1253,12 +1256,10 @@ def _projection_changed(
     current: BeestatRuntimeData,
     projected: BeestatRuntimeData,
     current_local_tz: ZoneInfo,
-    projected_local_tz: ZoneInfo | None = None,
+    projected_local_tz: ZoneInfo,
 ) -> bool:
     """Return whether a cached time projection changes entity-visible state."""
 
-    if projected_local_tz is None:
-        projected_local_tz = current_local_tz
     if (
         current.config != projected.config
         or current.thermostats != projected.thermostats
@@ -1289,7 +1290,7 @@ def _projection_changed(
 def _next_projection_deadline(
     data: BeestatRuntimeData,
     local_tz: ZoneInfo,
-    stale_threshold_minutes: int = CLOUD_DATA_STALE_MINIMUM_MINUTES,
+    stale_threshold_minutes: int,
 ) -> datetime:
     """Return the earliest cached schedule, quality, or local-date boundary."""
 
@@ -1332,7 +1333,11 @@ def _next_local_midnight(now: datetime, local_tz: ZoneInfo) -> datetime:
 
 def _latest_row_date(rows: list[dict[str, Any]]) -> date | None:
     return max(
-        (day for row in rows if (day := _parse_date(row.get("date"))) is not None),
+        (
+            day
+            for row in rows
+            if (day := parse_iso_date_prefix(row.get("date"))) is not None
+        ),
         default=None,
     )
 
@@ -1627,7 +1632,9 @@ def _find_changed_dates(value: Any) -> list[date]:
     dates: list[date] = []
     if isinstance(value, dict):
         for key, item in value.items():
-            if "changed" in str(key).lower() and (parsed := _parse_date(item)):
+            if "changed" in str(key).lower() and (
+                parsed := parse_iso_date_prefix(item)
+            ):
                 dates.append(parsed)
             elif isinstance(item, (dict, list)):
                 dates.extend(_find_changed_dates(item))
@@ -1846,12 +1853,6 @@ def _cloud_data_stale_deadline(
         return datetime.max.replace(tzinfo=UTC)
 
 
-def _parse_date(value: Any) -> date | None:
-    if not isinstance(value, str) or len(value) < 10:
-        return None
-    return parse_iso_date_prefix(value)
-
-
 def _effective_resource_rows(
     rows: Iterable[dict[str, Any]],
     *id_fields: str,
@@ -1874,7 +1875,7 @@ def _effective_summary_rows(
     effective: dict[tuple[int, date], dict[str, Any]] = {}
     for row in rows:
         thermostat_id = row_resource_id(row, "thermostat_id")
-        local_day = _parse_date(row.get("date"))
+        local_day = parse_iso_date_prefix(row.get("date"))
         if thermostat_id is not None and local_day is not None:
             effective[(thermostat_id, local_day)] = row
     return tuple(row for row in effective.values() if not as_bool(row.get("deleted")))

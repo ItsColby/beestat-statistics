@@ -859,3 +859,121 @@ async def test_entity_names_resolve_from_translations_only(
                 names[(domain, entity.unique_id)]
                 == (strings["entity"][domain][entity.translation_key]["name"])
             ), label
+
+
+# These unique IDs are persisted in the entity registry. Renaming one orphans the
+# entity and its history, so a change here must be a deliberate migration.
+_PERSISTED_ENTITY_IDS = [
+    ("binary_sensor", "homekit_mapping_incomplete"),
+    ("binary_sensor", "sensor_10_sensor_in_use"),
+    ("binary_sensor", "statistics_import_partial"),
+    ("binary_sensor", "thermostat_1_active_alert"),
+    ("binary_sensor", "thermostat_1_auto_away_enabled"),
+    ("binary_sensor", "thermostat_1_cloud_data_stale"),
+    ("binary_sensor", "thermostat_1_cold_temperature_alert_enabled"),
+    ("binary_sensor", "thermostat_1_equipment_alert"),
+    ("binary_sensor", "thermostat_1_filter_due"),
+    ("binary_sensor", "thermostat_1_filter_due_soon"),
+    ("binary_sensor", "thermostat_1_follow_me_enabled"),
+    ("binary_sensor", "thermostat_1_hot_temperature_alert_enabled"),
+    ("binary_sensor", "thermostat_1_microphone_enabled"),
+    ("binary_sensor", "thermostat_1_precooling_enabled"),
+    ("binary_sensor", "thermostat_1_preheating_enabled"),
+    ("binary_sensor", "thermostat_1_runtime_summary_stale"),
+    ("binary_sensor", "thermostat_1_service_reminder_enabled"),
+    ("binary_sensor", "thermostat_1_smart_circulation_enabled"),
+    ("binary_sensor", "thermostat_1_wifi_offline_alert_enabled"),
+    ("button", "import_statistics"),
+    ("button", "refresh_runtime"),
+    ("button", "thermostat_1_mark_filter_changed"),
+    ("date", "thermostat_1_filter_changed_date"),
+    ("sensor", "metadata_sync_last_success"),
+    ("sensor", "runtime_summary_row_count"),
+    ("sensor", "runtime_sync_last_success"),
+    ("sensor", "statistics_imported_rows"),
+    ("sensor", "statistics_imported_series"),
+    ("sensor", "statistics_last_import_success"),
+    ("sensor", "statistics_skipped_windows"),
+    ("sensor", "statistics_source_rows"),
+    ("sensor", "status"),
+    ("sensor", "thermostat_1_active_alert_category"),
+    ("sensor", "thermostat_1_active_alert_count"),
+    ("sensor", "thermostat_1_active_sensor_count"),
+    ("sensor", "thermostat_1_cloud_data_end"),
+    ("sensor", "thermostat_1_cloud_data_lag_minutes"),
+    ("sensor", "thermostat_1_cold_temperature_alert"),
+    ("sensor", "thermostat_1_compressor_minimum_off_time"),
+    ("sensor", "thermostat_1_compressor_minimum_outdoor_temperature"),
+    ("sensor", "thermostat_1_cooling_differential"),
+    ("sensor", "thermostat_1_cooling_dissipation_time"),
+    ("sensor", "thermostat_1_current_comfort_profile"),
+    ("sensor", "thermostat_1_current_profile_room_temperature_spread"),
+    ("sensor", "thermostat_1_filter_days_remaining"),
+    ("sensor", "thermostat_1_filter_due_date"),
+    ("sensor", "thermostat_1_filter_max_age_due_date"),
+    ("sensor", "thermostat_1_filter_recent_runtime_hours_per_day"),
+    ("sensor", "thermostat_1_filter_remaining_runtime_hours"),
+    ("sensor", "thermostat_1_filter_runtime_due_date"),
+    ("sensor", "thermostat_1_filter_runtime_hours"),
+    ("sensor", "thermostat_1_heat_cool_minimum_delta"),
+    ("sensor", "thermostat_1_heating_differential"),
+    ("sensor", "thermostat_1_heating_dissipation_time"),
+    ("sensor", "thermostat_1_high_humidity_alert"),
+    ("sensor", "thermostat_1_hold_action"),
+    ("sensor", "thermostat_1_hot_temperature_alert"),
+    ("sensor", "thermostat_1_last_service_date"),
+    ("sensor", "thermostat_1_low_humidity_alert"),
+    ("sensor", "thermostat_1_next_scheduled_comfort_profile_time"),
+    ("sensor", "thermostat_1_playback_volume"),
+    ("sensor", "thermostat_1_runtime_summary_lag_days"),
+    ("sensor", "thermostat_1_runtime_summary_latest_date"),
+    ("sensor", "thermostat_1_scheduled_comfort_profile"),
+    ("sensor", "thermostat_1_service_reminder_date"),
+    ("sensor", "thermostat_1_service_reminder_interval"),
+    ("sensor", "thermostat_1_temperature_correction"),
+]
+
+
+async def test_registered_unique_ids_are_the_persisted_set(
+    coordinator: BeestatRuntimeDataCoordinator,
+) -> None:
+    entities = _entities_by_platform(coordinator)
+
+    assert (
+        sorted(
+            (domain, entity.unique_id)
+            for domain, items in entities.items()
+            for entity in items
+        )
+        == _PERSISTED_ENTITY_IDS
+    )
+
+
+async def test_every_built_entity_has_a_name_and_an_icon_entry(
+    coordinator: BeestatRuntimeDataCoordinator,
+) -> None:
+    component = Path(__file__).parents[1] / "custom_components/beestat_statistics"
+    strings = json.loads((component / "translations/en.json").read_text("utf-8"))
+    icons = json.loads((component / "icons.json").read_text("utf-8"))
+    entities = _entities_by_platform(coordinator)
+
+    for domain, items in entities.items():
+        for entity in items:
+            label = f"{domain}/{entity.unique_id}"
+            assert entity.translation_key in icons["entity"][domain], label
+    # The fixture builds every entity class, disabled-by-default settings included.
+    for domain, keys in strings["entity"].items():
+        assert keys.keys() == {e.translation_key for e in entities[domain]}, domain
+
+
+async def test_state_attributes_are_excluded_from_the_recorder(
+    coordinator: BeestatRuntimeDataCoordinator,
+) -> None:
+    entities = _entities_by_platform(coordinator)
+
+    for domain in ("binary_sensor", "date"):
+        for entity in entities[domain]:
+            attributes = entity.extra_state_attributes or {}
+            assert attributes.keys() <= entity._unrecorded_attributes, (
+                f"{domain}/{entity.unique_id}"
+            )

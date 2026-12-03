@@ -1,7 +1,10 @@
 name: Upcoming Core
 
-# Advisory workflow outside the Validate release gate. A Core beta runs only
-# when the resolved test harness pins it.
+# Advisory lane: tests the integration against the newest test-harness release
+# pip resolves, with the Home Assistant Core that release pins. A Core beta is
+# tested only once the harness publishes a build pinning it; --pre does not
+# select one by itself. It is a separate workflow and not part of the Validate
+# release gate, so a failure never blocks a pull request.
 
 on:
   schedule:

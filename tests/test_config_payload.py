@@ -467,11 +467,29 @@ class ConfigPayloadTest(unittest.TestCase):
         )
         self.assertEqual(data["thermostats"], [{"id": 1}])
 
+    def test_account_hashes_pin_the_persisted_recipe(self) -> None:
+        # sha256 of the canonical ID text is persisted in account_fingerprint and
+        # the hourly-history account_anchors; a recipe change breaks both.
+        golden = "fe675fe7aaee830b6fed09b64e034f84dcbdaeb429d9cccd4ebb90e15af8dd71"
+        self.assertEqual(
+            config_payload.thermostat_account_hashes([{"id": 1001}]),
+            {"1001": golden},
+        )
+        self.assertEqual(
+            config_payload.thermostat_account_hashes([{"id": "1001"}, {"id": 1001}]),
+            {"1001": golden},
+        )
+
     def test_iso_date_prefix_ignores_time_and_rejects_garbage(self) -> None:
         self.assertEqual(
             config_rows.parse_iso_date_prefix("2026-07-05T21:48:00+00:00"),
             date(2026, 7, 5),
         )
-        for value in (None, 5, "", "not-a-date", "2026-13-45"):
+        self.assertEqual(
+            config_rows.parse_iso_date_prefix("2026-01-01T00:00:00"),
+            date(2026, 1, 1),
+        )
+        # Basic ISO form is not a Beestat summary date.
+        for value in (None, 5, "", "not-a-date", "2026-13-45", "20260101"):
             with self.subTest(value=value):
                 self.assertIsNone(config_rows.parse_iso_date_prefix(value))
