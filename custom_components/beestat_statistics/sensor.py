@@ -33,7 +33,6 @@ from .entity import (
     mapping_summary,
     service_device_info,
     thermostat_device_info,
-    thermostat_suggested_object_id,
 )
 from .filter_forecast import (
     FILTER_FORECAST_QUALITY_FIELDS,
@@ -73,7 +72,6 @@ class BeestatSensorEntityDescription(SensorEntityDescription):
     extra_attributes_fn: (
         Callable[[BeestatRuntimeDataCoordinator], dict[str, Any] | None] | None
     ) = None
-    suggested_object_id: str | None = None
     native_unit_fn: Callable[[BeestatRuntimeDataCoordinator], str | None] | None = None
 
 
@@ -432,7 +430,6 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
         self._device_info = device_info
         self._attr_translation_key = description.translation_key
         self._attr_unique_id = description.key
-        self._attr_suggested_object_id = description.suggested_object_id
 
     @property
     def available(self) -> bool:
@@ -898,9 +895,6 @@ def _thermostat_sensor_descriptions(
         replace(
             description,
             key=thermostat_entity_unique_id(thermostat_id, description.key),
-            suggested_object_id=thermostat_suggested_object_id(
-                thermostat, description.key
-            ),
         )
         for description in descriptions
     )

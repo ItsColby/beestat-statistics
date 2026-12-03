@@ -31,7 +31,6 @@ from .entity import (
     room_sensor_device_info,
     service_device_info,
     thermostat_device_info,
-    thermostat_suggested_object_id,
 )
 from .filter_forecast import FilterForecast, build_filter_forecast
 from .runtime import BeestatStatisticsConfigEntry, BeestatStatisticsRuntime
@@ -168,9 +167,6 @@ class BeestatThermostatAudioBinarySensor(
         self._attr_unique_id = thermostat_entity_unique_id(
             thermostat.thermostat_id, "microphone_enabled"
         )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat, "microphone_enabled"
-        )
 
     @property
     def device_info(self) -> DeviceInfo | None:
@@ -231,10 +227,6 @@ class BeestatThermostatSettingBinarySensor(
         self._attr_translation_key = key
         self._attr_unique_id = thermostat_entity_unique_id(
             thermostat.thermostat_id,
-            key,
-        )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
             key,
         )
 
@@ -503,10 +495,6 @@ class BeestatThermostatAlertProblemBinarySensor(
             thermostat.thermostat_id,
             "active_alert",
         )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
-            "active_alert",
-        )
 
     @property
     def device_info(self) -> DeviceInfo | None:
@@ -570,10 +558,6 @@ class BeestatEquipmentAlertProblemBinarySensor(
             thermostat.thermostat_id,
             "equipment_alert",
         )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
-            "equipment_alert",
-        )
 
     @property
     def is_on(self) -> bool | None:
@@ -619,10 +603,6 @@ class BeestatFilterDueProblemBinarySensor(
         self._thermostat = thermostat
         self._attr_unique_id = thermostat_entity_unique_id(
             thermostat.thermostat_id,
-            "filter_due",
-        )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
             "filter_due",
         )
 
@@ -703,10 +683,6 @@ class BeestatFilterDueSoonProblemBinarySensor(BeestatFilterDueProblemBinarySenso
             thermostat.thermostat_id,
             "filter_due_soon",
         )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
-            "filter_due_soon",
-        )
 
     @property
     def is_on(self) -> bool | None:
@@ -740,10 +716,6 @@ class BeestatRuntimeStaleProblemBinarySensor(
         self._thermostat = thermostat
         self._attr_unique_id = thermostat_entity_unique_id(
             thermostat.thermostat_id,
-            "runtime_summary_stale",
-        )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
             "runtime_summary_stale",
         )
 
@@ -807,10 +779,6 @@ class BeestatCloudDataStaleProblemBinarySensor(
         self._thermostat = thermostat
         self._attr_unique_id = thermostat_entity_unique_id(
             thermostat.thermostat_id,
-            "cloud_data_stale",
-        )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
             "cloud_data_stale",
         )
 

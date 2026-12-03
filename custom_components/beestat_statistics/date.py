@@ -18,7 +18,6 @@ from .entity import (
     async_add_new_entities,
     link_entity_to_device,
     thermostat_device_info,
-    thermostat_suggested_object_id,
 )
 from .entry_options import async_set_filter_changed_date
 from .filter_forecast import (
@@ -102,10 +101,6 @@ class BeestatFilterChangedDate(
         self._device_info = thermostat_device_info(thermostat)
         self._attr_unique_id = thermostat_entity_unique_id(
             thermostat.thermostat_id,
-            "filter_changed_date",
-        )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
             "filter_changed_date",
         )
 
