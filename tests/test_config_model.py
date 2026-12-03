@@ -9,7 +9,7 @@ from unittest.mock import patch
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.beestat_statistics import config_model
+from custom_components.beestat_statistics import config_model, hourly_import_core
 
 
 @dataclass
@@ -1245,6 +1245,34 @@ class ConfigModelTest(unittest.TestCase):
         self.enterContext(
             patch.object(er, "async_get", return_value=fake_entity_registry)
         )
+
+
+class SensorQuantityContractTest(unittest.TestCase):
+    def test_every_sensor_statistic_field_is_a_valid_hourly_quantity(self) -> None:
+        sensor = config_model.ConfiguredSensor(
+            sensor_id=10,
+            slug="room",
+            name="Room",
+            thermostat_id=1,
+            thermostat_slug="zone",
+            include_temperature=True,
+            include_air_quality=True,
+            include_co2=True,
+            include_voc=True,
+            occupancy_entity_id="binary_sensor.room_occupancy",
+        )
+        config = config_model.BeestatConfig(thermostats=(), sensors=(sensor,))
+
+        specs = config_model.build_sensor_statistics(config)
+
+        self.assertEqual(len(specs), 5)
+        for spec in specs:
+            with self.subTest(field=spec.field):
+                resource = {"thermostat_id": 1, "sensor_id": 10, "quantity": spec.field}
+                self.assertEqual(
+                    hourly_import_core._validate_resource(resource),
+                    (1, 10, spec.field),
+                )
 
 
 def _sensor(sensors, sensor_id: int):

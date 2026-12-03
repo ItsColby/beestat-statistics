@@ -13,3 +13,6 @@ venv/
 *.key
 secrets.yaml
 *.kdbx
+
+# uv resolves locally; CI installs with pip
+uv.lock

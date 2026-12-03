@@ -146,7 +146,9 @@ class BeestatFilterChangedDate(
                 thermostat.filter_change_boundary_source_data_end
             ),
             "boundary_precision_minutes": (
-                5 if thermostat.filter_changed_at is not None else None
+                forecast.runtime_boundary_precision_minutes
+                if thermostat.filter_changed_at is not None
+                else None
             ),
             "legacy_helper_entity_id": thermostat.filter_changed_entity_id,
             "filter_change_event": thermostat.filter_change_event.as_dict()

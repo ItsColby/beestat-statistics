@@ -11,7 +11,12 @@ from zoneinfo import ZoneInfo
 
 from .config_model import BeestatConfig
 from .config_model import build_sensor_statistics as build_sensor_specs
-from .config_rows import as_bool, finite_float_or_none, positive_resource_id
+from .config_rows import (
+    as_bool,
+    finite_float_or_none,
+    parse_iso_date_prefix,
+    positive_resource_id,
+)
 from .const import (
     DETAILED_RUNTIME_FIELDS,
     RUNTIME_FIELD_GROUPS,
@@ -546,13 +551,7 @@ def _summary_rows_by_thermostat(
 
 
 def _parse_summary_day_or_none(row: dict[str, Any]) -> date | None:
-    value = row.get("date")
-    if value in (None, ""):
-        return None
-    try:
-        return date.fromisoformat(str(value)[:10])
-    except ValueError:
-        return None
+    return parse_iso_date_prefix(row.get("date"))
 
 
 def _parse_timestamp(value: str, local_tz: ZoneInfo) -> datetime:

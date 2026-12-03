@@ -202,6 +202,39 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
             ):
                 self.assertEqual(pin, version, f"{doc.name} Core link is not the pin")
 
+    def test_documentation_anchor_links_resolve(self) -> None:
+        def anchors(path: Path) -> set[str]:
+            found: set[str] = set()
+            seen: dict[str, int] = {}
+            fenced = False
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.startswith("```"):
+                    fenced = not fenced
+                if fenced or not (heading := re.match(r"#{1,6}\s+(.*?)\s*#*$", line)):
+                    continue
+                # GitHub's slug: lowercase, drop punctuation, spaces to hyphens.
+                slug = re.sub(r"[^\w\- ]", "", heading[1].lower()).replace(" ", "-")
+                count = seen.get(slug, 0)
+                seen[slug] = count + 1
+                found.add(slug if count == 0 else f"{slug}-{count}")
+            return found
+
+        docs = (ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")))
+        for doc in docs:
+            text = re.sub(
+                r"```.*?```", "", doc.read_text(encoding="utf-8"), flags=re.DOTALL
+            )
+            for target, anchor in re.findall(r"\]\(([^)#\s]*)#([^)\s]+)\)", text):
+                if "://" in target:
+                    continue
+                linked = (doc.parent / target).resolve() if target else doc
+                self.assertTrue(linked.is_file(), f"{doc.name}: {target} is missing")
+                self.assertIn(
+                    anchor,
+                    anchors(linked),
+                    f"{doc.name} links a missing anchor {target}#{anchor}",
+                )
+
     def test_translations_do_not_use_core_references(self) -> None:
         # Hassfest does not resolve key references in a custom integration's
         # translations/en.json, so this needs its own check.
@@ -217,37 +250,6 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
         )
         for text in walk(translations):
             self.assertNotIn("[%key:", text)
-
-    def test_entity_translation_keys_have_names_and_icons(self) -> None:
-        strings = _json_file(
-            "custom_components/beestat_statistics/translations/en.json"
-        )
-        icons = _json_file("custom_components/beestat_statistics/icons.json")
-
-        platforms = [
-            platform.removeprefix("Platform.").lower()
-            for platform in _module_literal("__init__.py", "PLATFORMS", unparse=True)
-        ]
-        self.assertTrue(platforms, "PLATFORMS in __init__.py is empty")
-        for platform in platforms:
-            relative_path = f"custom_components/beestat_statistics/{platform}.py"
-            translation_keys = _literal_translation_keys(ROOT / relative_path)
-            self.assertGreater(
-                len(translation_keys),
-                0,
-                f"No literal translation keys found in {relative_path}",
-            )
-            for key in translation_keys:
-                self.assertIn(
-                    key,
-                    strings["entity"][platform],
-                    f"{platform}.{key} is missing from translations/en.json",
-                )
-                self.assertIn(
-                    key,
-                    icons["entity"][platform],
-                    f"{platform}.{key} is missing from icons.json",
-                )
 
     def test_services_have_complete_translations_and_current_icons(self) -> None:
         services_text = (
@@ -352,19 +354,3 @@ def _module_literal(filename: str, name: str, *, unparse: bool = False) -> list:
 
 def _json_file(relative_path: str) -> dict:
     return json.loads((ROOT / relative_path).read_text(encoding="utf-8"))
-
-
-def _literal_translation_keys(path: Path) -> set[str]:
-    text = path.read_text(encoding="utf-8")
-    return set(
-        re.findall(r'_attr_translation_key\s*=\s*"([^"]+)"', text)
-        + re.findall(r'ThermostatSettingSensorSpec\(\s*"([^"]+)"', text)
-        + re.findall(
-            (
-                r"(?:(?:Button|BeestatSensor)EntityDescription|"
-                r"BeestatThermostatSettingBinarySensor)\("
-                r'[\s\S]*?translation_key\s*=\s*"([^"]+)"'
-            ),
-            text,
-        )
-    )

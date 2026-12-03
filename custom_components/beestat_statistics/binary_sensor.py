@@ -160,6 +160,8 @@ class _ThermostatBinarySensor(
 
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    # The translation key is also the persisted unique-ID suffix: renaming it
+    # orphans the registry entry (see the persisted-ID test).
     _attr_translation_key: str
 
     def __init__(

@@ -19,6 +19,9 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from custom_components.beestat_statistics import config_model, coordinator
+from custom_components.beestat_statistics.const import (
+    CLOUD_DATA_STALE_MINIMUM_MINUTES,
+)
 from custom_components.beestat_statistics.filter_runtime import parse_source_datetime
 
 
@@ -1671,6 +1674,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         deadline = self.coordinator._next_projection_deadline(
             coordinator.data,
             coordinator._local_tz,
+            CLOUD_DATA_STALE_MINIMUM_MINUTES,
         )
 
         self.assertEqual(deadline, datetime(2026, 7, 1, 13, 30, 30, tzinfo=UTC))
@@ -1698,7 +1702,9 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(
-            self.coordinator._next_projection_deadline(data, coordinator._local_tz),
+            self.coordinator._next_projection_deadline(
+                data, coordinator._local_tz, CLOUD_DATA_STALE_MINIMUM_MINUTES
+            ),
             before + timedelta(seconds=100),
         )
         for observed, unknown in ((3500, 100), (3600, 0)):
@@ -1719,7 +1725,9 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(
                     self.coordinator._next_projection_deadline(
-                        projected, coordinator._local_tz
+                        projected,
+                        coordinator._local_tz,
+                        CLOUD_DATA_STALE_MINIMUM_MINUTES,
                     ),
                     before + timedelta(minutes=115, seconds=30, microseconds=1),
                 )
@@ -1740,6 +1748,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             self.coordinator._next_projection_deadline(
                 coordinator.data,
                 coordinator._local_tz,
+                CLOUD_DATA_STALE_MINIMUM_MINUTES,
             ),
             datetime(2026, 7, 1, 14, 0, tzinfo=UTC),
         )

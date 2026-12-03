@@ -66,7 +66,7 @@ def string_or_none(value: Any) -> str | None:
 def parse_iso_date_prefix(value: Any) -> date | None:
     """Read the calendar date without interpreting its time or timezone."""
 
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) < 10:
         return None
     try:
         return date.fromisoformat(value[:10])
