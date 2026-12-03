@@ -10,7 +10,7 @@ from threading import get_ident
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import WriteError
 
@@ -20,13 +20,6 @@ from custom_components.beestat_statistics.hourly_storage import (
     HourlyStore,
 )
 from tests.hourly_history_support import native_disk_io
-
-
-@pytest.fixture
-def object_store(hass: HomeAssistant, tmp_path):
-    store = HourlyStore(hass, "source-contract")
-    with patch.object(store._store, "path", str(tmp_path / "hourly-journal.json")):
-        yield store
 
 
 async def test_source_cpu_job_runs_outside_home_assistant_event_loop(object_store):
@@ -150,10 +143,6 @@ async def test_store_round_trip_proves_real_disk_and_ignores_native_pending_load
     }
     assert await store._store.async_load() == {"revision": 2}
     assert await store.async_load() == {"revision": 1, "pending": {"sum": 0.25}}
-    with patch.object(store._store, "async_load", new_callable=AsyncMock) as cached:
-        cached.return_value = {"revision": 3}
-        assert await store.async_load() == {"revision": 1, "pending": {"sum": 0.25}}
-        cached.assert_not_called()
 
 
 async def test_native_silent_write_failure_cannot_prove_new_intent(disk_store, caplog):

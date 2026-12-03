@@ -20,7 +20,7 @@ from hashlib import sha256
 from itertools import pairwise
 from typing import Any, Protocol
 
-from .config_rows import as_bool
+from .config_rows import as_bool, isoformat_or_none
 from .hourly_history_contract import (
     CONTRACT_VERSION,
     MAX_BUNDLE_BYTES,
@@ -527,8 +527,8 @@ def _prepare_source(
 def _observations(rows: Sequence[dict[str, Any]]) -> dict[str, str | None]:
     stamps = [stamp for row in rows if (stamp := _row_stamp(row)) is not None]
     return {
-        "observed_start": min(stamps).isoformat() if stamps else None,
-        "observed_end": max(stamps).isoformat() if stamps else None,
+        "observed_start": isoformat_or_none(min(stamps, default=None)),
+        "observed_end": isoformat_or_none(max(stamps, default=None)),
     }
 
 
@@ -1058,8 +1058,9 @@ def merge_source_bundle(
         if key in provider_starts:
             provider_stamps.append(utc(provider_starts[key]))
         first_point = min(provider_stamps) if provider_stamps else None
-        if first_point is not None:
-            provider_starts[key] = first_point.isoformat()
+        first_point_iso = isoformat_or_none(first_point)
+        if first_point_iso is not None:
+            provider_starts[key] = first_point_iso
         rows: list[dict[str, Any]] = []
         provenance: dict[str, Any] = {}
         for stamp, candidates in sorted(slots.items()):
@@ -1087,9 +1088,7 @@ def merge_source_bundle(
             "slots": provenance,
             "conflict_hours": sorted(conflicts),
             "blocked_windows": blocked,
-            "first_provider": first_point.isoformat()
-            if first_point is not None
-            else None,
+            "first_provider": first_point_iso,
         }
     source_ids = sorted(source["source_id"] for source in sources)
     return {

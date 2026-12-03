@@ -525,13 +525,6 @@ def _sensor_statistic_value(value: Any, scale: float) -> float | None:
     return scaled if isfinite(scaled) else None
 
 
-def _parse_summary_day(row: dict[str, Any]) -> date:
-    value = row.get("date")
-    if value is None:
-        raise ValueError("runtime_thermostat_summary row is missing date")
-    return date.fromisoformat(str(value)[:10])
-
-
 def _summary_rows_by_thermostat(
     summary_rows: list[dict[str, Any]],
 ) -> dict[int, list[tuple[date, dict[str, Any]]]]:
@@ -553,8 +546,11 @@ def _summary_rows_by_thermostat(
 
 
 def _parse_summary_day_or_none(row: dict[str, Any]) -> date | None:
+    value = row.get("date")
+    if value in (None, ""):
+        return None
     try:
-        return _parse_summary_day(row)
+        return date.fromisoformat(str(value)[:10])
     except ValueError:
         return None
 

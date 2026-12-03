@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
@@ -21,6 +21,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .alerts import active_alert_examples, classify_active_alerts
 from .config_model import ConfiguredThermostat
+from .config_rows import isoformat_or_none
 from .const import thermostat_entity_unique_id
 from .coordinator import (
     BeestatRuntimeData,
@@ -42,7 +43,7 @@ from .filter_forecast import (
     filter_forecast_revision,
 )
 from .profile import schedule_profile_payload
-from .runtime import BeestatStatisticsConfigEntry, BeestatStatisticsRuntime
+from .runtime import BeestatStatisticsConfigEntry
 from .thermostat_settings import (
     absolute_temperature_fahrenheit,
     audio_integer_setting,
@@ -242,7 +243,7 @@ GLOBAL_SENSOR_DESCRIPTIONS: tuple[BeestatSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda coordinator: (
-            coordinator.data.summary_row_count if coordinator.data else None
+            len(coordinator.data.summary_rows) if coordinator.data else None
         ),
     ),
     BeestatSensorEntityDescription(
@@ -299,13 +300,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Beestat Statistics sensors from a config entry."""
 
-    runtime: BeestatStatisticsRuntime = entry.runtime_data
-    async_add_new_entities(
-        runtime.coordinator,
-        async_add_entities,
-        _build_entities,
-        entry.async_on_unload,
-    )
+    async_add_new_entities(entry, async_add_entities, _build_entities)
 
 
 def _build_entities(
@@ -427,7 +422,7 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
         super().__init__(coordinator)
         link_entity_to_device(self, coordinator.hass, device_id)
         self.entity_description = description
-        self._device_info = device_info
+        self._attr_device_info = device_info
         self._attr_translation_key = description.translation_key
         self._attr_unique_id = description.key
 
@@ -456,12 +451,6 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
         return self.entity_description.native_unit_of_measurement
 
     @property
-    def device_info(self) -> DeviceInfo | None:
-        """Return the Home Assistant device this entity belongs to."""
-
-        return self._device_info
-
-    @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return compact diagnostic attributes for the status sensor."""
 
@@ -472,10 +461,12 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
         data = self.coordinator.data
         return {
             "last_error": self.coordinator.last_error,
-            "last_error_at": _isoformat(self.coordinator.last_error_at),
-            "last_runtime_fetch": _isoformat(data.fetched_at if data else None),
-            "summary_row_count": data.summary_row_count if data else None,
-            "last_import_success": _isoformat(self.coordinator.last_import_success_at),
+            "last_error_at": isoformat_or_none(self.coordinator.last_error_at),
+            "last_runtime_fetch": isoformat_or_none(data.fetched_at if data else None),
+            "summary_row_count": len(data.summary_rows) if data else None,
+            "last_import_success": isoformat_or_none(
+                self.coordinator.last_import_success_at
+            ),
             "last_imported_rows": self.coordinator.last_imported_rows,
             "last_import_source_rows": self.coordinator.last_import_source_rows,
             "last_import_partial": self.coordinator.last_import_partial,
@@ -510,7 +501,7 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
             ),
             "hourly_history_revision": self.coordinator.hourly_history_revision,
             "hourly_history_status": self.coordinator.hourly_history_status,
-            "last_filter_alert_dismiss_attempt_at": _isoformat(
+            "last_filter_alert_dismiss_attempt_at": isoformat_or_none(
                 self.coordinator.last_filter_alert_dismiss_attempt_at
             ),
             "last_filter_alert_dismiss_matched": (
@@ -1012,7 +1003,7 @@ def _room_temperature_spread_attributes(
         "profile_name": metadata.current_climate_name if metadata else None,
         "profile_ref": metadata.current_climate_ref if metadata else None,
         # The cloud membership's acquisition time, never the local projection time.
-        "metadata_synced_at": _isoformat(data.metadata_sync_success_at),
+        "metadata_synced_at": isoformat_or_none(data.metadata_sync_success_at),
         "configured_sensor_count": projection.participating_sensor_count,
         "configured_sensor_names": list(projection.participating_sensor_names),
         # Retained for entity-attribute compatibility. These are configured
@@ -1122,14 +1113,8 @@ def _filter_forecast_attributes(
         "max_age_days": forecast.max_age_days,
         "notice_days": forecast.notice_days,
         "remaining_runtime_hours": forecast.remaining_runtime_hours,
-        "runtime_due_date": (
-            forecast.runtime_due_date.isoformat()
-            if forecast.runtime_due_date is not None
-            else None
-        ),
-        "due_date": forecast.due_date.isoformat()
-        if forecast.due_date is not None
-        else None,
+        "runtime_due_date": isoformat_or_none(forecast.runtime_due_date),
+        "due_date": isoformat_or_none(forecast.due_date),
     }
 
 
@@ -1145,33 +1130,17 @@ def _filter_forecast_snapshot_attributes(
     return {
         **filter_forecast_quality_attributes(forecast),
         "forecast_revision": filter_forecast_revision(forecast),
-        "changed_date": (
-            forecast.changed_date.isoformat()
-            if forecast.changed_date is not None
-            else None
-        ),
-        "changed_at": (
-            forecast.changed_at.isoformat() if forecast.changed_at is not None else None
-        ),
+        "changed_date": isoformat_or_none(forecast.changed_date),
+        "changed_at": isoformat_or_none(forecast.changed_at),
         "changed_source": forecast.changed_source,
         "runtime_hours": forecast.runtime_hours,
         "recent_runtime_hours_per_day": forecast.recent_runtime_hours_per_day,
         "lifetime_runtime_hours": forecast.lifetime_runtime_hours,
         "remaining_runtime_hours": forecast.remaining_runtime_hours,
-        "runtime_due_date": (
-            forecast.runtime_due_date.isoformat()
-            if forecast.runtime_due_date is not None
-            else None
-        ),
+        "runtime_due_date": isoformat_or_none(forecast.runtime_due_date),
         "max_age_days": forecast.max_age_days,
-        "max_age_due_date": (
-            forecast.max_age_due_date.isoformat()
-            if forecast.max_age_due_date is not None
-            else None
-        ),
-        "due_date": (
-            forecast.due_date.isoformat() if forecast.due_date is not None else None
-        ),
+        "max_age_due_date": isoformat_or_none(forecast.max_age_due_date),
+        "due_date": isoformat_or_none(forecast.due_date),
         "days_remaining": forecast.days_remaining,
         "notice_days": forecast.notice_days,
         "due": forecast.due,
@@ -1215,7 +1184,7 @@ def _scheduled_profile_attributes(
         "current_profile_ref": metadata.current_climate_ref,
         "next_scheduled_profile": metadata.next_scheduled_climate_name,
         "next_scheduled_profile_ref": metadata.next_scheduled_climate_ref,
-        "next_scheduled_at": _isoformat(metadata.next_scheduled_at),
+        "next_scheduled_at": isoformat_or_none(metadata.next_scheduled_at),
         "profiles": _schedule_profile_attributes(metadata),
     }
 
@@ -1250,8 +1219,8 @@ def _data_window_attributes(
     if metadata is None:
         return None
     return {
-        "data_begin": _isoformat(metadata.data_begin),
-        "data_end": _isoformat(metadata.data_end),
+        "data_begin": isoformat_or_none(metadata.data_begin),
+        "data_end": isoformat_or_none(metadata.data_end),
     }
 
 
@@ -1288,13 +1257,9 @@ def _active_alert_category_attributes(
     }
 
 
-def _isoformat(value: datetime | None) -> str | None:
-    return value.isoformat() if value else None
-
-
 def _mapping_summary_attributes(
     data: BeestatRuntimeData | None,
-) -> dict[str, int | None]:
+) -> Mapping[str, int | None]:
     """Return compact HomeKit mapping counts for the status sensor."""
 
     if data is None:
@@ -1309,4 +1274,4 @@ def _mapping_summary_attributes(
             "local_room_sensor_count": None,
         }
 
-    return {**mapping_summary(data)}
+    return mapping_summary(data)

@@ -51,7 +51,7 @@ def prepare_history_delta(
     end: str | datetime,
     evaluated_at: str | datetime,
     acquisition_id: str,
-) -> dict[str, Any] | None:
+) -> list[dict[str, Any]] | None:
     """Resolve complete ordered input, then retain changed and compacted rows.
 
     Each incoming item is ``{manifest: SourceManifest, original_bytes: bytes}``.
@@ -77,20 +77,14 @@ def prepare_history_delta(
         manifest = item["manifest"]
         grouped[_resource_key(manifest)].append(item)
     chunks: list[dict[str, Any]] = []
-    changed_resources: list[str] = []
-    changed_rows = 0
     compaction = baseline.get("compaction", {})
     for key, items in sorted(grouped.items()):
         ordered = sorted(items, key=lambda item: item["manifest"]["chunk_index"])
         resource = baseline["resources"].get(key)
         days = {utc(day) for day in compaction.get(key, ())}
         rows = _changed_rows(ordered, resource, first, stop, days)
-        if not rows:
-            continue
-        prepared = _chunks(rows, ordered, baseline, evaluation)
-        chunks.extend({"resource_key": key, **chunk} for chunk in prepared)
-        changed_resources.append(key)
-        changed_rows += len(rows)
+        if rows:
+            chunks.extend(_chunks(rows, ordered, baseline, evaluation))
     if not chunks:
         return None
     if (
@@ -98,19 +92,7 @@ def prepare_history_delta(
         or sum(len(item["content"]) for item in chunks) > MAX_BUNDLE_BYTES
     ):
         raise ValueError("history_delta_bundle_limit")
-    return {
-        "format": DELTA_FORMAT,
-        "evaluation_version": EVALUATION_VERSION,
-        "baseline_source_revision": baseline["source_revision"],
-        "baseline_digest": baseline["baseline_digest"],
-        "acquisition_id": acquisition_id,
-        "start": first.isoformat(),
-        "end": stop.isoformat(),
-        "evaluated_at": evaluation.isoformat(),
-        "changed_resources": changed_resources,
-        "changed_rows": changed_rows,
-        "chunks": chunks,
-    }
+    return chunks
 
 
 def _public_identity(identity: Mapping[str, Any]) -> dict[str, Any]:
@@ -354,8 +336,6 @@ def _chunks(
             "original_byte_count": len(content),
             "chunk_byte_offset": 0,
         }
-        # Validate the exact self-original shape against the source parser before
-        # returning any preparation; this does not stage or admit the delta.
         if len(parse_source(content, manifest)) != row_count:
             raise ValueError("history_delta_payload_mismatch")
         result.append(
@@ -363,7 +343,6 @@ def _chunks(
                 "content": content,
                 "manifest": deepcopy(manifest),
                 "sha256": checksum,
-                "row_count": row_count,
             }
         )
     return result

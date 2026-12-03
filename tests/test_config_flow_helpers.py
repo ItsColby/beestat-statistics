@@ -140,27 +140,11 @@ class ConfigFlowHelpersTest(unittest.TestCase):
                 )
             ),
         )
-        choices = self.config_flow._sensor_options(entry)
-        self.assertEqual({item["value"] for item in choices}, {"2001", "2002", "2003"})
+        choices = self.config_flow._sensor_choices(entry)
         self.assertEqual(
-            self.config_flow._inactive_resource_ids(
-                entry, rows_attribute="sensor_rows", id_field="sensor_id"
-            ),
-            {2001},
+            {item["value"] for item in choices.options}, {"2001", "2002", "2003"}
         )
-
-    def test_saved_sensor_mapping_identity_uses_override_id_not_parent(self) -> None:
-        override = {
-            "id": 2001,
-            "thermostat_id": 1001,
-            "temperature_entity_id": "sensor.selected",
-        }
-        self.assertEqual(
-            self.config_flow._effective_override(
-                {"sensors": [override]}, "sensors", 2001
-            ),
-            override,
-        )
+        self.assertEqual(choices.inactive_ids, {2001})
 
     def test_automatic_mapping_rechecks_current_registry_device_conflicts(self) -> None:
         first = types.SimpleNamespace(

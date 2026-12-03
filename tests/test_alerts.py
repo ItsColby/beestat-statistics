@@ -40,12 +40,14 @@ class AlertClassificationTest(unittest.TestCase):
                 )
 
     def test_source_aliases_share_the_canonical_classification(self) -> None:
-        for field in ("code", "alertNumber"):
-            for type_field in ("type", "notificationType", "source"):
-                for code, expected in (
-                    (0, "unknown"),
-                    (9999, "unknown"),
-                    (3137, "maintenance"),
+        for type_field in ("type", "notificationType", "source"):
+            with self.subTest(type_field=type_field, code=None):
+                self.assertTrue(alerts.is_filter_alert({type_field: "Replace filter"}))
+            for field in ("code", "alertNumber"):
+                for code, expected, dismissible in (
+                    (0, "unknown", False),
+                    (9999, "unknown", False),
+                    (3137, "maintenance", True),
                 ):
                     with self.subTest(field=field, type_field=type_field, code=code):
                         alert = {field: code, type_field: "Filter sensor fault"}
@@ -56,6 +58,7 @@ class AlertClassificationTest(unittest.TestCase):
                         self.assertEqual(example["category"], expected)
                         self.assertEqual(example["code"], str(code))
                         self.assertEqual(example["type"], "Filter sensor fault")
+                        self.assertIs(alerts.is_filter_alert(alert), dismissible)
 
     def test_fault_with_maintenance_words_stays_equipment(self) -> None:
         self.assertEqual(
@@ -124,8 +127,12 @@ class AlertClassificationTest(unittest.TestCase):
 
     def test_legacy_text_and_empty_alert_contracts_remain(self) -> None:
         self.assertEqual(alerts.classify_active_alerts(()), "none")
-        self.assertEqual(
-            alerts.classify_active_alerts(({"text": "Replace filter"},)),
-            "maintenance",
+        cases = (
+            ("legacy text", ({"text": "Replace filter"},), "maintenance"),
+            ("empty alert", ({},), "unknown"),
+            ("equipment", ({"text": "System fault: not cooling"},), "equipment"),
+            ("unrecognized code", ({"code": "unrecognized_code"},), "unknown"),
         )
-        self.assertEqual(alerts.classify_active_alerts(({},)), "unknown")
+        for name, active, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(alerts.classify_active_alerts(active), expected)

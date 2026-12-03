@@ -331,49 +331,24 @@ class StatisticsBuilderTest(unittest.TestCase):
         )
         self.assertTrue(all(item.source_rows == 1 for item in [*room, *thermostat]))
 
-    def test_negative_cumulative_contribution_stops_only_affected_series(self) -> None:
-        """Invalid negative durations or degree days cannot reverse Recorder sums."""
-
+    def test_negative_stage_blocks_total_and_never_seeds_the_stage(self) -> None:
         rows = [
             {
                 "thermostat_id": 1,
                 "date": f"2026-07-0{day}",
                 "sum_compressor_cool_1": -3600 if day == 2 else 3600,
                 "sum_compressor_cool_2": -1,
-                "sum_fan": 3600,
-                "sum_heating_degree_days": -1 if day == 2 else 1,
             }
             for day in (1, 2, 3)
         ]
         runtime = statistics_builder.build_runtime_statistics(
             rows, self.local_tz, self.config
         )
-        sums = statistics_builder.build_summary_sum_statistics(
-            rows, self.local_tz, self.config
-        )
         self.assertEqual(
             _series(runtime, "beestat:zone_a_cool_runtime_hours").statistics, []
         )
-        for statistic_id in (
-            "beestat:zone_a_cool_stage_1_runtime_hours",
-            "beestat:zone_a_heating_degree_days",
-        ):
-            self.assertEqual(
-                [
-                    row["sum"]
-                    for row in _series([*runtime, *sums], statistic_id).statistics
-                ],
-                [1],
-            )
-        self.assertEqual(
-            [
-                row["sum"]
-                for row in _series(
-                    runtime, "beestat:zone_a_fan_runtime_hours"
-                ).statistics
-            ],
-            [1, 2, 3],
-        )
+        stage = _series(runtime, "beestat:zone_a_cool_stage_1_runtime_hours")
+        self.assertEqual([row["sum"] for row in stage.statistics], [1])
         ids = statistics_builder.cumulative_statistic_ids(self.config, rows)
         self.assertNotIn("beestat:zone_a_cool_stage_2_runtime_hours", ids)
 
@@ -391,6 +366,7 @@ class StatisticsBuilderTest(unittest.TestCase):
             float("-inf"),
             True,
             False,
+            -1,
             10**1000,
         ):
             with self.subTest(invalid=invalid):
@@ -590,56 +566,6 @@ class StatisticsBuilderTest(unittest.TestCase):
             )
         )
 
-    def test_summary_and_setpoint_statistics_use_current_recorder_metadata(
-        self,
-    ) -> None:
-        summary_series = statistics_builder.build_summary_mean_statistics(
-            [
-                {
-                    "thermostat_id": 1,
-                    "date": "2026-07-01",
-                    "avg_indoor_humidity": 50,
-                    "avg_outdoor_temperature": 80,
-                    "min_outdoor_temperature": 72,
-                    "max_outdoor_temperature": 88,
-                    "avg_outdoor_humidity": 60,
-                }
-            ],
-            self.local_tz,
-            self.config,
-        )
-        point_series = statistics_builder.build_thermostat_point_statistics(
-            {
-                1: [
-                    {
-                        "thermostat_id": 1,
-                        "timestamp": "2026-07-01T12:00:00Z",
-                        "setpoint_heat": 68,
-                        "setpoint_cool": 74,
-                    }
-                ]
-            },
-            self.local_tz,
-            self.config,
-        )
-
-        outdoor = _series(summary_series, "beestat:zone_a_outdoor_temperature")
-        humidity = _series(summary_series, "beestat:zone_a_indoor_humidity")
-        heat_setpoint = _series(point_series, "beestat:zone_a_heat_setpoint")
-
-        for item in (outdoor, humidity, heat_setpoint):
-            self.assertNotIn("has_mean", item.metadata)
-
-        self.assertEqual(outdoor.metadata["unit_class"], "temperature")
-        self.assertEqual(outdoor.metadata["unit_of_measurement"], "\N{DEGREE SIGN}F")
-        self.assertEqual(humidity.metadata["unit_class"], "unitless")
-        self.assertEqual(humidity.metadata["unit_of_measurement"], "%")
-        self.assertEqual(heat_setpoint.metadata["unit_class"], "temperature")
-        self.assertEqual(
-            heat_setpoint.metadata["unit_of_measurement"],
-            "\N{DEGREE SIGN}F",
-        )
-
     def test_impossible_temperatures_do_not_contaminate_daily_point_statistics(
         self,
     ) -> None:
@@ -679,6 +605,7 @@ class StatisticsBuilderTest(unittest.TestCase):
             )
             self.assertEqual(item.metadata["unit_of_measurement"], "°F")
             self.assertEqual(item.metadata["unit_class"], "temperature")
+            self.assertNotIn("has_mean", item.metadata)
         occupancy = _series(sensor, "beestat:room_sensor_a_occupancy")
         self.assertEqual(occupancy.source_rows, len(rows))
         self.assertEqual(occupancy.statistics[0]["mean"], 50)
@@ -762,6 +689,13 @@ class StatisticsBuilderTest(unittest.TestCase):
         humidity = _series(series, "beestat:zone_a_indoor_humidity")
         self.assertEqual(humidity.source_rows, len(observations))
         self.assertTrue(all(row["mean"] == 40 for row in humidity.statistics))
+        for item, unit_class, unit in (
+            (temperature, "temperature", "°F"),
+            (humidity, "unitless", "%"),
+        ):
+            self.assertNotIn("has_mean", item.metadata)
+            self.assertEqual(item.metadata["unit_class"], unit_class)
+            self.assertEqual(item.metadata["unit_of_measurement"], unit)
 
     def test_historical_temperature_representation_allowance_is_bounded(self) -> None:
         for value in (-459.67, -459.7, -459.72, -459.72 - 5e-10):

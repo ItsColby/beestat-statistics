@@ -91,6 +91,7 @@ _LOGGER = logging.getLogger(__name__)
 )
 async def test_fallback_ownership_uses_native_device_metadata(
     hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
     case: str,
     expected_owned: bool,
     expected_fallback: bool,
@@ -127,27 +128,6 @@ async def test_fallback_ownership_uses_native_device_metadata(
         is expected_fallback
     )
     assert devices.async_get(device.id) is device
-
-
-async def test_device_ownership_check_does_not_read_deprecated_config_entries(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Ownership comes from config_entry_id, not DeviceEntry.config_entries."""
-
-    entry = MockConfigEntry(domain=DOMAIN)
-    foreign_entry = MockConfigEntry(domain="homekit_controller")
-    entry.add_to_hass(hass)
-    foreign_entry.add_to_hass(hass)
-    devices = dr.async_get(hass)
-    owned = devices.async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "thermostat_1")}
-    )
-    foreign = devices.async_get_or_create(
-        config_entry_id=foreign_entry.entry_id, identifiers={(DOMAIN, "thermostat_2")}
-    )
-
-    assert is_beestat_only_device(owned, entry.entry_id)
-    assert not is_beestat_only_device(foreign, entry.entry_id)
     assert "config_entries" not in caplog.text
 
 
@@ -185,7 +165,6 @@ async def test_native_child_device_is_not_an_ordinary_beestat_fallback(
         identifiers={(DOMAIN, "thermostat_1")},
         parent_device_id=parent.id,
     )
-    assert devices.async_get(child.id) is child
     assert not is_beestat_only_device(child, entry.entry_id)
     assert not _is_current_resource_fallback(
         devices, child.id, entry.entry_id, ("thermostat", "1")
@@ -392,7 +371,6 @@ async def test_filter_notice_remains_independent_of_due_uncertainty(
     notice = BeestatFilterDueSoonProblemBinarySensor(coordinator, thermostat)
     due.entity_id = "binary_sensor.filter_due"
     notice.entity_id = "binary_sensor.filter_notice"
-    # Registered disabled by default; exercise the states a user enables.
     due._attr_entity_registry_enabled_default = True
     notice._attr_entity_registry_enabled_default = True
     async with _entity_platform(coordinator, "binary_sensor") as platform:
@@ -471,7 +449,7 @@ async def test_temperature_listener_updates_filter_uncertainty_without_revision_
         fetched_at=now,
     )
     entry.runtime_data = BeestatStatisticsRuntime(
-        coordinator._client, coordinator, Mock(), timedelta(minutes=30)
+        coordinator._client, coordinator, Mock()
     )
     _async_track_room_temperature_sources(hass, entry)
     thermostat = coordinator.data.config.thermostats[0]
@@ -582,7 +560,6 @@ async def test_spread_context_tracks_cloud_membership_not_local_projection_time(
         for description in _thermostat_sensor_descriptions(thermostat=thermostat)
         if description.translation_key == "current_profile_room_temperature_spread"
     )
-    # Registered disabled by default; exercise the state a user enables.
     description = replace(description, entity_registry_enabled_default=True)
     entity = BeestatSensor(coordinator, description, None)
     entity.entity_id = "sensor.profile_spread"

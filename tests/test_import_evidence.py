@@ -10,50 +10,29 @@ from custom_components.beestat_statistics import import_evidence
 class SkippedWindowEvidenceTest(unittest.TestCase):
     """Validate bounded counts and identifier-free source examples."""
 
-    def setUp(self) -> None:
-        self.module = import_evidence
-
-    def test_counts_every_window_but_retains_only_three_safe_examples(self) -> None:
-        evidence = self.module.SkippedWindowEvidence()
-
-        for index in range(5):
-            evidence.record(
-                "runtime_sensor" if index < 4 else "runtime_thermostat",
-                start=f"2026-08-0{index + 1} 00:00:00",
-                end=f"2026-08-0{index + 2} 00:00:00",
-            )
-
-        self.assertEqual(evidence.total_count, 5)
-        self.assertEqual(evidence.runtime_sensor_count, 4)
-        self.assertEqual(evidence.runtime_thermostat_count, 1)
-        self.assertEqual(len(evidence.examples), 3)
-        self.assertTrue(
-            all(
-                set(example) == {"resource", "start", "end"}
-                for example in evidence.examples
-            )
-        )
-
-    def test_duplicate_resource_windows_count_but_do_not_hide_other_examples(
+    def test_counts_every_window_and_retains_first_three_distinct_examples(
         self,
     ) -> None:
-        evidence = self.module.SkippedWindowEvidence()
-
-        for _index in range(4):
-            evidence.record(
-                "runtime_sensor",
-                start="2026-08-01 00:00:00",
-                end="2026-08-02 00:00:00",
-            )
-        evidence.record(
+        evidence = import_evidence.SkippedWindowEvidence()
+        resources = (
+            "runtime_sensor",
             "runtime_thermostat",
-            start="2026-08-02 00:00:00",
-            end="2026-08-03 00:00:00",
-        )
-
-        self.assertEqual(evidence.total_count, 5)
-        self.assertEqual(len(evidence.examples), 2)
-        self.assertEqual(
-            evidence.examples[-1]["resource"],
+            "runtime_sensor",
+            "runtime_sensor",
             "runtime_thermostat",
         )
+        examples = tuple(
+            {
+                "resource": resource,
+                "start": f"2026-08-{day:02d} 00:00:00",
+                "end": f"2026-08-{day + 1:02d} 00:00:00",
+            }
+            for day, resource in enumerate(resources, 1)
+        )
+        for index in (0, 0, 0, 0, 1, 2, 3, 4):
+            evidence.record(**examples[index])
+
+        self.assertEqual(evidence.total_count, 8)
+        self.assertEqual(evidence.runtime_sensor_count, 6)
+        self.assertEqual(evidence.runtime_thermostat_count, 2)
+        self.assertEqual(evidence.examples, examples[:3])

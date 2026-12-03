@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from custom_components.beestat_statistics import config_model
 from custom_components.beestat_statistics import hourly_history_values as values
 from custom_components.beestat_statistics import hourly_statistics as hourly
+from custom_components.beestat_statistics.hourly_rows import finite_number
 from tests import history_contract as contract
 
 
@@ -334,12 +335,10 @@ class HourlyHistoryValuesTest(unittest.TestCase):
 
     def test_inventory_only_descriptors_do_not_claim_admission_or_create_rows(self):
         source, identity = self.build()
-        inventory = tuple(replace(item, hours=(), source_rows=0) for item in source)
+        inventory = tuple(replace(item, hours=()) for item in source)
         result = values.build_history_series(inventory, identity)
         self.assertEqual(len(result), len(source))
-        self.assertTrue(
-            all(not item.hours and item.source_rows == 0 for item in result)
-        )
+        self.assertTrue(all(not item.hours for item in result))
         self.assertTrue(
             all(item.descriptor["writer_status"] == "unselected" for item in result)
         )
@@ -405,3 +404,10 @@ class HourlyHistoryValuesTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "statistic_identity_collision"):
             values.build_history_series(only_thermostats, changed_identity, saved=saved)
+
+    def test_finite_number_accepts_only_finite_real_numbers(self):
+        self.assertEqual(finite_number(3), 3.0)
+        self.assertEqual(finite_number(-1.5), -1.5)
+        for value in (True, "1", None, float("nan"), float("inf"), 10**400):
+            with self.subTest(value=value):
+                self.assertIsNone(finite_number(value))

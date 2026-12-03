@@ -529,7 +529,6 @@ async def test_failed_routine_advance_holds_the_operation_without_aborting_impor
         assert reason == "history_operation_blocked"
         assert runtime.importer.hourly.history_status()["status"] == "blocked"
         assert not runtime.importer.hourly.has_pending_history
-    # The held operation is reported, not reacquired or retried.
     read.assert_awaited_once()
 
 
@@ -547,8 +546,6 @@ async def test_durable_baseline_change_during_capture_cannot_accept_stale_delta(
     rows[0]["fan"] = 150
 
     async def concurrent_native_change(*_args, **_kwargs):
-        # Simulate an independently changed, valid native owner while network I/O
-        # is suspended. No second fake importer or alternate journal is involved.
         await runtime.store.async_save(changed)
         return _response(rows)
 

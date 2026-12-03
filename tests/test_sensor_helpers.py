@@ -550,7 +550,6 @@ class SensorHelpersTest(unittest.TestCase):
             "2026-08-14",
         )
 
-        # Unknown exposure that could consume the whole lifetime is due today.
         unbounded_by_hours = forecast(
             coverage="partial", unknown_interval_seconds=500 * 3600
         )
@@ -631,9 +630,7 @@ class SensorHelpersTest(unittest.TestCase):
             ).earliest_due_date
         )
 
-    def test_filter_forecast_preserves_unknown_runtime_on_replacement_date(
-        self,
-    ) -> None:
+    def test_filter_forecast_preserves_runtime_on_replacement_date(self) -> None:
         thermostat = self.config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
@@ -642,92 +639,40 @@ class SensorHelpersTest(unittest.TestCase):
             filter_max_age_days=90,
             filter_notice_days=7,
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 7, 5),
-            filter_changed_source="native",
-            filter_runtime_hours=None,
-            filter_runtime_observation=self.filter_runtime.FilterRuntimeObservation(
-                None, "unknown", None, 0, "pending_data", None
+        today = date(2026, 7, 5)
+        pending = self.filter_runtime.FilterRuntimeObservation(
+            None, "unknown", None, 0, "pending_data", None
+        )
+        for source, runtime, extra, expected in (
+            (
+                "native",
+                None,
+                {"filter_runtime_observation": pending},
+                (None, None, None, None),
             ),
-            recent_runtime_hours_per_day=15.4,
-        )
-
-        forecast = self.sensor.build_filter_forecast(
-            thermostat,
-            summary,
-            today=date(2026, 7, 5),
-        )
-
-        self.assertIsNone(forecast.runtime_hours)
-        self.assertIsNone(forecast.remaining_runtime_hours)
-        self.assertIsNone(forecast.runtime_due_date)
-        self.assertIsNone(forecast.due)
-        self.assertFalse(forecast.due_soon)
-
-    def test_filter_forecast_preserves_observed_runtime_on_replacement_date(
-        self,
-    ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="main",
-            name="Main",
-            filter_lifetime_runtime_hours=250,
-            filter_max_age_days=90,
-            filter_notice_days=7,
-        )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 7, 5),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=2.0,
-            recent_runtime_hours_per_day=15.4,
-        )
-
-        forecast = self.sensor.build_filter_forecast(
-            thermostat,
-            summary,
-            today=date(2026, 7, 5),
-        )
-
-        self.assertEqual(forecast.runtime_hours, 2.0)
-        self.assertEqual(forecast.remaining_runtime_hours, 248.0)
-        self.assertEqual(forecast.runtime_due_date, date(2026, 7, 21))
-        self.assertFalse(forecast.due)
-        self.assertFalse(forecast.due_soon)
-
-    def test_active_alert_category_separates_maintenance_from_equipment(self) -> None:
-        self.assertEqual(
-            self.sensor.classify_active_alerts(
-                (
-                    {
-                        "code": "3140",
-                        "type": "thermostat",
-                        "text": "It is time to have your HVAC system inspected.",
-                    },
+            ("home_assistant", 2.0, {}, (2.0, 248.0, date(2026, 7, 21), False)),
+        ):
+            with self.subTest(source=source):
+                summary = types.SimpleNamespace(
+                    filter_changed_date=today,
+                    filter_changed_source=source,
+                    filter_runtime_hours=runtime,
+                    recent_runtime_hours_per_day=15.4,
+                    **extra,
                 )
-            ),
-            "maintenance",
-        )
-        self.assertEqual(
-            self.sensor.classify_active_alerts(
-                ({"text": "System fault: not cooling"},)
-            ),
-            "equipment",
-        )
-        self.assertEqual(self.sensor.classify_active_alerts(()), "none")
-
-    def test_maintenance_alert_does_not_hide_an_unknown_or_equipment_alert(
-        self,
-    ) -> None:
-        maintenance = {"text": "Replace the filter"}
-        unknown = {"code": "unrecognized_code"}
-        equipment = {"text": "System fault: not cooling"}
-        self.assertEqual(
-            self.sensor.classify_active_alerts((maintenance, unknown)), "unknown"
-        )
-        self.assertEqual(
-            self.sensor.classify_active_alerts((equipment, maintenance, unknown)),
-            "equipment",
-        )
+                forecast = self.sensor.build_filter_forecast(
+                    thermostat, summary, today=today
+                )
+                self.assertEqual(
+                    (
+                        forecast.runtime_hours,
+                        forecast.remaining_runtime_hours,
+                        forecast.runtime_due_date,
+                        forecast.due,
+                    ),
+                    expected,
+                )
+                self.assertFalse(forecast.due_soon)
 
     def test_entity_surface_keeps_primary_entities_and_classifies_details(self) -> None:
         thermostat = self.config_model.ConfiguredThermostat(
@@ -765,7 +710,6 @@ class SensorHelpersTest(unittest.TestCase):
         self,
     ) -> None:
         snapshot = self.thermostat_settings.ThermostatSettingsSnapshot(
-            thermostat_id=1,
             source_details={},
             settings={
                 "tempCorrection": -5,
@@ -822,7 +766,6 @@ class SensorHelpersTest(unittest.TestCase):
             )
         }
         snapshot = self.thermostat_settings.ThermostatSettingsSnapshot(
-            thermostat_id=1,
             source_details={},
             settings={
                 "tempCorrection": -5000,

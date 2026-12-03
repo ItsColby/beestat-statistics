@@ -27,6 +27,7 @@ from .hourly_history_contract import (
     digest,
     utc,
 )
+from .hourly_rows import finite_number
 
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
@@ -82,8 +83,6 @@ def history_response(
     quantity, hours/native_rows/legacy_days lists by quantity, pending_affected
     half-open windows, and root/source/coverage revisions. Proofs have an explicit
     committed flag, status, slot counts, native expected fields and provenance.
-    Follow-up pages repeat the returned evaluated_at and view_token; neither
-    the live clock nor a different page size changes the captured evaluation.
     """
 
     query = _query(request, context)
@@ -259,7 +258,10 @@ def _series(
     identifier = descriptor["quantity_id"]
     proofs = _by_start(material.get("hours", {}).get(identifier, []))
     native = _by_start(material.get("native_rows", {}).get(identifier, []))
-    pending = _pending_windows(material.get("pending_affected", {}).get(identifier, []))
+    pending = tuple(
+        bounds(window[0], window[1])
+        for window in material.get("pending_affected", {}).get(identifier, [])
+    )
     holds = _source_holds(material.get("source_holds", {}).get(identifier, []))
     metadata_ok = _metadata_agrees(
         descriptor,
@@ -301,10 +303,6 @@ def _by_start(rows: list[dict[str, Any]]) -> dict[datetime, dict[str, Any]]:
             raise ValueError("history_duplicate_hour")
         result[start] = row
     return result
-
-
-def _pending_windows(windows: list[list[str]]) -> tuple[tuple[datetime, datetime], ...]:
-    return tuple(bounds(window[0], window[1]) for window in windows)
 
 
 def _source_holds(
@@ -457,8 +455,8 @@ def _native_matches(
 ) -> bool:
     if (
         not isinstance(native, Mapping)
-        or _finite(native.get("mean")) is None
-        or _finite(proof.get("mean")) is None
+        or finite_number(native.get("mean")) is None
+        or finite_number(proof.get("mean")) is None
     ):
         return False
     if any(native.get(field) is not None for field in ("state", "sum")):
@@ -471,7 +469,9 @@ def _native_matches(
 
 
 def _measurement_valid(row: Mapping[str, Any]) -> bool:
-    mean, low, high = (_finite(row.get(field)) for field in ("mean", "min", "max"))
+    mean, low, high = (
+        finite_number(row.get(field)) for field in ("mean", "min", "max")
+    )
     return (
         mean is not None
         and low is not None
@@ -481,7 +481,7 @@ def _measurement_valid(row: Mapping[str, Any]) -> bool:
 
 
 def _logical_value(kind: str, native_mean: Any) -> float:
-    value = _finite(native_mean)
+    value = finite_number(native_mean)
     if value is None:
         raise ValueError("history_nonfinite_value")
     return value / {"runtime": 100, "degree_days": 24, "measurement": 1}[kind]
@@ -523,15 +523,6 @@ def _strings(value: Any) -> list[str]:
     if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
         raise ValueError("history_provenance_invalid")
     return sorted(set(value))
-
-
-def _finite(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        return float(value) if math.isfinite(value) else None
-    except OverflowError:
-        return None
 
 
 def _sum(values: list[float]) -> float | None:
@@ -706,29 +697,29 @@ def _legacy_value(
     ):
         return None
     if descriptor["kind"] == "measurement":
-        if legacy.get(
-            "method"
-        ) != "legacy_sample_mean" or not _legacy_measurement_valid(legacy):
-            return None
-        return _finite(legacy["mean"])
+        return (
+            _legacy_measurement_mean(legacy)
+            if legacy.get("method") == "legacy_sample_mean"
+            else None
+        )
     return _legacy_difference(query, first, legacy)
 
 
-def _legacy_measurement_valid(row: Mapping[str, Any]) -> bool:
-    mean = _finite(row.get("mean"))
+def _legacy_measurement_mean(row: Mapping[str, Any]) -> float | None:
+    mean = finite_number(row.get("mean"))
     if mean is None:
-        return False
+        return None
     for field in ("min", "max"):
         if row.get(field) is None:
             continue
-        value = _finite(row[field])
+        value = finite_number(row[field])
         if (
             value is None
             or (field == "min" and value > mean)
             or (field == "max" and value < mean)
         ):
-            return False
-    return True
+            return None
+    return mean
 
 
 def _legacy_qualified(
@@ -762,7 +753,8 @@ def _legacy_difference(
         or legacy.get("predecessor_valid") is not True
     ):
         return None
-    previous, current = _finite(legacy.get("previous_sum")), _finite(legacy.get("sum"))
+    previous = finite_number(legacy.get("previous_sum"))
+    current = finite_number(legacy.get("sum"))
     if (
         previous is None
         or current is None

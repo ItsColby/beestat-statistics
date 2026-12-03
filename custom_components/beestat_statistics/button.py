@@ -59,10 +59,9 @@ async def async_setup_entry(
 
     runtime: BeestatStatisticsRuntime = entry.runtime_data
     async_add_new_entities(
-        runtime.coordinator,
+        entry,
         async_add_entities,
         lambda coordinator: _build_entities(coordinator, runtime.importer),
-        entry.async_on_unload,
     )
 
 
@@ -143,7 +142,7 @@ class BeestatFilterChangedButton(
         super().__init__(coordinator)
         self._thermostat_id = thermostat.thermostat_id
         link_entity_to_device(self, coordinator.hass, thermostat.device_id)
-        self._device_info = thermostat_device_info(thermostat)
+        self._attr_device_info = thermostat_device_info(thermostat)
         self._attr_unique_id = thermostat_entity_unique_id(
             thermostat.thermostat_id,
             "mark_filter_changed",
@@ -168,9 +167,3 @@ class BeestatFilterChangedButton(
             thermostat.thermostat_id == self._thermostat_id
             for thermostat in data.config.thermostats
         )
-
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Return the Home Assistant device this entity belongs to."""
-
-        return self._device_info

@@ -8,7 +8,7 @@ from typing import Any
 from homeassistant.core import Event
 from homeassistant.helpers import entity_registry as er
 
-from .config_rows import effective_override_items
+from .config_rows import effective_override_map
 from .const import (
     CONF_CLIMATE_ENTITY_ID,
     CONF_CLIMATE_ENTITY_REF,
@@ -108,24 +108,24 @@ def resolve_override_entity_id(
     return _nonempty_string(override.get(entity_id_field))
 
 
-def mapping_form_defaults(
+def resolve_mapping_fields(
     registry: Any,
     override: Mapping[str, Any],
     fields: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Return form defaults with stable references resolved to current IDs."""
+    """Copy an override with stable references resolved to current entity IDs."""
 
-    defaults = dict(override)
+    resolved = dict(override)
     for field in fields:
         reference_field = entity_reference_field(field)
         if reference_field not in override:
             continue
         entity_id = resolve_entity_reference(registry, override.get(reference_field))
         if entity_id is None:
-            defaults.pop(field, None)
+            resolved.pop(field, None)
         else:
-            defaults[field] = entity_id
-    return defaults
+            resolved[field] = entity_id
+    return resolved
 
 
 def has_explicit_entity_mapping(
@@ -174,7 +174,7 @@ def configured_entity_references(
         (CONF_THERMOSTATS, THERMOSTAT_STABLE_ENTITY_FIELDS),
         (CONF_SENSORS, SENSOR_STABLE_ENTITY_FIELDS),
     ):
-        for item in effective_override_items(config_data.get(key)):
+        for item in effective_override_map(config_data.get(key)).values():
             if item.get("enabled") is False:
                 continue
             for field in fields:

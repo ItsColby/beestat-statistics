@@ -62,7 +62,7 @@ async def async_refresh_history(
     incoming = await _capture(importer, context, start, now, acquisition_id)
     context["check_current"]()
     evaluated_at = datetime.now(UTC)
-    delta = await importer._hass.async_add_executor_job(
+    chunks = await importer._hass.async_add_executor_job(
         partial(
             prepare_history_delta,
             incoming,
@@ -75,15 +75,8 @@ async def async_refresh_history(
         )
     )
     context["check_current"]()
-    if delta is None:
-        # Reevaluate retained evidence at this pass's fixed evaluation. Closure
-        # alone earns no credit: the manager still proves any native transition.
-        return await importer.hourly.async_refresh_history(
-            {"source_ids": [], "start": start.isoformat(), "end": end.isoformat()},
-            context=context,
-        )
     source_ids: list[str] = []
-    for chunk in delta["chunks"]:
+    for chunk in chunks or ():
         context["check_current"]()
         receipt = await async_stage_source(
             importer.hourly._store,
@@ -94,6 +87,7 @@ async def async_refresh_history(
         )
         context["check_current"]()
         source_ids.append(receipt["source_id"])
+    # The manager also reevaluates retained evidence when no chunks changed.
     return await importer.hourly.async_refresh_history(
         {
             "source_ids": source_ids,
@@ -147,8 +141,7 @@ async def _capture(
                 _serialize_capture, response
             )
             context["check_current"]()
-            # The provider horizon comes from the captured metadata, never the
-            # query end or elapsed time. Parser validates every captured row.
+            # Captured metadata fixes the horizon across query bounds and time.
             parent = next(
                 (
                     row

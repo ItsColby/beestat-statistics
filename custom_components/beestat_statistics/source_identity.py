@@ -43,18 +43,18 @@ def physical_thermostat_probe_devices(
         if serial and _is_ecobee(device):
             homekit_by_serial.setdefault(serial, set()).add(device_id)
 
-    candidates: dict[str, tuple[str, str]] = {}
+    candidates: dict[str, str] = {}
     cloud_by_serial: dict[str, set[str]] = {}
     for entry in entries:
         serial = _physical_probe_serial(entry, device_registry)
         if serial is None:
             continue
         cloud_by_serial.setdefault(serial, set()).add(entry.device_id)
-        candidates[entry.entity_id] = (serial, entry.device_id)
+        candidates[entry.entity_id] = serial
 
     return {
         entity_id: next(iter(homekit_by_serial[serial]))
-        for entity_id, (serial, _device_id) in candidates.items()
+        for entity_id, serial in candidates.items()
         if len(homekit_by_serial.get(serial, ())) == 1
         and len(cloud_by_serial[serial]) == 1
     }

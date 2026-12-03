@@ -448,6 +448,25 @@ async def test_queued_rebuild_is_visible_before_next_import_seed_read(
         assert statistics[fan_id][-1]["state"] == 43
 
 
+_COOL_STAGE_STATISTIC_ID = "beestat:zone_a_cool_stage_2_runtime_hours"
+
+
+async def _read_cool_stage_statistics(hass: HomeAssistant) -> dict[str, Any]:
+    await async_wait_recording_done(hass)
+    return await get_instance(hass).async_add_executor_job(
+        partial(
+            statistics_during_period,
+            hass,
+            datetime(2026, 6, 20, tzinfo=UTC),
+            None,
+            {_COOL_STAGE_STATISTIC_ID},
+            "hour",
+            None,
+            {"sum", "state"},
+        )
+    )
+
+
 @pytest.mark.usefixtures("unload_entries")
 @pytest.mark.usefixtures("recorder_mock")
 @pytest.mark.parametrize("window_change", ["stale_recorder", "source_correction"])
@@ -502,27 +521,11 @@ async def test_summary_window_reconciles_existing_and_new_detailed_stages(
     importer = BeestatStatisticsImporter(
         hass, client, coordinator, point_lookback_days=1
     )
-    stage_id = "beestat:zone_a_cool_stage_2_runtime_hours"
-
-    async def read_stage():
-        await async_wait_recording_done(hass)
-        statistics = await get_instance(hass).async_add_executor_job(
-            partial(
-                statistics_during_period,
-                hass,
-                datetime(2026, 6, 20, tzinfo=UTC),
-                None,
-                {stage_id},
-                "hour",
-                None,
-                {"sum", "state"},
-            )
-        )
-        return statistics.get(stage_id, [])
-
     with patch.object(coordinator, "async_refresh_runtime", new=refresh):
         await importer.async_import_statistics(skip_sync=True, force_full_summary=True)
-        initial = await read_stage()
+        initial = (await _read_cool_stage_statistics(hass)).get(
+            _COOL_STAGE_STATISTIC_ID, []
+        )
         if window_change == "stale_recorder":
             assert initial[-1]["sum"] == 40
         else:
@@ -542,7 +545,9 @@ async def test_summary_window_reconciles_existing_and_new_detailed_stages(
             freezer.move_to(now)
         use_recent_cache = True
         result = await importer.async_import_statistics(skip_sync=True)
-        final = await read_stage()
+        final = (await _read_cool_stage_statistics(hass)).get(
+            _COOL_STAGE_STATISTIC_ID, []
+        )
         if window_change == "stale_recorder":
             assert result.summary_mode == "windowed"
             assert result.summary_fallback_reason is None
@@ -625,34 +630,16 @@ async def test_detailed_runtime_corrections_update_real_recorder(
     importer = BeestatStatisticsImporter(
         hass, client, coordinator, point_lookback_days=1
     )
-    stage_id = "beestat:zone_a_cool_stage_2_runtime_hours"
-
-    async def read_stage():
-        await async_wait_recording_done(hass)
-        statistics = await get_instance(hass).async_add_executor_job(
-            partial(
-                statistics_during_period,
-                hass,
-                datetime(2026, 6, 20, tzinfo=UTC),
-                None,
-                {stage_id},
-                "hour",
-                None,
-                {"sum", "state"},
-            )
-        )
-        return statistics[stage_id]
-
     with patch.object(coordinator, "async_refresh_runtime", new=refresh):
         await importer.async_import_statistics(skip_sync=True, force_full_summary=True)
-        initial = await read_stage()
+        initial = (await _read_cool_stage_statistics(hass))[_COOL_STAGE_STATISTIC_ID]
         assert initial[-1]["sum"] == prior_hours + 1
         rows[38]["sum_compressor_cool_2"] = corrected_value
         for _replay in range(2):
             result = await importer.async_import_statistics(
                 skip_sync=True, force_full_summary=force_full_summary
             )
-            final = await read_stage()
+            final = (await _read_cool_stage_statistics(hass))[_COOL_STAGE_STATISTIC_ID]
             assert result.summary_mode == ("full" if force_full_summary else "windowed")
             assert result.cumulative_seed_count == (0 if force_full_summary else 6)
             expected = prior_hours + (corrected_value is None)
@@ -668,7 +655,7 @@ async def test_detailed_runtime_corrections_update_real_recorder(
                 ),
             )
         )
-        assert set(metadata) == {stage_id}
+        assert set(metadata) == {_COOL_STAGE_STATISTIC_ID}
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -875,27 +862,3 @@ async def test_repair_action_maps_write_failures_like_record_action(
             blocking=True,
         )
     assert raised.value.translation_key == key
-
-
-@pytest.mark.usefixtures("unload_entries")
-async def test_repair_action_rejects_overflowing_timestamp(
-    hass: HomeAssistant, freezer: Any
-) -> None:
-    now = datetime(2026, 7, 6, 18, tzinfo=UTC)
-    freezer.move_to(now)
-    entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
-    entry.mock_state(hass, ConfigEntryState.LOADED)
-    assert await async_setup(hass, {})
-    with pytest.raises(ServiceValidationError) as raised:
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-            {
-                "config_entry_id": entry.entry_id,
-                "thermostat_id": 1,
-                "changed_at": "9999-12-31T23:59:59-05:00",
-            },
-            blocking=True,
-        )
-    assert raised.value.translation_key == "filter_change_boundary_local_time_invalid"

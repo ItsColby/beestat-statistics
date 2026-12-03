@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from collections.abc import Mapping
 from copy import deepcopy
@@ -46,17 +45,14 @@ from .config_payload import (
     connection_data_from_user_input,
     entry_runtime_config_data,
     options_from_user_input,
+    saved_override_collection,
     split_entry_payload,
+    thermostat_account_hashes,
     update_sensor_override_options,
     update_source_scope_options,
     update_thermostat_override_options,
 )
-from .config_rows import (
-    as_bool,
-    effective_override_items,
-    override_id,
-    row_resource_id,
-)
+from .config_rows import as_bool, effective_override_map, row_resource_id
 from .const import (
     API_BASE,
     CONF_ACCOUNT_FINGERPRINT,
@@ -100,8 +96,8 @@ from .entity_reference import (
     SENSOR_STABLE_ENTITY_FIELDS,
     THERMOSTAT_STABLE_ENTITY_FIELDS,
     entity_reference_field,
-    mapping_form_defaults,
     mapping_updates_with_entity_references,
+    resolve_mapping_fields,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -195,6 +191,12 @@ OPTIONS_MENU = [
 _CONF_INCLUDED_THERMOSTAT_IDS = "included_thermostat_ids"
 _CONF_INCLUDED_SENSOR_IDS = "included_sensor_ids"
 
+_FILTER_POLICY_DEFAULTS = {
+    CONF_FILTER_LIFETIME_RUNTIME_HOURS: DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS,
+    CONF_FILTER_MAX_AGE_DAYS: DEFAULT_FILTER_MAX_AGE_DAYS,
+    CONF_FILTER_NOTICE_DAYS: DEFAULT_FILTER_NOTICE_DAYS,
+}
+
 _MAPPING_FIELD_LABELS = {
     CONF_CLIMATE_ENTITY_ID: "Climate",
     CONF_TEMPERATURE_ENTITY_ID: "Temperature",
@@ -207,11 +209,15 @@ type _SourceScopeSignature = tuple[tuple[str, str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
+class _ResourceChoices:
+    options: list[SelectOptionDict]
+    inactive_ids: set[int]
+
+
+@dataclass(frozen=True, slots=True)
 class _SourceScopeCandidate:
     options: dict[str, Any]
-    signature: _SourceScopeSignature
-    removed_thermostats: int
-    removed_sensors: int
+    removals: tuple[int, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,25 +266,19 @@ class BeestatStatisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data, options = split_entry_payload(user_input)
                 except ValueError:
                     errors[CONF_API_BASE] = "invalid_api_base"
-                    return self.async_show_form(
-                        step_id="user",
-                        data_schema=_connection_data_schema(
-                            user_input, allow_blank_api_key=False
-                        ),
-                        errors=errors,
-                    )
-                account_fingerprint = await _async_validated_fingerprint(
-                    self.hass, data
-                )
-                if isinstance(account_fingerprint, str):
-                    errors["base"] = account_fingerprint
                 else:
-                    data[CONF_ACCOUNT_FINGERPRINT] = account_fingerprint
-                    return self.async_create_entry(
-                        title=CONFIG_TITLE,
-                        data=data,
-                        options=options,
+                    account_fingerprint = await _async_validated_fingerprint(
+                        self.hass, data
                     )
+                    if isinstance(account_fingerprint, str):
+                        errors["base"] = account_fingerprint
+                    else:
+                        data[CONF_ACCOUNT_FINGERPRINT] = account_fingerprint
+                        return self.async_create_entry(
+                            title=CONFIG_TITLE,
+                            data=data,
+                            options=options,
+                        )
 
         return self.async_show_form(
             step_id="user",
@@ -391,27 +391,20 @@ class BeestatStatisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
                 except ValueError:
                     errors[CONF_API_BASE] = "invalid_api_base"
-                    return self.async_show_form(
-                        step_id=step_id,
-                        data_schema=_connection_data_schema(
-                            {**entry.data, **user_input},
-                            allow_blank_api_key=not require_api_key,
-                        ),
-                        errors=errors,
-                    )
-                account_fingerprint = await _async_validated_fingerprint(
-                    self.hass, data_updates
-                )
-                if isinstance(account_fingerprint, str):
-                    errors["base"] = account_fingerprint
                 else:
-                    return await self._async_apply_validated_connection(
-                        entry,
-                        account_fingerprint=account_fingerprint,
-                        data_updates=data_updates,
-                        data_snapshot=data_snapshot,
-                        options_snapshot=options_snapshot,
+                    account_fingerprint = await _async_validated_fingerprint(
+                        self.hass, data_updates
                     )
+                    if isinstance(account_fingerprint, str):
+                        errors["base"] = account_fingerprint
+                    else:
+                        return await self._async_apply_validated_connection(
+                            entry,
+                            account_fingerprint=account_fingerprint,
+                            data_updates=data_updates,
+                            data_snapshot=data_snapshot,
+                            options_snapshot=options_snapshot,
+                        )
 
         return self.async_show_form(
             step_id=step_id,
@@ -494,8 +487,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
     _source_scope_form_signature: _SourceScopeSignature | None = None
     _pending_scope_selection: tuple[frozenset[int], frozenset[int]] | None = None
     _pending_scope_signature: _SourceScopeSignature | None = None
-    _pending_scope_removed_thermostats = 0
-    _pending_scope_removed_sensors = 0
+    _pending_scope_removals = (0, 0)
     _pending_automatic_mapping_signature: _AutomaticMappingSignature | None = None
 
     async def async_step_init(
@@ -537,22 +529,10 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Choose which discovered Beestat resources are exposed and imported."""
 
-        thermostat_options = _thermostat_options(self.config_entry)
-        sensor_options = _sensor_options(self.config_entry)
-        enabled_thermostats, enabled_sensors = _source_scope_defaults(self.config_entry)
-        signature = _source_scope_signature(
-            thermostat_options,
-            sensor_options,
-        )
-        if user_input is not None:
-            if signature != self._source_scope_form_signature:
-                self._source_scope_form_signature = signature
-                return self._show_source_scope_form(
-                    thermostat_options,
-                    sensor_options,
-                    enabled_thermostats,
-                    enabled_sensors,
-                )
+        thermostats = _thermostat_choices(self.config_entry)
+        sensors = _sensor_choices(self.config_entry)
+        signature = _source_scope_signature(thermostats.options, sensors.options)
+        if user_input is not None and signature == self._source_scope_form_signature:
             selected_thermostats = frozenset(
                 int(value)
                 for value in user_input.get(_CONF_INCLUDED_THERMOSTAT_IDS, ())
@@ -562,35 +542,23 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
             )
             candidate = _source_scope_candidate(
                 self.config_entry,
+                thermostats,
+                sensors,
                 selected_thermostats,
                 selected_sensors,
             )
-            if candidate.removed_thermostats or candidate.removed_sensors:
+            if any(candidate.removals):
                 self._pending_scope_selection = (
                     selected_thermostats,
                     selected_sensors,
                 )
-                self._set_pending_scope_preview(candidate)
-                return await self.async_step_source_scope_confirm()
+                self._pending_scope_signature = signature
+                self._pending_scope_removals = candidate.removals
+                return self._show_source_scope_confirmation()
             return self.async_create_entry(data=candidate.options)
 
         self._source_scope_form_signature = signature
-        return self._show_source_scope_form(
-            thermostat_options,
-            sensor_options,
-            enabled_thermostats,
-            enabled_sensors,
-        )
-
-    def _show_source_scope_form(
-        self,
-        thermostat_options: list[SelectOptionDict],
-        sensor_options: list[SelectOptionDict],
-        enabled_thermostats: set[int],
-        enabled_sensors: set[int],
-    ) -> ConfigFlowResult:
-        """Show source scope using one captured discovery signature."""
-
+        enabled_thermostats, enabled_sensors = _source_scope_defaults(self.config_entry)
         return self.async_show_form(
             step_id="source_scope",
             data_schema=probatio.Schema(
@@ -598,16 +566,16 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
                     probatio.Required(
                         _CONF_INCLUDED_THERMOSTAT_IDS,
                         default=[str(item) for item in sorted(enabled_thermostats)],
-                    ): _select_selector(thermostat_options, multiple=True),
+                    ): _select_selector(thermostats.options, multiple=True),
                     probatio.Required(
                         _CONF_INCLUDED_SENSOR_IDS,
                         default=[str(item) for item in sorted(enabled_sensors)],
-                    ): _select_selector(sensor_options, multiple=True),
+                    ): _select_selector(sensors.options, multiple=True),
                 }
             ),
             errors=(
                 {}
-                if thermostat_options or sensor_options
+                if thermostats.options or sensors.options
                 else {"base": "no_discovered_items"}
             ),
         )
@@ -621,24 +589,24 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
         if self._pending_scope_selection is None:
             return await self.async_step_source_scope()
         if user_input is not None:
+            thermostats = _thermostat_choices(self.config_entry)
+            sensors = _sensor_choices(self.config_entry)
+            signature = _source_scope_signature(thermostats.options, sensors.options)
+            if signature != self._pending_scope_signature:
+                self._clear_pending_scope_preview()
+                return await self.async_step_source_scope()
             selected_thermostats, selected_sensors = self._pending_scope_selection
             candidate = _source_scope_candidate(
                 self.config_entry,
+                thermostats,
+                sensors,
                 selected_thermostats,
                 selected_sensors,
             )
-            if candidate.signature != self._pending_scope_signature:
-                self._clear_pending_scope_preview()
-                return await self.async_step_source_scope()
-            removal_counts = (
-                candidate.removed_thermostats,
-                candidate.removed_sensors,
-            )
-            if removal_counts != (
-                self._pending_scope_removed_thermostats,
-                self._pending_scope_removed_sensors,
-            ) and any(removal_counts):
-                self._set_pending_scope_preview(candidate)
+            if candidate.removals != self._pending_scope_removals and any(
+                candidate.removals
+            ):
+                self._pending_scope_removals = candidate.removals
                 return self._show_source_scope_confirmation()
             self._clear_pending_scope_preview()
             return self.async_create_entry(data=candidate.options)
@@ -647,29 +615,22 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
     def _show_source_scope_confirmation(self) -> ConfigFlowResult:
         """Show the current destructive source-scope preview."""
 
+        thermostat_count, sensor_count = self._pending_scope_removals
         return self.async_show_form(
             step_id="source_scope_confirm",
             data_schema=probatio.Schema({}),
             description_placeholders={
-                "thermostat_count": str(self._pending_scope_removed_thermostats),
-                "sensor_count": str(self._pending_scope_removed_sensors),
+                "thermostat_count": str(thermostat_count),
+                "sensor_count": str(sensor_count),
             },
         )
-
-    def _set_pending_scope_preview(self, candidate: _SourceScopeCandidate) -> None:
-        """Remember only the scope evidence needed to detect preview drift."""
-
-        self._pending_scope_signature = candidate.signature
-        self._pending_scope_removed_thermostats = candidate.removed_thermostats
-        self._pending_scope_removed_sensors = candidate.removed_sensors
 
     def _clear_pending_scope_preview(self) -> None:
         """Clear a completed or invalidated source-scope confirmation."""
 
         self._pending_scope_selection = None
         self._pending_scope_signature = None
-        self._pending_scope_removed_thermostats = 0
-        self._pending_scope_removed_sensors = 0
+        self._pending_scope_removals = (0, 0)
 
     async def async_step_thermostat_mapping(
         self,
@@ -681,7 +642,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
             self._thermostat_id = int(user_input[CONF_ID])
             return await self.async_step_thermostat_mapping_detail()
 
-        options = _thermostat_options(self.config_entry)
+        options = _thermostat_choices(self.config_entry).options
         return self.async_show_form(
             step_id="thermostat_mapping",
             data_schema=probatio.Schema(
@@ -734,68 +695,25 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
         if self._thermostat_id is None:
             return await self.async_step_thermostat_mapping()
 
-        defaults = _override_defaults(
-            self.config_entry,
-            self._thermostat_id,
-            er.async_get(self.hass),
-            thermostats=True,
-        )
-        if user_input is None:
-            self._displayed_mapping_fields = tuple(
-                field
-                for field in (
-                    *THERMOSTAT_STABLE_ENTITY_FIELDS,
-                    CONF_FILTER_CHANGED_ENTITY_ID,
-                    CONF_FILTER_LIFETIME_RUNTIME_HOURS,
-                    CONF_FILTER_MAX_AGE_DAYS,
-                    CONF_FILTER_NOTICE_DAYS,
-                )
-                if field in defaults
-            )
-
         errors: dict[str, str] = {}
-        if user_input is not None:
-            try:
-                updates = mapping_updates_with_entity_references(
-                    er.async_get(self.hass),
-                    {
-                        **dict.fromkeys(self._displayed_mapping_fields),
-                        **user_input,
-                    },
-                    THERMOSTAT_STABLE_ENTITY_FIELDS,
-                )
-            except ValueError:
-                errors["base"] = "mapping_source_unavailable"
-            else:
-                candidate_options = update_thermostat_override_options(
-                    self.config_entry.data,
-                    self.config_entry.options,
-                    self._thermostat_id,
-                    updates,
-                )
-                if _has_new_mapping_device_conflicts(
-                    self.config_entry,
-                    er.async_get(self.hass),
-                    candidate_options,
-                    dr.async_get(self.hass),
-                    hass=self.hass,
-                ):
-                    errors["base"] = "mapping_device_conflict"
-                else:
-                    return self.async_create_entry(data=candidate_options)
+        if user_input is None:
+            suggestions = self._mapping_defaults(self._thermostat_id, thermostats=True)
+        else:
+            submission = self._mapping_submission(
+                self._thermostat_id, user_input, thermostats=True
+            )
+            if isinstance(submission, dict):
+                return self.async_create_entry(data=submission)
+            errors["base"] = submission
+            suggestions = user_input
 
-        defaults = {
-            CONF_FILTER_LIFETIME_RUNTIME_HOURS: DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS,
-            CONF_FILTER_MAX_AGE_DAYS: DEFAULT_FILTER_MAX_AGE_DAYS,
-            CONF_FILTER_NOTICE_DAYS: DEFAULT_FILTER_NOTICE_DAYS,
-            **defaults,
-        }
         return self.async_show_form(
             step_id="thermostat_mapping_detail",
-            description_placeholders=_thermostat_placeholders(
-                self.config_entry,
-                self._thermostat_id,
-            ),
+            description_placeholders={
+                "item": _option_label(
+                    _thermostat_choices(self.config_entry).options, self._thermostat_id
+                ),
+            },
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(
                     {
@@ -825,7 +743,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
                         ): FILTER_NOTICE_SELECTOR,
                     }
                 ),
-                user_input if user_input is not None else defaults,
+                suggestions,
             ),
             errors=errors,
         )
@@ -840,7 +758,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
             self._sensor_id = int(user_input[CONF_ID])
             return await self.async_step_sensor_mapping_detail()
 
-        options = _sensor_options(self.config_entry)
+        options = _sensor_choices(self.config_entry).options
         return self.async_show_form(
             step_id="sensor_mapping",
             data_schema=probatio.Schema(
@@ -860,61 +778,30 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
         if self._sensor_id is None:
             return await self.async_step_sensor_mapping()
 
-        defaults = _override_defaults(
-            self.config_entry,
-            self._sensor_id,
-            er.async_get(self.hass),
-            thermostats=False,
-        )
-        if user_input is None:
-            self._displayed_mapping_fields = tuple(
-                field
-                for field in (*SENSOR_STABLE_ENTITY_FIELDS, CONF_THERMOSTAT_ID)
-                if field in defaults
-            )
-
         errors: dict[str, str] = {}
-        if user_input is not None:
-            try:
-                updates = mapping_updates_with_entity_references(
-                    er.async_get(self.hass),
-                    {
-                        **dict.fromkeys(self._displayed_mapping_fields),
-                        **user_input,
-                    },
-                    SENSOR_STABLE_ENTITY_FIELDS,
-                )
-            except ValueError:
-                errors["base"] = "mapping_source_unavailable"
-            else:
-                candidate_options = update_sensor_override_options(
-                    self.config_entry.data,
-                    self.config_entry.options,
-                    self._sensor_id,
-                    updates,
-                )
-                if _has_new_mapping_device_conflicts(
-                    self.config_entry,
-                    er.async_get(self.hass),
-                    candidate_options,
-                    dr.async_get(self.hass),
-                    hass=self.hass,
-                ):
-                    errors["base"] = "mapping_device_conflict"
-                else:
-                    return self.async_create_entry(data=candidate_options)
+        if user_input is None:
+            suggestions = self._mapping_defaults(self._sensor_id, thermostats=False)
+        else:
+            submission = self._mapping_submission(
+                self._sensor_id, user_input, thermostats=False
+            )
+            if isinstance(submission, dict):
+                return self.async_create_entry(data=submission)
+            errors["base"] = submission
+            suggestions = user_input
 
         return self.async_show_form(
             step_id="sensor_mapping_detail",
-            description_placeholders=_sensor_placeholders(
-                self.config_entry,
-                self._sensor_id,
-            ),
+            description_placeholders={
+                "item": _option_label(
+                    _sensor_choices(self.config_entry).options, self._sensor_id
+                ),
+            },
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(
                     {
                         probatio.Optional(CONF_THERMOSTAT_ID): _select_selector(
-                            _thermostat_options(self.config_entry),
+                            _thermostat_choices(self.config_entry).options,
                             custom_value=True,
                         ),
                         probatio.Optional(
@@ -932,10 +819,64 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
                         probatio.Optional(CONF_INCLUDE_VOC): BOOLEAN_SELECTOR,
                     }
                 ),
-                user_input if user_input is not None else defaults,
+                suggestions,
             ),
             errors=errors,
         )
+
+    def _mapping_defaults(
+        self, resource_id: int, *, thermostats: bool
+    ) -> dict[str, Any]:
+        key, fields, extra_fields = (
+            (
+                CONF_THERMOSTATS,
+                THERMOSTAT_STABLE_ENTITY_FIELDS,
+                (CONF_FILTER_CHANGED_ENTITY_ID, *_FILTER_POLICY_DEFAULTS),
+            )
+            if thermostats
+            else (CONF_SENSORS, SENSOR_STABLE_ENTITY_FIELDS, (CONF_THERMOSTAT_ID,))
+        )
+        _, rows = saved_override_collection(
+            self.config_entry.data, self.config_entry.options, key
+        )
+        override = effective_override_map(rows).get(resource_id, {})
+        defaults = resolve_mapping_fields(er.async_get(self.hass), override, fields)
+        self._displayed_mapping_fields = tuple(
+            field for field in (*fields, *extra_fields) if field in defaults
+        )
+        return {**_FILTER_POLICY_DEFAULTS, **defaults} if thermostats else defaults
+
+    def _mapping_submission(
+        self, resource_id: int, user_input: dict[str, Any], *, thermostats: bool
+    ) -> dict[str, Any] | str:
+        """Build valid options or return the form error for a manual mapping."""
+
+        fields, update_options = (
+            (THERMOSTAT_STABLE_ENTITY_FIELDS, update_thermostat_override_options)
+            if thermostats
+            else (SENSOR_STABLE_ENTITY_FIELDS, update_sensor_override_options)
+        )
+        try:
+            entity_registry = er.async_get(self.hass)
+            updates = mapping_updates_with_entity_references(
+                entity_registry,
+                {**dict.fromkeys(self._displayed_mapping_fields), **user_input},
+                fields,
+            )
+        except ValueError:
+            return "mapping_source_unavailable"
+        candidate = update_options(
+            self.config_entry.data, self.config_entry.options, resource_id, updates
+        )
+        if _has_new_mapping_device_conflicts(
+            self.config_entry,
+            entity_registry,
+            candidate,
+            dr.async_get(self.hass),
+            hass=self.hass,
+        ):
+            return "mapping_device_conflict"
+        return candidate
 
 
 async def _async_validate_input(
@@ -979,19 +920,10 @@ async def _async_validated_fingerprint(
 def _account_fingerprint(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Return a stable account-comparison token, not a privacy control."""
 
-    row_ids = sorted(
-        {
-            str(thermostat_id)
-            for row in rows
-            if isinstance(row, Mapping)
-            and (thermostat_id := row_resource_id(row, "thermostat_id", "id"))
-            is not None
-        }
-    )
-    if not row_ids:
+    anchors = thermostat_account_hashes(row for row in rows if isinstance(row, Mapping))
+    if not anchors:
         return None
-    thermostat_hashes = [_hash_text(row_id) for row_id in row_ids]
-    return {"thermostat_id_hashes": thermostat_hashes}
+    return {"thermostat_id_hashes": [anchors[row_id] for row_id in sorted(anchors)]}
 
 
 def _same_connection_data(
@@ -1063,12 +995,6 @@ def _thermostat_hashes(fingerprint: Any) -> set[str]:
     return {str(value) for value in values if value not in (None, "")}
 
 
-def _hash_text(value: str) -> str:
-    """Return a SHA-256 hash for config-entry account anchors."""
-
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
 def _connection_data_schema(
     current_data: Mapping[str, Any],
     *,
@@ -1111,8 +1037,8 @@ def _select_selector(
     )
 
 
-def _thermostat_options(entry: config_entries.ConfigEntry) -> list[SelectOptionDict]:
-    return _resource_options(
+def _thermostat_choices(entry: config_entries.ConfigEntry) -> _ResourceChoices:
+    return _resource_choices(
         entry,
         rows_attribute="thermostat_rows",
         config_attribute="thermostats",
@@ -1122,8 +1048,8 @@ def _thermostat_options(entry: config_entries.ConfigEntry) -> list[SelectOptionD
     )
 
 
-def _sensor_options(entry: config_entries.ConfigEntry) -> list[SelectOptionDict]:
-    return _resource_options(
+def _sensor_choices(entry: config_entries.ConfigEntry) -> _ResourceChoices:
+    return _resource_choices(
         entry,
         rows_attribute="sensor_rows",
         config_attribute="sensors",
@@ -1133,7 +1059,7 @@ def _sensor_options(entry: config_entries.ConfigEntry) -> list[SelectOptionDict]
     )
 
 
-def _resource_options(
+def _resource_choices(
     entry: config_entries.ConfigEntry,
     *,
     rows_attribute: str,
@@ -1141,7 +1067,7 @@ def _resource_options(
     config_id_attribute: str,
     override_key: str,
     fallback_label: str,
-) -> list[SelectOptionDict]:
+) -> _ResourceChoices:
     """Return discovered plus saved resource choices, including disabled rows."""
 
     runtime = getattr(entry, "runtime_data", None)
@@ -1162,12 +1088,10 @@ def _resource_options(
         if as_bool(row.get("inactive")):
             inactive.add(row_id)
     config_data = entry_runtime_config_data(entry)
-    for item in effective_override_items(config_data.get(override_key)):
-        saved_id = override_id(item)
-        assert saved_id is not None
+    for saved_id in effective_override_map(config_data.get(override_key)):
         labels.setdefault(saved_id, f"Saved {fallback_label.lower()} {saved_id}")
 
-    return sorted(
+    options = sorted(
         (
             SelectOptionDict(
                 value=str(item_id),
@@ -1181,6 +1105,7 @@ def _resource_options(
         ),
         key=lambda option: str(option["label"]).casefold(),
     )
+    return _ResourceChoices(options, inactive)
 
 
 def _option_ids(options: list[SelectOptionDict]) -> tuple[int, ...]:
@@ -1203,23 +1128,6 @@ def _source_scope_signature(
     )
 
 
-def _inactive_resource_ids(
-    entry: config_entries.ConfigEntry,
-    *,
-    rows_attribute: str,
-    id_field: str,
-) -> set[int]:
-    runtime = getattr(entry, "runtime_data", None)
-    data = runtime.coordinator.data if runtime is not None else None
-    rows = getattr(data, rows_attribute, ()) if data is not None else ()
-    return {
-        item_id
-        for row in rows
-        if (item_id := row_resource_id(row, id_field, "id")) is not None
-        and as_bool(row.get("inactive"))
-    }
-
-
 def _source_scope_defaults(
     entry: config_entries.ConfigEntry,
 ) -> tuple[set[int], set[int]]:
@@ -1235,49 +1143,34 @@ def _source_scope_defaults(
 
 def _source_scope_candidate(
     entry: config_entries.ConfigEntry,
+    thermostats: _ResourceChoices,
+    sensors: _ResourceChoices,
     selected_thermostats: frozenset[int],
     selected_sensors: frozenset[int],
 ) -> _SourceScopeCandidate:
     """Rebase one source-scope selection onto the entry's current options."""
 
-    thermostat_options = _thermostat_options(entry)
-    sensor_options = _sensor_options(entry)
-    known_thermostat_ids = _option_ids(thermostat_options)
-    known_sensor_ids = _option_ids(sensor_options)
     enabled_thermostats, enabled_sensors = _source_scope_defaults(entry)
     options = update_source_scope_options(
         entry.data,
         entry.options,
-        known_thermostat_ids=known_thermostat_ids,
+        known_thermostat_ids=_option_ids(thermostats.options),
         enabled_thermostat_ids=tuple(sorted(selected_thermostats)),
         explicitly_enabled_thermostat_ids=tuple(
-            sorted(
-                selected_thermostats
-                & _inactive_resource_ids(
-                    entry,
-                    rows_attribute="thermostat_rows",
-                    id_field="thermostat_id",
-                )
-            )
+            sorted(selected_thermostats & thermostats.inactive_ids)
         ),
-        known_sensor_ids=known_sensor_ids,
+        known_sensor_ids=_option_ids(sensors.options),
         enabled_sensor_ids=tuple(sorted(selected_sensors)),
         explicitly_enabled_sensor_ids=tuple(
-            sorted(
-                selected_sensors
-                & _inactive_resource_ids(
-                    entry,
-                    rows_attribute="sensor_rows",
-                    id_field="sensor_id",
-                )
-            )
+            sorted(selected_sensors & sensors.inactive_ids)
         ),
     )
     return _SourceScopeCandidate(
         options=options,
-        signature=_source_scope_signature(thermostat_options, sensor_options),
-        removed_thermostats=len(enabled_thermostats - selected_thermostats),
-        removed_sensors=len(enabled_sensors - selected_sensors),
+        removals=(
+            len(enabled_thermostats - selected_thermostats),
+            len(enabled_sensors - selected_sensors),
+        ),
     )
 
 
@@ -1302,11 +1195,7 @@ def _has_new_mapping_device_conflicts(
         )
 
     current = conflicts(entry_runtime_config_data(entry))
-    candidate_config = dict(entry.data)
-    for key in (CONF_THERMOSTATS, CONF_SENSORS):
-        if key in candidate_options:
-            candidate_config[key] = candidate_options[key]
-    candidate = conflicts(candidate_config)
+    candidate = conflicts(entry_runtime_config_data(entry, options=candidate_options))
     return not candidate.issubset(current)
 
 
@@ -1327,68 +1216,52 @@ def _automatic_mapping_options(
 
     config_data = entry_runtime_config_data(entry)
     options = dict(entry.options)
-    thermostat_count = 0
-    sensor_count = 0
+    counts = [0, 0]
     entity_count = 0
     mapping_details: list[str] = []
     signature: list[tuple[str, int, str, str, str, str]] = []
 
-    for item in getattr(config, "thermostats", ()):
-        item_id = int(item.thermostat_id)
-        override = _effective_override(config_data, CONF_THERMOSTATS, item_id)
-        mapping = _stable_mapping_updates(
-            registry,
-            item,
-            _unconfirmed_mapping_fields(override, THERMOSTAT_STABLE_ENTITY_FIELDS),
-        )
-        if mapping is None:
-            continue
-        updates, mapped_fields = mapping
-        options = update_thermostat_override_options(
-            entry.data,
-            options,
-            item_id,
-            updates,
-        )
-        thermostat_count += 1
-        entity_count += len(mapped_fields)
-        _append_mapping_preview(
-            mapping_details,
-            signature,
-            kind="Thermostat",
-            item_id=item_id,
-            item_name=str(item.name),
-            mapped_fields=mapped_fields,
-        )
+    collections = (
+        (
+            CONF_THERMOSTATS,
+            "thermostat_id",
+            THERMOSTAT_STABLE_ENTITY_FIELDS,
+            update_thermostat_override_options,
+            "Thermostat",
+        ),
+        (
+            CONF_SENSORS,
+            "sensor_id",
+            SENSOR_STABLE_ENTITY_FIELDS,
+            update_sensor_override_options,
+            "Room sensor",
+        ),
+    )
+    for index, (key, id_field, fields, update_options, kind) in enumerate(collections):
+        overrides = effective_override_map(config_data.get(key))
+        for item in getattr(config, key, ()):
+            item_id = int(getattr(item, id_field))
+            mapping = _stable_mapping_updates(
+                registry,
+                item,
+                _unconfirmed_mapping_fields(overrides.get(item_id, {}), fields),
+            )
+            if mapping is None:
+                continue
+            updates, mapped_fields = mapping
+            options = update_options(entry.data, options, item_id, updates)
+            counts[index] += 1
+            entity_count += len(mapped_fields)
+            _append_mapping_preview(
+                mapping_details,
+                signature,
+                kind=kind,
+                item_id=item_id,
+                item_name=str(item.name),
+                mapped_fields=mapped_fields,
+            )
 
-    for item in getattr(config, "sensors", ()):
-        item_id = int(item.sensor_id)
-        override = _effective_override(config_data, CONF_SENSORS, item_id)
-        mapping = _stable_mapping_updates(
-            registry,
-            item,
-            _unconfirmed_mapping_fields(override, SENSOR_STABLE_ENTITY_FIELDS),
-        )
-        if mapping is None:
-            continue
-        updates, mapped_fields = mapping
-        options = update_sensor_override_options(
-            entry.data,
-            options,
-            item_id,
-            updates,
-        )
-        sensor_count += 1
-        entity_count += len(mapped_fields)
-        _append_mapping_preview(
-            mapping_details,
-            signature,
-            kind="Room sensor",
-            item_id=item_id,
-            item_name=str(item.name),
-            mapped_fields=mapped_fields,
-        )
-
+    thermostat_count, sensor_count = counts
     if (
         thermostat_count == 0 and sensor_count == 0
     ) or _has_new_mapping_device_conflicts(
@@ -1402,21 +1275,6 @@ def _automatic_mapping_options(
         entity_count=entity_count,
         mapping_details="\n".join(mapping_details),
         signature=tuple(sorted(signature)),
-    )
-
-
-def _effective_override(
-    config_data: Mapping[str, Any],
-    key: str,
-    item_id: int,
-) -> Mapping[str, Any]:
-    return next(
-        (
-            item
-            for item in effective_override_items(config_data.get(key))
-            if override_id(item) == item_id
-        ),
-        {},
     )
 
 
@@ -1502,24 +1360,6 @@ def _unconfirmed_mapping_fields(
     )
 
 
-def _thermostat_placeholders(
-    entry: config_entries.ConfigEntry,
-    thermostat_id: int,
-) -> dict[str, str]:
-    return {
-        "item": _option_label(_thermostat_options(entry), thermostat_id),
-    }
-
-
-def _sensor_placeholders(
-    entry: config_entries.ConfigEntry,
-    sensor_id: int,
-) -> dict[str, str]:
-    return {
-        "item": _option_label(_sensor_options(entry), sensor_id),
-    }
-
-
 def _option_label(options: list[SelectOptionDict], item_id: int) -> str:
     item_value = str(item_id)
     for option in options:
@@ -1530,21 +1370,3 @@ def _option_label(options: list[SelectOptionDict], item_id: int) -> str:
 
 def _selection_errors(options: list[SelectOptionDict]) -> dict[str, str]:
     return {} if options else {"base": "no_discovered_items"}
-
-
-def _override_defaults(
-    entry: config_entries.ConfigEntry,
-    item_id: int,
-    entity_registry: Any,
-    *,
-    thermostats: bool,
-) -> dict[str, Any]:
-    key = "thermostats" if thermostats else "sensors"
-    fields = (
-        THERMOSTAT_STABLE_ENTITY_FIELDS if thermostats else SENSOR_STABLE_ENTITY_FIELDS
-    )
-    config_data = entry_runtime_config_data(entry)
-    for item in effective_override_items(config_data.get(key)):
-        if override_id(item) == item_id:
-            return mapping_form_defaults(entity_registry, item, fields)
-    return {}

@@ -35,7 +35,6 @@ class HistorySeries:
     descriptor: dict[str, Any]
     metadata: dict[str, Any]
     hours: tuple[HourlyBucket, ...]
-    source_rows: int
     rejected_timestamps: int = 0
     blocked_reason: str | None = None
 
@@ -111,7 +110,6 @@ def build_history_series(
                 descriptor,
                 metadata,
                 hours,
-                item.source_rows,
                 item.rejected_timestamps,
                 blocked,
             )
@@ -151,7 +149,6 @@ def _descriptor(
     if _STATISTIC_ID.fullmatch(base) is None or not base.endswith(HOURLY_V2_SUFFIX):
         raise HourlyImportError("history_source_statistic_identity_invalid")
     if not base.endswith(f"_{quantity}{HOURLY_V2_SUFFIX}"):
-        # Configured sensors use their actual field as the suffix as well.
         raise HourlyImportError("history_source_quantity_mismatch")
     metadata = {
         **item.metadata,
@@ -298,7 +295,6 @@ def _hour(hour: HourlyBucket, factor: float | None) -> HourlyBucket:
         return hour
     if factor is None:
         return replace(hour, values=dict(hour.values))
-    # No rounding, clipping, predecessor, or fabricated min/max is introduced.
     mean = hour.values["increment"] * factor
     return replace(
         hour,

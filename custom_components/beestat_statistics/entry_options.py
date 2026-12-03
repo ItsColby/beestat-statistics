@@ -15,6 +15,7 @@ from .config_payload import (
     effective_thermostat_override,
     update_thermostat_override_options,
 )
+from .config_rows import isoformat_or_none
 from .const import (
     CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
     CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
@@ -62,16 +63,14 @@ async def async_set_filter_changed_date(
 ) -> None:
     """Persist a manually selected filter date without a click-time baseline."""
 
+    current = _saved_filter_options(coordinator, thermostat_id)
+    previous_event = parse_filter_change_event(current.get(CONF_FILTER_CHANGE_EVENT))
     await _async_apply_filter_change(
         coordinator,
         thermostat_id,
-        changed_date,
-        changed_at=None,
         rebuild_from_cached_rows=False,
         dismiss_alerts=False,
-        event=_filter_change_event(
-            coordinator, thermostat_id, changed_date, None, "date"
-        ),
+        event=_filter_change_event(current, previous_event, changed_date, None, "date"),
     )
 
 
@@ -114,8 +113,7 @@ async def async_mark_filter_changed(
         expected_at, expected_date, expected_request_id = expected_boundary
         if (
             current.get(CONF_FILTER_CHANGED_AT) != _isoformat_or_none(expected_at)
-            or current.get(CONF_FILTER_CHANGED_DATE)
-            != (expected_date.isoformat() if expected_date is not None else None)
+            or current.get(CONF_FILTER_CHANGED_DATE) != isoformat_or_none(expected_date)
             or (previous_event.request_id if previous_event is not None else None)
             != expected_request_id
         ):
@@ -126,15 +124,13 @@ async def async_mark_filter_changed(
         ):
             raise FilterChangeConflictError("filter_change_not_after_prior")
     event = _filter_change_event(
-        coordinator, thermostat_id, changed_date, changed_at, source, request_id
+        current, previous_event, changed_date, changed_at, source, request_id
     )
     # Guard and complete option merge contain no await. The first yield occurs
     # after the entry holds this boundary and receipt; HA schedules disk persistence.
     await _async_apply_filter_change(
         coordinator,
         thermostat_id,
-        changed_date,
-        changed_at=changed_at,
         rebuild_from_cached_rows=True,
         dismiss_alerts=dismiss_alerts,
         event=event,
@@ -185,15 +181,13 @@ def _saved_filter_options(
 
 
 def _filter_change_event(
-    coordinator: BeestatRuntimeDataCoordinator,
-    thermostat_id: int,
+    previous: dict[str, Any],
+    prior_event: FilterChangeEvent | None,
     changed_date: date,
     changed_at: datetime | None,
     source: Literal["button", "service", "repair", "date"],
     request_id: str | None = None,
 ) -> FilterChangeEvent:
-    previous = _saved_filter_options(coordinator, thermostat_id)
-    prior_event = parse_filter_change_event(previous.get(CONF_FILTER_CHANGE_EVENT))
     return FilterChangeEvent(
         action="replacement" if source in {"button", "service"} else "correction",
         source=source,
@@ -248,9 +242,7 @@ def _filter_change_response(
 async def _async_apply_filter_change(
     coordinator: BeestatRuntimeDataCoordinator,
     thermostat_id: int,
-    changed_date: date,
     *,
-    changed_at: datetime | None,
     rebuild_from_cached_rows: bool,
     dismiss_alerts: bool,
     event: FilterChangeEvent,
@@ -265,8 +257,8 @@ async def _async_apply_filter_change(
         entry.options,
         thermostat_id,
         {
-            CONF_FILTER_CHANGED_DATE: changed_date.isoformat(),
-            CONF_FILTER_CHANGED_AT: _isoformat_or_none(changed_at),
+            CONF_FILTER_CHANGED_DATE: event.changed_date,
+            CONF_FILTER_CHANGED_AT: event.changed_at,
             CONF_FILTER_CHANGE_EVENT: event.as_dict(),
             CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS: None,
             CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT: None,

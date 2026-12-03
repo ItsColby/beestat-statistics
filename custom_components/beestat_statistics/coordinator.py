@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import UTC, date, datetime, time, timedelta
@@ -18,7 +18,7 @@ from homeassistant.helpers.event import async_call_later, async_track_point_in_u
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .alerts import classify_active_alerts, normalize_alert
+from .alerts import is_filter_alert, normalize_alert
 from .api import (
     BeestatApiError,
     BeestatAuthError,
@@ -40,7 +40,9 @@ from .config_payload import (
 from .config_rows import (
     as_bool,
     finite_float_or_none,
+    isoformat_or_none,
     optional_bool,
+    parse_iso_date_prefix,
     row_resource_id,
     string_or_none,
 )
@@ -88,9 +90,6 @@ if TYPE_CHECKING:
 class ThermostatRuntimeSummary:
     """Derived daily runtime summary values for one Beestat thermostat."""
 
-    thermostat_id: int
-    slug: str
-    label: str
     latest_date: date | None
     lag_days: int | None
     filter_changed_date: date | None
@@ -106,9 +105,6 @@ class ThermostatRuntimeSummary:
 class ThermostatMetadata:
     """Beestat thermostat metadata useful as native HA status."""
 
-    thermostat_id: int
-    slug: str
-    label: str
     data_begin: datetime | None
     data_end: datetime | None
     data_lag_minutes: int | None
@@ -170,7 +166,6 @@ class BeestatRuntimeData:
     summary_window_end: date | None
     thermostat_rows: tuple[dict[str, Any], ...]
     sensor_rows: tuple[dict[str, Any], ...]
-    summary_row_count: int
     thermostats: dict[int, ThermostatRuntimeSummary]
     thermostat_metadata: dict[int, ThermostatMetadata]
     sensor_metadata: dict[int, SensorMetadata]
@@ -409,19 +404,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         if data is None:
             return
         self.async_set_updated_data(
-            self._build_runtime_data(
-                list(data.summary_rows),
-                list(data.thermostat_rows),
-                list(data.sensor_rows),
-                data.sync_success_at,
-                data.metadata_sync_success_at,
-                data.summary_rows_full,
-                data.summary_window_start,
-                data.summary_window_end,
-                temporal_context=self.capture_temporal_context(),
-                fetched_at=data.fetched_at,
-                thermostat_settings=data.thermostat_settings,
-            )
+            self._build_cached_runtime_data(data, self.capture_temporal_context())
         )
 
     @callback
@@ -497,22 +480,13 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         data = self.data
         if data is None:
             return
-        projected = self._build_runtime_data(
-            list(data.summary_rows),
-            list(data.thermostat_rows),
-            list(data.sensor_rows),
-            data.sync_success_at,
-            data.metadata_sync_success_at,
-            data.summary_rows_full,
-            data.summary_window_start,
-            data.summary_window_end,
-            temporal_context=TemporalContext(
+        projected = self._build_cached_runtime_data(
+            data,
+            TemporalContext(
                 evaluated_at=now,
                 local_tz=self._local_tz,
                 timezone_revision=self._timezone_revision,
             ),
-            fetched_at=data.fetched_at,
-            thermostat_settings=data.thermostat_settings,
         )
         if _projection_changed(
             data,
@@ -1019,11 +993,28 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                 self.last_filter_boundary_reconciled_count += 1
         return boundary.boundary_status == "pending_data"
 
+    def _build_cached_runtime_data(
+        self, data: BeestatRuntimeData, temporal_context: TemporalContext
+    ) -> BeestatRuntimeData:
+        return self._build_runtime_data(
+            data.summary_rows,
+            data.thermostat_rows,
+            data.sensor_rows,
+            data.sync_success_at,
+            data.metadata_sync_success_at,
+            data.summary_rows_full,
+            data.summary_window_start,
+            data.summary_window_end,
+            temporal_context=temporal_context,
+            fetched_at=data.fetched_at,
+            thermostat_settings=data.thermostat_settings,
+        )
+
     def _build_runtime_data(
         self,
-        rows: list[dict[str, Any]],
-        thermostat_rows: list[dict[str, Any]],
-        sensor_rows: list[dict[str, Any]],
+        rows: Iterable[dict[str, Any]],
+        thermostat_rows: Iterable[dict[str, Any]],
+        sensor_rows: Iterable[dict[str, Any]],
         sync_success_at: datetime | None,
         metadata_sync_success_at: datetime | None,
         summary_rows_full: bool,
@@ -1072,6 +1063,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         }
 
         for thermostat in config.thermostats:
+            thermostat_row = thermostat_row_by_id.get(thermostat.thermostat_id, {})
             thermostat_rows = [
                 row
                 for row in rows_tuple
@@ -1080,12 +1072,9 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
             latest_date = _latest_row_date(thermostat_rows)
             lag_days = (today - latest_date).days if latest_date is not None else None
             changed_date, changed_source = self._filter_changed_date(
-                thermostat,
-                thermostat_row_by_id.get(thermostat.thermostat_id, {}),
+                thermostat, thermostat_row
             )
-            source_end = parse_source_datetime(
-                thermostat_row_by_id.get(thermostat.thermostat_id, {}).get("data_end")
-            )
+            source_end = parse_source_datetime(thermostat_row.get("data_end"))
             cached = self._filter_day_cache.get(thermostat.thermostat_id)
             change_day: ChangeDayObservation | None = None
             if (
@@ -1119,9 +1108,6 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                 window_days=FILTER_RECENT_RUNTIME_DAYS,
             )
             summaries[thermostat.thermostat_id] = ThermostatRuntimeSummary(
-                thermostat_id=thermostat.thermostat_id,
-                slug=thermostat.slug,
-                label=thermostat.name,
                 latest_date=latest_date,
                 lag_days=max(lag_days, 0) if lag_days is not None else None,
                 filter_changed_date=changed_date,
@@ -1160,7 +1146,6 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
             summary_window_end=summary_window_end,
             thermostat_rows=thermostat_rows_tuple,
             sensor_rows=sensor_rows_tuple,
-            summary_row_count=len(rows_tuple),
             thermostats=summaries,
             thermostat_metadata=thermostat_metadata,
             sensor_metadata=sensor_metadata,
@@ -1234,10 +1219,8 @@ def _filter_boundary_changes(
         return {
             CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS: None,
             CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT: datetime.now(UTC).isoformat(),
-            CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END: (
-                boundary.source_data_end.isoformat()
-                if boundary.source_data_end
-                else None
+            CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END: isoformat_or_none(
+                boundary.source_data_end
             ),
         }
     if boundary.baseline_seconds is None:
@@ -1260,8 +1243,8 @@ def _filter_boundary_changes(
     return {
         CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS: boundary.baseline_seconds,
         CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT: datetime.now(UTC).isoformat(),
-        CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END: (
-            boundary.source_data_end.isoformat() if boundary.source_data_end else None
+        CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END: isoformat_or_none(
+            boundary.source_data_end
         ),
     }
 
@@ -1348,9 +1331,10 @@ def _next_local_midnight(now: datetime, local_tz: ZoneInfo) -> datetime:
 
 
 def _latest_row_date(rows: list[dict[str, Any]]) -> date | None:
-    dates = [_parse_date(row.get("date")) for row in rows]
-    valid_dates = [item for item in dates if item is not None]
-    return max(valid_dates) if valid_dates else None
+    return max(
+        (day for row in rows if (day := _parse_date(row.get("date"))) is not None),
+        default=None,
+    )
 
 
 def _filter_boundary_fast_retry_due(
@@ -1429,9 +1413,6 @@ def _build_thermostat_metadata(
         )
         active_alerts = _active_alerts(row)
         metadata[thermostat.thermostat_id] = ThermostatMetadata(
-            thermostat_id=thermostat.thermostat_id,
-            slug=thermostat.slug,
-            label=thermostat.name,
             data_begin=data_begin,
             data_end=data_end,
             data_lag_minutes=_lag_minutes(fetched_at, data_end),
@@ -1462,7 +1443,7 @@ def _build_room_temperature_spreads(
 ) -> dict[int, RoomTemperatureSpread]:
     """Build profile-aware spreads from identity-proven mapped local sources."""
 
-    target_unit = _configured_temperature_unit(hass)
+    target_unit = _canonical_temperature_unit(hass.config.units.temperature_unit)
     metadata_by_identifier: dict[str, list[SensorMetadata]] = {}
     for beestat_sensor in sensor_metadata.values():
         if beestat_sensor.identifier is None:
@@ -1506,7 +1487,6 @@ def _build_room_temperature_spreads(
             participating_names.append(display_name)
             if (
                 participant_metadata is None
-                or participant_metadata.thermostat_id != thermostat.thermostat_id
                 or participant_metadata.inactive
                 or participant_metadata.deleted
                 or source is None
@@ -1543,10 +1523,6 @@ def _build_room_temperature_spreads(
             coldest_sensor_name=coldest[0] if coldest is not None else None,
         )
     return projections
-
-
-def _configured_temperature_unit(hass: HomeAssistant) -> str | None:
-    return _canonical_temperature_unit(hass.config.units.temperature_unit)
 
 
 def _temperature_state_value(
@@ -1697,9 +1673,7 @@ def _schedule_snapshot(
 
     tz = _row_timezone(row, local_tz)
     local_now = fetched_at.astimezone(tz)
-    day_index = _ecobee_day_index(local_now)
-    slot_index = local_now.hour * 2 + (local_now.minute // 30)
-    scheduled_ref = _schedule_ref(schedule, day_index, slot_index)
+    scheduled_ref = _schedule_ref(schedule, local_now)
     scheduled_profile = profiles_by_ref.get(scheduled_ref or "")
     next_ref, next_at = _next_schedule_transition(
         schedule,
@@ -1746,15 +1720,11 @@ def _row_timezone(row: dict[str, Any], fallback: ZoneInfo) -> ZoneInfo:
     return fallback
 
 
-def _ecobee_day_index(value: datetime) -> int:
-    """Return Ecobee's Monday-first schedule index for a local datetime."""
+def _schedule_ref(schedule: Any, local_time: datetime) -> str | None:
+    """Read Ecobee's Monday-first schedule at a local half-hour slot."""
 
-    return value.weekday()
-
-
-def _schedule_ref(schedule: Any, day_index: int, slot_index: int) -> str | None:
-    value = schedule[day_index][slot_index]
-    return string_or_none(value)
+    slot = local_time.hour * 2 + local_time.minute // 30
+    return string_or_none(schedule[local_time.weekday()][slot])
 
 
 def _next_schedule_transition(
@@ -1782,11 +1752,7 @@ def _next_schedule_transition(
                 candidates.add(instant)
     for candidate_utc in sorted(candidates):
         candidate_local = candidate_utc.astimezone(local_now.tzinfo)
-        candidate_ref = _schedule_ref(
-            schedule,
-            _ecobee_day_index(candidate_local),
-            candidate_local.hour * 2 + (candidate_local.minute // 30),
-        )
+        candidate_ref = _schedule_ref(schedule, candidate_local)
         if candidate_ref is not None and candidate_ref != current_ref:
             return candidate_ref, candidate_local
     return None, None
@@ -1818,21 +1784,12 @@ def _active_alert_rows(row: dict[str, Any]) -> Iterator[dict[str, Any]]:
 def _filter_alert_guids(row: dict[str, Any]) -> tuple[str, ...]:
     guids: list[str] = []
     for alert in _active_alert_rows(row):
-        if not _is_filter_alert(alert):
+        if not is_filter_alert(alert):
             continue
         guid = string_or_none(alert.get("guid"))
         if guid is not None:
             guids.append(guid)
     return tuple(dict.fromkeys(guids))
-
-
-def _is_filter_alert(alert: dict[str, Any]) -> bool:
-    alert = normalize_alert(alert)
-    code = str(alert.get("code") or "").strip().lower()
-    if code in {"3137", "3138", "filter"}:
-        return True
-    text = " ".join(str(alert.get(field) or "").lower() for field in ("type", "text"))
-    return "filter" in text and classify_active_alerts((alert,)) == "maintenance"
 
 
 def _active_alerts(row: dict[str, Any]) -> tuple[dict[str, Any], ...]:
@@ -1892,14 +1849,11 @@ def _cloud_data_stale_deadline(
 def _parse_date(value: Any) -> date | None:
     if not isinstance(value, str) or len(value) < 10:
         return None
-    try:
-        return date.fromisoformat(value[:10])
-    except ValueError:
-        return None
+    return parse_iso_date_prefix(value)
 
 
 def _effective_resource_rows(
-    rows: list[dict[str, Any]],
+    rows: Iterable[dict[str, Any]],
     *id_fields: str,
 ) -> tuple[dict[str, Any], ...]:
     """Return one usable resource row per ID, with the last source row effective."""
@@ -1913,7 +1867,7 @@ def _effective_resource_rows(
 
 
 def _effective_summary_rows(
-    rows: list[dict[str, Any]],
+    rows: Iterable[dict[str, Any]],
 ) -> tuple[dict[str, Any], ...]:
     """Return one usable daily summary per identity, with the last row effective."""
 

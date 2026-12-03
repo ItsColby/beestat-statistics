@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from custom_components.beestat_statistics.hourly_storage import HourlyStore
 from tests.hourly_support import RECORDER_NOW
 
 pytest_plugins = "pytest_homeassistant"
@@ -17,6 +19,13 @@ pytest_plugins = "pytest_homeassistant"
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Enable loading the local custom integration in every HA test."""
+
+
+@pytest.fixture
+def object_store(hass: HomeAssistant, tmp_path):
+    store = HourlyStore(hass, "retention-contract")
+    with patch.object(store._store, "path", str(tmp_path / "hourly-journal.json")):
+        yield store
 
 
 @pytest.fixture

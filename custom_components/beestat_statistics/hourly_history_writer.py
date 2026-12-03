@@ -4,11 +4,7 @@ This helper has no scheduler, provider client, lock or mutable owner of its own.
 The entry importer serializes calls; all root commits use HourlyImportManager._save.
 
 HistoryWriter accepts plans, advances their Recorder batches and runs routine
-refresh. It inherits guarded I/O (``hourly_history_io``), source holds
-(``hourly_history_holds``), the source view (``hourly_history_source_view``),
-planning (``hourly_history_planning``), collection
-(``hourly_history_collection``) and query material
-(``hourly_history_material``); ``hourly_history_root`` owns the root contract.
+refresh.
 """
 
 from __future__ import annotations
@@ -121,7 +117,6 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
                     "source_revision": None,
                     "coverage_revision": 0,
                 },
-                "previous_marker": deepcopy(self.manager._entry.data.get(MARKER)),
                 "pending": None,
             }
         )

@@ -419,8 +419,6 @@ def _series(
     end: datetime,
     evaluated_at: datetime,
     horizon: datetime | None,
-    *,
-    blocked_reason: str | None = None,
 ) -> HourlySeries:
     metadata = {
         "has_sum": quantity.cumulative,
@@ -436,10 +434,12 @@ def _series(
         "unit_of_measurement": quantity.unit,
     }
     if points.identity_invalid:
-        blocked_reason = blocked_reason or "resource_identity_mismatch"
-    if blocked_reason is not None:
         return HourlySeries(
-            metadata, (), points.source_rows, points.rejected_timestamps, blocked_reason
+            metadata,
+            (),
+            points.source_rows,
+            points.rejected_timestamps,
+            "resource_identity_mismatch",
         )
     if horizon is not None:
         horizon = _aware_utc(horizon)

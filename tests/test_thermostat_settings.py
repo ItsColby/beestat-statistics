@@ -101,6 +101,9 @@ class ThermostatSettingsTest(unittest.TestCase):
     def test_absolute_settings_validate_after_scaling_without_changing_raw_or_deltas(
         self,
     ) -> None:
+        snapshot = self.settings.ThermostatSettingsSnapshot(
+            source_details={}, settings={"tempCorrection": -5000}, audio={}
+        )
         for raw, expected in (
             (-4597, -459.7),
             (-4596.7, -459.7),
@@ -117,12 +120,7 @@ class ThermostatSettingsTest(unittest.TestCase):
             (float("inf"), None),
         ):
             with self.subTest(raw=raw):
-                snapshot = self.settings.ThermostatSettingsSnapshot(
-                    thermostat_id=1,
-                    source_details={},
-                    settings={"coldTempAlert": raw, "tempCorrection": -5000},
-                    audio={},
-                )
+                snapshot.settings["coldTempAlert"] = raw
                 actual = self.settings.absolute_temperature_fahrenheit(
                     snapshot, "coldTempAlert"
                 )
@@ -131,10 +129,9 @@ class ThermostatSettingsTest(unittest.TestCase):
                 else:
                     self.assertAlmostEqual(actual, expected)
                 self.assertEqual(snapshot.setting("coldTempAlert"), raw)
-                self.assertEqual(
-                    self.settings.temperature_fahrenheit(snapshot, "tempCorrection"),
-                    -500,
-                )
+        self.assertEqual(
+            self.settings.temperature_fahrenheit(snapshot, "tempCorrection"), -500
+        )
 
     def test_inactive_and_unmatched_rows_are_ignored(self) -> None:
         snapshots = self.settings.build_thermostat_settings_snapshots(
@@ -175,7 +172,6 @@ class ThermostatSettingsTest(unittest.TestCase):
         for value, expected in ((3, 3), (3.0, 3), (3.5, None), (True, None)):
             with self.subTest(value=value):
                 snapshot = self.settings.ThermostatSettingsSnapshot(
-                    thermostat_id=1,
                     source_details={},
                     settings={"coolStages": value},
                     audio={"playbackVolume": value},

@@ -13,7 +13,8 @@ from .config_model import (
     ConfiguredThermostat,
     filter_boundary_status,
 )
-from .config_rows import positive_resource_id, safe_mapping, safe_scalar
+from .config_payload import saved_override_collection
+from .config_rows import row_resource_id, safe_mapping, safe_scalar
 from .const import CONF_SENSORS, CONF_THERMOSTATS
 from .profile import schedule_profile_payload, schedule_profiles_by_ref
 from .thermostat_settings import ThermostatSettingsSnapshot
@@ -55,14 +56,14 @@ def configuration_response(
         "effective_configuration": {
             "thermostats": [
                 {
-                    **_configured_thermostat(thermostat),
+                    **(configured := _configured_thermostat(thermostat)),
                     **(
                         quality := (runtime_quality or {}).get(
                             thermostat.thermostat_id, {}
                         )
                     ),
                     "filter_boundary_status": quality.get(
-                        "boundary_status", filter_boundary_status(thermostat)
+                        "boundary_status", configured["filter_boundary_status"]
                     ),
                 }
                 for thermostat in config.thermostats
@@ -92,11 +93,7 @@ def _thermostat_source_details(
     rows_by_id = {
         row_id: row
         for row in thermostat_rows
-        if (
-            row_id := positive_resource_id(row.get("thermostat_id"))
-            or positive_resource_id(row.get("id"))
-        )
-        is not None
+        if (row_id := row_resource_id(row, "thermostat_id", "id")) is not None
     }
     details: list[dict[str, Any]] = []
     for thermostat in config.thermostats:
@@ -104,7 +101,8 @@ def _thermostat_source_details(
         if row is None:
             continue
         item: dict[str, Any] = {"thermostat_id": thermostat.thermostat_id}
-        _copy_scalar(item, row, "model_number")
+        if (model_number := safe_scalar(row.get("model_number"))) is not None:
+            item["model_number"] = model_number
         version_value = row.get("version")
         version = safe_mapping(
             version_value,
@@ -160,26 +158,12 @@ def _system_type(value: Any) -> dict[str, Any]:
     return result
 
 
-def _copy_scalar(target: dict[str, Any], source: Mapping[str, Any], key: str) -> None:
-    value = safe_scalar(source.get(key))
-    if value is not None:
-        target[key] = value
-
-
 def _saved_overrides(
     entry_data: Mapping[str, Any],
     entry_options: Mapping[str, Any],
     key: str,
 ) -> dict[str, Any]:
-    if key in entry_options:
-        source = "options"
-        value = entry_options[key]
-    elif key in entry_data:
-        source = "data"
-        value = entry_data[key]
-    else:
-        source = "automatic"
-        value = []
+    source, value = saved_override_collection(entry_data, entry_options, key)
     return {
         "source": source,
         "items": _json_value(value) if isinstance(value, list) else [],

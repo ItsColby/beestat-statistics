@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .coordinator import BeestatRuntimeData, BeestatRuntimeDataCoordinator
+    from .runtime import BeestatStatisticsConfigEntry
 
 SERVICE_IDENTIFIER = (DOMAIN, "service")
 SERVICE_NAME = "Beestat Statistics"
@@ -26,13 +27,13 @@ CONFIGURATION_URL = "https://app.beestat.io/"
 
 
 def async_add_new_entities(
-    coordinator: BeestatRuntimeDataCoordinator,
+    entry: BeestatStatisticsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
     build_entities: Callable[[BeestatRuntimeDataCoordinator], Iterable[Entity]],
-    async_on_unload: Callable[[Callable[[], None]], None] | None = None,
 ) -> None:
     """Add current entities and subscribe for entities discovered later."""
 
+    coordinator = entry.runtime_data.coordinator
     known_unique_ids: set[str] = set()
 
     def add_new_entities() -> None:
@@ -50,8 +51,7 @@ def async_add_new_entities(
         async_add_entities(entities)
 
     add_new_entities()
-    if async_on_unload is not None:
-        async_on_unload(coordinator.async_add_listener(add_new_entities))
+    entry.async_on_unload(coordinator.async_add_listener(add_new_entities))
 
 
 def async_register_service_device(

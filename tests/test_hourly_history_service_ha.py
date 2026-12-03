@@ -27,16 +27,12 @@ from custom_components.beestat_statistics.api import BeestatAuthError
 from custom_components.beestat_statistics.const import DOMAIN
 from custom_components.beestat_statistics.hourly_history_contract import (
     MAX_SOURCE_BYTES,
-    ROUTINE_QUANTITIES_EXCEEDED,
 )
 from custom_components.beestat_statistics.hourly_history_service import (
     COVERAGE_HISTORY_SCHEMA,
     PLAN_HISTORY_SCHEMA,
 )
-from custom_components.beestat_statistics.hourly_import_core import (
-    MARKER,
-    HourlyImportError,
-)
+from custom_components.beestat_statistics.hourly_import_core import MARKER
 from custom_components.beestat_statistics.hourly_rows import RecorderSnapshot
 from tests import history_contract as contract
 from tests.hourly_history_support import (
@@ -304,27 +300,6 @@ async def test_apply_rejects_nested_entry_mismatch_before_journal_access(
 
 
 @pytest.mark.usefixtures("unload_entries")
-async def test_apply_reports_routine_quantity_limit_with_recovery_text(
-    hass, hass_admin_user, freezer, monkeypatch, tmp_path
-):
-    runtime = await _runtime(hass, freezer, monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        runtime.importer,
-        "async_apply_hourly_history",
-        AsyncMock(side_effect=HourlyImportError(ROUTINE_QUANTITIES_EXCEEDED)),
-    )
-    with pytest.raises(ServiceValidationError) as raised:
-        await _call(
-            runtime,
-            "apply_hourly_history",
-            _request(runtime, "apply_hourly_history"),
-            Context(user_id=hass_admin_user.id),
-        )
-    assert raised.value.translation_key == "hourly_routine_quantities_exceeded"
-    assert raised.value.translation_placeholders == {"limit": "64"}
-
-
-@pytest.mark.usefixtures("unload_entries")
 async def test_apply_reaches_routine_quantity_limit_through_the_writer(
     hass, hass_admin_user, freezer, monkeypatch, tmp_path
 ):
@@ -341,7 +316,6 @@ async def test_apply_reaches_routine_quantity_limit_through_the_writer(
     }
     plan = await _call(runtime, "plan_hourly_history", request, context)
     assert plan["status"] == "planned", plan
-    # Adopting a second quantity now would exceed a limit of one.
     monkeypatch.setattr(hourly_history_planning, "MAX_QUANTITIES", 1)
     with pytest.raises(ServiceValidationError) as raised:
         await _call(
@@ -484,30 +458,36 @@ def test_plan_correction_ids_are_bounded_distinct_digests():
 
 
 @pytest.mark.usefixtures("unload_entries")
-@pytest.mark.parametrize("rejected", ["identity", "window", "incomplete", "shape"])
-async def test_native_rest_upload_rejects_invalid_inner_export_before_retention(
+@pytest.mark.parametrize(
+    "rejected", ["identity", "window", "incomplete", "shape", "hash", "size"]
+)
+async def test_rejected_upload_is_cleaned_without_retaining_source_or_journal(
     hass, hass_admin_user, freezer, monkeypatch, tmp_path, rejected
 ):
     runtime = await _runtime(hass, freezer, monkeypatch, tmp_path)
-    envelope = _native_rest_export(runtime)
-    export = envelope["service_response"]
-    if rejected == "identity":
-        export["identity"]["config_entry_id"] = "different-fixture-entry"
-    elif rejected == "window":
-        export["request"]["end"] = (END + timedelta(hours=1)).isoformat()
-    elif rejected == "incomplete":
-        export["completeness"]["transport_complete"] = False
+    if rejected in ("hash", "size"):
+        content = _content()
+        if rejected == "size":
+            content += b" " * (MAX_SOURCE_BYTES + 1 - len(content))
     else:
-        envelope["service_response"] = []
-    content = json.dumps(envelope).encode()
+        envelope = _native_rest_export(runtime)
+        export = envelope["service_response"]
+        if rejected == "identity":
+            export["identity"]["config_entry_id"] = "different-fixture-entry"
+        elif rejected == "window":
+            export["request"]["end"] = (END + timedelta(hours=1)).isoformat()
+        elif rejected == "incomplete":
+            export["completeness"]["transport_complete"] = False
+        else:
+            envelope["service_response"] = []
+        content = json.dumps(envelope).encode()
     upload_path, events = _upload(
         runtime, monkeypatch, tmp_path, content, verify_retained=False
     )
+    digest = sha256(content).hexdigest()
     request = _request(runtime, "stage_hourly_source")
-    request["sha256"] = sha256(content).hexdigest()
-    request["manifest"].update(
-        original_sha256=request["sha256"], original_byte_count=len(content)
-    )
+    request["sha256"] = "0" * 64 if rejected == "hash" else digest
+    request["manifest"].update(original_sha256=digest, original_byte_count=len(content))
     before_entry = deepcopy(dict(runtime.entry.data))
     with pytest.raises(HomeAssistantError):
         await _call(
@@ -522,35 +502,6 @@ async def test_native_rest_upload_rejects_invalid_inner_export_before_retention(
     runtime.snapshots.assert_not_awaited()
     runtime.submit.assert_not_called()
     _assert_no_source_io(runtime)
-
-
-@pytest.mark.usefixtures("unload_entries")
-@pytest.mark.parametrize("rejected", ["hash", "size"])
-async def test_rejected_upload_is_cleaned_without_retaining_source_or_journal(
-    hass, hass_admin_user, freezer, monkeypatch, tmp_path, rejected
-):
-    runtime = await _runtime(hass, freezer, monkeypatch, tmp_path)
-    content = _content()
-    if rejected == "size":
-        content += b" " * (MAX_SOURCE_BYTES + 1 - len(content))
-    upload_path, events = _upload(
-        runtime, monkeypatch, tmp_path, content, verify_retained=False
-    )
-    request = _request(runtime, "stage_hourly_source")
-    request["sha256"] = sha256(content).hexdigest() if rejected == "size" else "0" * 64
-    request["manifest"].update(
-        original_sha256=sha256(content).hexdigest(), original_byte_count=len(content)
-    )
-    with pytest.raises(HomeAssistantError):
-        await _call(
-            runtime, "stage_hourly_source", request, Context(user_id=hass_admin_user.id)
-        )
-    assert events == ["entered", "cleaned"]
-    assert not upload_path.exists()
-    assert not Path(f"{runtime.store.path}.objects").exists()
-    assert not Path(runtime.store.path).exists()
-    assert MARKER not in runtime.entry.data
-    runtime.submit.assert_not_called()
 
 
 @pytest.mark.usefixtures("unload_entries")

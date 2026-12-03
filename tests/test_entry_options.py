@@ -45,38 +45,19 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
             datetime(2026, 11, 1, 6, 30, tzinfo=UTC),
         )
 
-    def test_filter_change_timestamp_rejects_ambiguous_local_time(self) -> None:
-        with self.assertRaisesRegex(ValueError, "ambiguous or does not exist"):
-            self.entry_options.resolve_filter_change_timestamp(
-                datetime(2026, 11, 1, 1, 30),  # noqa: DTZ001 - ambiguous wall time
-                ZoneInfo("America/New_York"),
-            )
-
-    def test_filter_change_timestamp_rejects_nonexistent_local_time(self) -> None:
-        with self.assertRaisesRegex(ValueError, "ambiguous or does not exist"):
-            self.entry_options.resolve_filter_change_timestamp(
-                datetime(2026, 3, 8, 2, 30),  # noqa: DTZ001 - nonexistent wall time
-                ZoneInfo("America/New_York"),
-            )
-
-    async def test_set_filter_changed_date_saves_correction_without_dismissing_alerts(
+    def test_filter_change_timestamp_rejects_ambiguous_or_nonexistent_times(
         self,
     ) -> None:
-        coordinator = _FakeCoordinator(dismissed=1)
-
-        await self.entry_options.async_set_filter_changed_date(
-            coordinator,
-            1001,
-            date(2026, 7, 5),
-        )
-
-        self.assertEqual(
-            _boundary_options(coordinator),
-            [{"id": 1001, "filter_changed_date": "2026-07-05"}],
-        )
-        self.assertEqual(coordinator.dismissed_thermostat_ids, [])
-        self.assertEqual(coordinator.refresh_skip_sync_values, [True])
-        self.assertEqual(coordinator.rebuild_count, 0)
+        local_tz = ZoneInfo("America/New_York")
+        for wall_time in (
+            datetime(2026, 11, 1, 1, 30),  # noqa: DTZ001 - ambiguous wall time
+            datetime(2026, 3, 8, 2, 30),  # noqa: DTZ001 - nonexistent wall time
+        ):
+            with (
+                self.subTest(wall_time=wall_time),
+                self.assertRaisesRegex(ValueError, "ambiguous or does not exist"),
+            ):
+                self.entry_options.resolve_filter_change_timestamp(wall_time, local_tz)
 
     async def test_replacement_refreshes_when_dismiss_fails(self) -> None:
         for error in (api.BeestatApiError("failed"), RuntimeError("unexpected")):
@@ -106,56 +87,38 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
     async def test_mark_filter_changed_persists_exact_time_before_cloud_refresh(
         self,
     ) -> None:
-        coordinator = _FakeCoordinator()
-
-        await self.entry_options.async_mark_filter_changed(
-            coordinator,
-            1001,
-            datetime.fromisoformat("2026-07-06T01:48:00+00:00"),
+        refreshed_boundaries = []
+        coordinator = _FakeCoordinator(
+            during_refresh=lambda current: refreshed_boundaries.append(
+                _boundary_options(current)
+            )
         )
-
-        self.assertEqual(
-            _boundary_options(coordinator),
-            [
-                {
-                    "id": 1001,
-                    "filter_changed_date": "2026-07-05",
-                    "filter_changed_at": "2026-07-06T01:48:00+00:00",
-                }
-            ],
-        )
-        self.assertEqual(coordinator.refresh_skip_sync_values, [False])
-        self.assertEqual(coordinator.rebuild_count, 1)
+        for timestamp, expected_utc in (
+            ("2026-07-05T17:48:00-04:00", "2026-07-05T21:48:00+00:00"),
+            ("2026-07-06T01:48:00+00:00", "2026-07-06T01:48:00+00:00"),
+        ):
+            with self.subTest(timestamp=timestamp):
+                await self.entry_options.async_mark_filter_changed(
+                    coordinator, 1001, datetime.fromisoformat(timestamp)
+                )
+                expected = [
+                    {
+                        "id": 1001,
+                        "filter_changed_date": "2026-07-05",
+                        "filter_changed_at": expected_utc,
+                    }
+                ]
+                self.assertEqual(refreshed_boundaries, [expected])
+                self.assertEqual(_boundary_options(coordinator), expected)
+                refreshed_boundaries.clear()
+        self.assertEqual(coordinator.refresh_skip_sync_values, [False, False])
+        self.assertEqual(coordinator.rebuild_count, 2)
         self.assertEqual(coordinator.scheduled_reconcile_count, 0)
 
-    async def test_mark_filter_changed_again_replaces_same_day_baseline(self) -> None:
-        coordinator = _FakeCoordinator()
-
-        await self.entry_options.async_mark_filter_changed(
-            coordinator,
-            1001,
-            datetime.fromisoformat("2026-07-05T17:48:00-04:00"),
-        )
-        await self.entry_options.async_mark_filter_changed(
-            coordinator,
-            1001,
-            datetime.fromisoformat("2026-07-05T20:00:00-04:00"),
-        )
-
-        self.assertEqual(
-            _boundary_options(coordinator),
-            [
-                {
-                    "id": 1001,
-                    "filter_changed_date": "2026-07-05",
-                    "filter_changed_at": "2026-07-06T00:00:00+00:00",
-                }
-            ],
-        )
-
-    async def test_manual_filter_date_clears_click_baseline(self) -> None:
-        coordinator = _FakeCoordinator()
-        coordinator.config_entry.options = {
+    async def test_manual_filter_date_clears_baseline_without_dismissing_alerts(
+        self,
+    ) -> None:
+        recorded_options = {
             "thermostats": [
                 {
                     "id": 1001,
@@ -171,19 +134,20 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
                 }
             ]
         }
-
-        await self.entry_options.async_set_filter_changed_date(
-            coordinator,
-            1001,
-            date(2026, 6, 18),
-        )
-
-        self.assertEqual(
-            _boundary_options(coordinator),
-            [{"id": 1001, "filter_changed_date": "2026-06-18"}],
-        )
-        self.assertEqual(coordinator.refresh_skip_sync_values, [True])
-        self.assertEqual(coordinator.rebuild_count, 0)
+        for options in ({}, recorded_options):
+            with self.subTest(has_baseline=bool(options)):
+                coordinator = _FakeCoordinator(dismissed=1)
+                coordinator.config_entry.options = options
+                await self.entry_options.async_set_filter_changed_date(
+                    coordinator, 1001, date(2026, 6, 18)
+                )
+                self.assertEqual(
+                    _boundary_options(coordinator),
+                    [{"id": 1001, "filter_changed_date": "2026-06-18"}],
+                )
+                self.assertEqual(coordinator.dismissed_thermostat_ids, [])
+                self.assertEqual(coordinator.refresh_skip_sync_values, [True])
+                self.assertEqual(coordinator.rebuild_count, 0)
 
     async def test_filter_change_stays_persisted_if_cached_rebuild_fails(self) -> None:
         coordinator = _FakeCoordinator(rebuild_error=RuntimeError("rebuild failed"))
@@ -275,54 +239,37 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event["request_id"], "completion-1")
         self.assertIsNone(event["prior_changed_at"])
 
-    async def test_replay_uses_persisted_receipt_without_refresh_or_dismiss(self):
-        coordinator = _FakeCoordinator()
-        changed_at = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
-        await self.entry_options.async_mark_filter_changed(
-            coordinator,
-            1001,
-            changed_at,
-            source="service",
-            request_id="completion-1",
-            expected_boundary=(None, None, None),
-        )
-        restarted = _FakeCoordinator()
-        restarted.config_entry.options = coordinator.config_entry.options
-        response = await self.entry_options.async_mark_filter_changed(
-            restarted,
-            1001,
-            changed_at,
-            source="service",
-            request_id="completion-1",
-            expected_boundary=(None, None, None),
-        )
-        self.assertEqual(response["status"], "already_recorded")
-        self.assertEqual(restarted.refresh_skip_sync_values, [])
-        self.assertEqual(restarted.dismissed_thermostat_ids, [])
-
-    async def test_replay_survives_a_timezone_change_across_midnight(self):
-        coordinator = _FakeCoordinator()
-        changed_at = datetime(2026, 7, 6, 1, tzinfo=UTC)
-        await self.entry_options.async_mark_filter_changed(
-            coordinator,
-            1001,
-            changed_at,
-            source="service",
-            request_id="completion-1",
-            expected_boundary=(None, None, None),
-        )
-        restarted = _FakeCoordinator()
-        restarted.config_entry.options = coordinator.config_entry.options
-        restarted.local_tz = ZoneInfo("UTC")
-        response = await self.entry_options.async_mark_filter_changed(
-            restarted,
-            1001,
-            changed_at,
-            source="service",
-            request_id="completion-1",
-            expected_boundary=(None, None, None),
-        )
-        self.assertEqual(response["status"], "already_recorded")
+    async def test_replay_uses_persisted_receipt_across_timezones_without_effects(
+        self,
+    ) -> None:
+        for changed_at, replay_zone in (
+            (datetime(2026, 7, 5, 21, 48, tzinfo=UTC), "America/New_York"),
+            (datetime(2026, 7, 6, 1, tzinfo=UTC), "UTC"),
+        ):
+            with self.subTest(replay_zone=replay_zone):
+                coordinator = _FakeCoordinator()
+                await self.entry_options.async_mark_filter_changed(
+                    coordinator,
+                    1001,
+                    changed_at,
+                    source="service",
+                    request_id="completion-1",
+                    expected_boundary=(None, None, None),
+                )
+                restarted = _FakeCoordinator()
+                restarted.config_entry.options = coordinator.config_entry.options
+                restarted.local_tz = ZoneInfo(replay_zone)
+                response = await self.entry_options.async_mark_filter_changed(
+                    restarted,
+                    1001,
+                    changed_at,
+                    source="service",
+                    request_id="completion-1",
+                    expected_boundary=(None, None, None),
+                )
+                self.assertEqual(response["status"], "already_recorded")
+                self.assertEqual(restarted.refresh_skip_sync_values, [])
+                self.assertEqual(restarted.dismissed_thermostat_ids, [])
 
     async def test_stale_prior_and_reused_request_cannot_overwrite_new_cycle(self):
         coordinator = _FakeCoordinator()

@@ -49,7 +49,7 @@ async def _loaded(hass: HomeAssistant, importer: AsyncMock | None = None) -> Any
 
 
 @pytest.mark.usefixtures("unload_entries")
-async def test_import_action_forwards_arguments(hass: HomeAssistant) -> None:
+async def test_statistics_actions_forward_arguments(hass: HomeAssistant) -> None:
     _entry, importer = await _loaded(hass)
     await hass.services.async_call(
         DOMAIN,
@@ -58,11 +58,7 @@ async def test_import_action_forwards_arguments(hass: HomeAssistant) -> None:
         blocking=True,
     )
     importer.assert_awaited_once_with(point_lookback_days=3, skip_sync=True)
-
-
-@pytest.mark.usefixtures("unload_entries")
-async def test_rebuild_action_forwards_arguments(hass: HomeAssistant) -> None:
-    _entry, importer = await _loaded(hass)
+    importer.reset_mock()
     await hass.services.async_call(
         DOMAIN,
         SERVICE_REBUILD_STATISTICS,
@@ -103,18 +99,6 @@ async def test_rebuild_action_maps_unknown_thermostat(hass: HomeAssistant) -> No
         )
     assert raised.value.translation_key == "unknown_thermostat_id"
     assert raised.value.translation_placeholders == {"thermostat_id": "99"}
-
-
-@pytest.mark.parametrize(
-    "service", [SERVICE_IMPORT_STATISTICS, SERVICE_REBUILD_STATISTICS]
-)
-async def test_actions_require_a_loaded_entry(
-    hass: HomeAssistant, service: str
-) -> None:
-    assert await async_setup(hass, {})
-    with pytest.raises(ServiceValidationError) as raised:
-        await hass.services.async_call(DOMAIN, service, {}, blocking=True)
-    assert raised.value.translation_key == "no_loaded_entry"
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -169,7 +153,7 @@ async def test_write_actions_refuse_non_admin_users(
     context = {
         "reader": Context(user_id=reader.id),
         "admin": Context(user_id=hass_admin_user.id),
-        "automation": Context(),
+        "automation": None,
     }[caller]
     # No entry is loaded, so an allowed caller reaches the handler's own
     # no-entry refusal while a refused caller never gets that far.

@@ -255,13 +255,24 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             await self.writer.async_advance_history(context=self.context)
 
     async def delta_request(
-        self, *, fan=300, acquisition="routine-delta", offsetless=False
+        self,
+        *,
+        start=START,
+        hours=2,
+        fan=300,
+        acquisition="routine-delta",
+        offsetless=False,
     ):
-        request = {"start": START.isoformat(), "end": (START + 2 * HOUR).isoformat()}
+        request = {
+            "start": start.isoformat(),
+            "end": (start + hours * HOUR).isoformat(),
+        }
         baseline = await self.writer.async_history_source_points(
             request, context=self.context
         )
-        original_id = await self.stage(fan=fan, acquisition=acquisition)
+        original_id = await self.stage(
+            start=start, hours=hours, fan=fan, acquisition=acquisition
+        )
         original = (
             await sources.async_load_source_bundle(
                 self.store, [original_id], self.context["identity"]
@@ -291,7 +302,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         if prepared is None:
             return {**request, "source_ids": []}
         ids = []
-        for chunk in prepared["chunks"]:
+        for chunk in prepared:
             receipt = await sources.async_stage_source(
                 self.store,
                 chunk["content"],
@@ -401,7 +412,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             [row.mean for row in self.recorder.rows[NATIVE].values()], [100, 100]
         )
 
-    async def test_plan_blocks_adoption_beyond_quantity_limit(self):
+    async def test_plan_limits_adoption_to_enabled_quantities(self):
         second = "beestat:zone_cool_runtime_hours_hourly_v2"
         resources = {
             **identity()["resources"],
@@ -435,25 +446,6 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             plan = await self.writer.async_plan_history(request, context=self.context)
         self.assertEqual(plan["status"], "planned", plan)
 
-    async def test_plan_ignores_selections_of_disabled_resources_for_limit(self):
-        second = "beestat:zone_cool_runtime_hours_hourly_v2"
-        resources = {
-            **identity()["resources"],
-            second: {
-                "thermostat_id": 1,
-                "sensor_id": None,
-                "quantity": "cool_runtime_hours",
-            },
-        }
-        self.context["identity"] = {**identity(), "resources": resources}
-        self.context["descriptors"] = [
-            item.descriptor
-            for item in representation.build_history_series(
-                (source(), source(statistic_id=second)), self.context["identity"]
-            )
-        ]
-        await self.accept()
-        await self.complete()
         # KEY stays adopted in storage but is no longer an enabled resource.
         only_second = {second: resources[second]}
         self.context["identity"] = {**identity(), "resources": only_second}
@@ -464,11 +456,6 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             )
         ]
         self.assertIn(KEY, self.writer._state["history"]["selections"])
-        request = await self.request(
-            quantity_ids=["thermostat:1:cool_runtime_hours"],
-            operation_id="second-adoption",
-            expected_revision=self.writer._state["revision"],
-        )
         with unittest.mock.patch.object(planning, "MAX_QUANTITIES", 1):
             plan = await self.writer.async_plan_history(request, context=self.context)
         self.assertEqual(plan["status"], "planned", plan)
@@ -602,20 +589,8 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_pending_mixture_restarts_exact_saved_intent(self):
-        request = await self.request(
-            start=(START - HOUR).isoformat(), end=START.isoformat()
-        )
-        request["source_ids"] = [
-            await self.stage(start=START - HOUR, acquisition="same-month")
-        ]
-        request["end"] = (START + HOUR).isoformat()
-        _, apply = await self.accept(request)
-        self.recorder.partial = 1
-        with self.assertRaisesRegex(RuntimeError, "partial"):
-            await self.writer.async_advance_history(context=self.context)
-        self.assertEqual(self.store.value["operation"]["status"], "blocked")
+        apply = await self.blocked_operation()
         self.assertIsNotNone(self.store.value["pending"])
-        self.writer = self.fresh()
         await self.writer.async_accept_history(apply, context=self.context)
         await self.complete()
         self.assertEqual(self.writer.history_status()["status"], "completed")
@@ -965,11 +940,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
                 )
 
     async def test_query_response_key_sets_are_a_consumer_contract(self):
-        # This lives with the writer tests because only here are operation
-        # and descriptors real writer output rather than fixtures. The
-        # measurement and legacy-day shapes are pinned in
-        # tests/test_hourly_history_query.py, every kind's descriptor in
-        # tests/test_hourly_history_values.py.
+        # Other bucket and descriptor shapes are covered by the query and values tests.
         await self.accept()
         await self.complete()
         responses = {}
@@ -1200,7 +1171,6 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             },
             context=self.context,
         )
-        # Nothing to rewrite: the source is admitted without a native batch.
         self.assertEqual((result["status"], result["batch_count"]), ("completed", 0))
         self.assertEqual(
             [row.mean for row in self.recorder.rows[NATIVE].values()], [50, 50]

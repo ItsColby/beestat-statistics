@@ -90,12 +90,13 @@ async def async_setup_entry(
         entry.data[CONF_API_KEY],
         api_base,
     )
+    scan_interval_seconds = entry_scan_interval_seconds(entry)
     coordinator = BeestatRuntimeDataCoordinator(
         hass,
         entry,
         client,
         local_tz=local_tz,
-        scan_interval_seconds=entry_scan_interval_seconds(entry),
+        scan_interval_seconds=scan_interval_seconds,
     )
     importer = BeestatStatisticsImporter(
         hass,
@@ -103,13 +104,11 @@ async def async_setup_entry(
         coordinator,
         point_lookback_days=entry_point_lookback_days(entry),
     )
-    runtime = BeestatStatisticsRuntime(
+    entry.runtime_data = BeestatStatisticsRuntime(
         client=client,
         coordinator=coordinator,
         importer=importer,
-        scan_interval=timedelta(seconds=entry_scan_interval_seconds(entry)),
     )
-    entry.runtime_data = runtime
     _async_track_time_zone_updates(hass, entry, coordinator)
 
     await coordinator.async_config_entry_first_refresh()
@@ -181,7 +180,7 @@ async def async_setup_entry(
     remove_interval = async_track_time_interval(
         hass,
         async_schedule_import,
-        runtime.scan_interval,
+        timedelta(seconds=scan_interval_seconds),
     )
     entry.async_on_unload(remove_interval)
 

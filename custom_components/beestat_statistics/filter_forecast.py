@@ -219,8 +219,6 @@ def build_filter_forecast(
 def filter_forecast_revision(forecast: FilterForecast) -> str:
     """Revise forecast semantics and source quality, not elapsed-only telemetry."""
 
-    # The unknown interval includes elapsed unreported time, and so does the
-    # earliest date derived from it.
     elapsed_fields = {"runtime_unknown_interval_minutes", "earliest_due_date"}
     payload = "\x1f".join(
         _revision_value(getattr(forecast, field.name))
