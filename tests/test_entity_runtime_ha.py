@@ -971,6 +971,8 @@ async def test_state_attributes_are_excluded_from_the_recorder(
 ) -> None:
     entities = _entities_by_platform(coordinator)
 
+    (filter_date,) = entities["date"]
+    assert filter_date.extra_state_attributes, "date entity exposes no attributes"
     for domain in ("binary_sensor", "date"):
         for entity in entities[domain]:
             attributes = entity.extra_state_attributes or {}
