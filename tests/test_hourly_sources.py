@@ -1,4 +1,4 @@
-"""Source admission, ordering and qualified archive resolution without HA."""
+"""Source admission, ordering and qualified archive resolution."""
 
 from __future__ import annotations
 
@@ -135,14 +135,16 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             self.store, content, declaration, sha256(content).hexdigest(), identity()
         )
 
+    async def load(self, receipts):
+        return await sources.async_load_source_bundle(
+            self.store, [item["source_id"] for item in receipts], identity()
+        )
+
     async def merged(
         self, receipts, *, archive=False, provider_order=None, provider_supersedes=None
     ):
-        loaded = await sources.async_load_source_bundle(
-            self.store, [item["source_id"] for item in receipts], identity()
-        )
         return sources.merge_source_bundle(
-            loaded,
+            await self.load(receipts),
             archive_policy=archive,
             provider_order=provider_order,
             provider_supersedes=provider_supersedes,
@@ -289,15 +291,19 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
     async def test_native_rest_empty_read_preserves_earlier_points(self):
         first = await self.stage([row()])
         export = {**raw_export(), "data": []}
-        empty = await self.stage(
-            {"changed_states": [], "service_response": export},
-            manifest(acquisition_id="read-two"),
-        )
-        self.assertEqual(empty["row_count"], 0)
-        merged = await self.merged([first, empty])
-        resource = merged["resources"]["runtime_sensor:10"]
-        self.assertEqual(resource["rows"], [row()])
-        self.assertEqual(resource["blocked_windows"], [])
+        for name, payload, changes in (
+            ("native REST", {"changed_states": [], "service_response": export}, {}),
+            ("point list", [], {"acquired_at": "2026-09-04T00:00:00Z"}),
+        ):
+            with self.subTest(name=name):
+                empty = await self.stage(
+                    payload, manifest(acquisition_id="read-two", **changes)
+                )
+                self.assertEqual(empty["row_count"], 0)
+                merged = await self.merged([first, empty])
+                resource = merged["resources"]["runtime_sensor:10"]
+                self.assertEqual(resource["rows"], [row()])
+                self.assertEqual(resource["blocked_windows"], [])
 
     async def test_malformed_native_rest_wrappers_fail_before_retention(self):
         envelope = raw_export()
@@ -364,14 +370,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         resource = merged["resources"]["runtime_sensor:10"]
         self.assertTrue(resource["rows"][0]["deleted"])
         self.assertEqual(resource["conflict_hours"], [])
-
-    async def test_empty_later_response_preserves_earlier_observations(self):
-        old = await self.stage([row()])
-        empty = await self.stage(
-            [], manifest(acquisition_id="read-two", acquired_at="2026-09-04T00:00:00Z")
-        )
-        merged = await self.merged([old, empty])
-        self.assertEqual(merged["resources"]["runtime_sensor:10"]["rows"], [row()])
 
     async def test_archive_only_before_first_fresh_point_requires_explicit_policy(self):
         archive = await self.stage(
@@ -592,9 +590,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             json.dumps(row(10)).encode(),
         ]
         receipts = await self.original_chunks(chunks)
-        loaded = await sources.async_load_source_bundle(
-            self.store, [item["source_id"] for item in reversed(receipts)], identity()
-        )
+        loaded = await self.load(reversed(receipts))
         self.assertEqual(sum(item["row_count"] for item in loaded), 3)
         reconstructed = b"".join(
             self.store.objects["source", item["sha256"]]
@@ -718,9 +714,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         receipt = (await self.original_chunks([b""]))[0]
-        loaded = await sources.async_load_source_bundle(
-            self.store, [receipt["source_id"]], identity()
-        )
+        loaded = await self.load([receipt])
         self.assertEqual(loaded[0]["row_count"], 0)
         self.assertEqual(
             loaded[0]["manifest"]["original_sha256"], sha256(b"").hexdigest()
@@ -932,9 +926,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         value = self.delta()
         receipt = await self.stage(value)
         self.assertEqual(receipt["confidence"], "integration_delta_v1")
-        loaded = await sources.async_load_source_bundle(
-            self.store, [receipt["source_id"]], identity()
-        )
+        loaded = await self.load([receipt])
         self.assertEqual(
             loaded[0]["delta"],
             {key: item for key, item in value.items() if key != "rows"},
@@ -1047,9 +1039,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def redundancy(self, receipts, *, supersedes, window=None, **changes):
-        loaded = await sources.async_load_source_bundle(
-            self.store, [item["source_id"] for item in receipts], identity()
-        )
+        loaded = await self.load(receipts)
         start = datetime(2026, 9, 1, tzinfo=UTC)
         options = {
             "provider_order": None,
@@ -1109,7 +1099,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             ),
             sources.source_resolution(sources.merge_source_bundle(kept), kept),
         )
-        # Selection is independent of supplied bundle order.
         _loaded, reversed_result = await self.redundancy(
             [latest, early], supersedes=relation["runtime_sensor:10"]
         )
@@ -1151,7 +1140,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_horizon_only_acquisitions_keep_one_witness_per_thermostat(self):
         receipts = [await self.routine(name, []) for name in ("a", "b", "c", "d")]
-        loaded, _result = await self.redundancy(receipts, supersedes={})
+        loaded = await self.load(receipts)
         for item in loaded[2:]:
             item["manifest"]["thermostat_id"] = 2
         options = {

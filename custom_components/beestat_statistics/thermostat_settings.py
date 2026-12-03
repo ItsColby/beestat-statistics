@@ -8,8 +8,11 @@ from typing import Any
 
 from .config_rows import (
     as_bool,
+    exact_int_or_none,
     finite_float_or_none,
+    parse_iso_date_prefix,
     positive_resource_id,
+    row_resource_id,
     safe_mapping,
 )
 from .temperature import absolute_temperature_value
@@ -137,6 +140,8 @@ _SETTING_GROUPS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+_SETTING_FIELDS = tuple(key for keys in _SETTING_GROUPS.values() for key in keys)
+
 _AUDIO_FIELDS = (
     "microphoneEnabled",
     "playbackVolume",
@@ -204,7 +209,6 @@ _PERCENT_FIELDS = frozenset(
 class ThermostatSettingsSnapshot:
     """One strictly allow-listed settings snapshot keyed to a Beestat thermostat."""
 
-    thermostat_id: int
     source_details: dict[str, Any]
     settings: dict[str, Any]
     audio: dict[str, Any]
@@ -225,17 +229,11 @@ def build_thermostat_settings_snapshots(
         row_id: row
         for row in ecobee_thermostat_rows
         if isinstance(row, dict)
-        if (
-            row_id := positive_resource_id(row.get("ecobee_thermostat_id"))
-            or positive_resource_id(row.get("id"))
-        )
-        is not None
+        if (row_id := row_resource_id(row, "ecobee_thermostat_id", "id")) is not None
     }
     snapshots: dict[int, ThermostatSettingsSnapshot] = {}
     for thermostat_row in thermostat_rows:
-        thermostat_id = positive_resource_id(
-            thermostat_row.get("thermostat_id")
-        ) or positive_resource_id(thermostat_row.get("id"))
+        thermostat_id = row_resource_id(thermostat_row, "thermostat_id", "id")
         ecobee_thermostat_id = positive_resource_id(
             thermostat_row.get("ecobee_thermostat_id")
         )
@@ -244,7 +242,7 @@ def build_thermostat_settings_snapshots(
         raw = raw_by_id.get(ecobee_thermostat_id)
         if raw is None or as_bool(raw.get("inactive")) or as_bool(raw.get("deleted")):
             continue
-        settings = safe_mapping(raw.get("settings"), _all_setting_fields())
+        settings = safe_mapping(raw.get("settings"), _SETTING_FIELDS)
         audio = safe_mapping(raw.get("audio"), _AUDIO_FIELDS)
         groups = {
             group: {
@@ -260,7 +258,6 @@ def build_thermostat_settings_snapshots(
                 key: _configuration_value(key, value) for key, value in audio.items()
             }
         snapshots[thermostat_id] = ThermostatSettingsSnapshot(
-            thermostat_id=thermostat_id,
             source_details=groups,
             settings=settings,
             audio=audio,
@@ -292,7 +289,7 @@ def absolute_temperature_fahrenheit(
 def integer_setting(snapshot: ThermostatSettingsSnapshot, key: str) -> int | None:
     """Return one exact integer setting."""
 
-    return _int_or_none(snapshot.setting(key))
+    return exact_int_or_none(snapshot.setting(key))
 
 
 def boolean_setting(snapshot: ThermostatSettingsSnapshot, key: str) -> bool | None:
@@ -312,13 +309,7 @@ def text_setting(snapshot: ThermostatSettingsSnapshot, key: str) -> str | None:
 def date_setting(snapshot: ThermostatSettingsSnapshot, key: str) -> date | None:
     """Return one ISO calendar date without inventing timezone semantics."""
 
-    value = text_setting(snapshot, key)
-    if value is None:
-        return None
-    try:
-        return date.fromisoformat(value[:10])
-    except ValueError:
-        return None
+    return parse_iso_date_prefix(text_setting(snapshot, key))
 
 
 def audio_boolean_setting(
@@ -333,11 +324,7 @@ def audio_boolean_setting(
 def audio_integer_setting(snapshot: ThermostatSettingsSnapshot, key: str) -> int | None:
     """Return one exact allow-listed audio integer."""
 
-    return _int_or_none(snapshot.audio.get(key))
-
-
-def _all_setting_fields() -> tuple[str, ...]:
-    return tuple(key for keys in _SETTING_GROUPS.values() for key in keys)
+    return exact_int_or_none(snapshot.audio.get(key))
 
 
 def _configuration_value(key: str, value: Any) -> Any:
@@ -355,15 +342,3 @@ def _configuration_value(key: str, value: Any) -> Any:
     if key in _PERCENT_FIELDS:
         return {"value": value, "unit": "%"}
     return value
-
-
-def _int_or_none(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    try:
-        parsed = int(value)
-    except OverflowError, TypeError, ValueError:
-        return None
-    if isinstance(value, float) and value != parsed:
-        return None
-    return parsed

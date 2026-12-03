@@ -59,8 +59,18 @@ def _async_update_override_issues(
     hass: HomeAssistant,
     entry: BeestatStatisticsConfigEntry,
 ) -> None:
-    _async_update_missing_override_entity_issue(hass, entry)
-    _async_update_invalid_override_domain_issue(hass, entry)
+    missing = _missing_override_entity_ids(hass, entry_runtime_config_data(entry))
+    _async_set_mapping_warning(
+        hass,
+        _MISSING_OVERRIDE_ENTITIES_ISSUE_ID,
+        {"entities": ", ".join(missing)} if missing else None,
+    )
+    errors = configured_override_entity_domain_errors(entry_runtime_config_data(entry))
+    _async_set_mapping_warning(
+        hass,
+        _INVALID_OVERRIDE_ENTITY_DOMAINS_ISSUE_ID,
+        {"entities": ", ".join(errors)} if errors else None,
+    )
     _async_update_mapping_device_conflicts_issue(hass, entry)
 
 
@@ -111,50 +121,22 @@ def _async_track_override_issue_updates(
 
 
 @callback
-def _async_update_missing_override_entity_issue(
-    hass: HomeAssistant,
-    entry: BeestatStatisticsConfigEntry,
+def _async_set_mapping_warning(
+    hass: HomeAssistant, issue_id: str, placeholders: dict[str, str] | None
 ) -> None:
-    missing = _missing_override_entity_ids(hass, entry_runtime_config_data(entry))
-    if not missing:
-        ir.async_delete_issue(hass, DOMAIN, _MISSING_OVERRIDE_ENTITIES_ISSUE_ID)
+    if placeholders is None:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
         return
 
     ir.async_create_issue(
         hass,
         DOMAIN,
-        _MISSING_OVERRIDE_ENTITIES_ISSUE_ID,
+        issue_id,
         is_fixable=False,
         issue_domain=DOMAIN,
         severity=ir.IssueSeverity.WARNING,
-        translation_key=_MISSING_OVERRIDE_ENTITIES_ISSUE_ID,
-        translation_placeholders={
-            "entities": ", ".join(missing),
-        },
-    )
-
-
-@callback
-def _async_update_invalid_override_domain_issue(
-    hass: HomeAssistant,
-    entry: BeestatStatisticsConfigEntry,
-) -> None:
-    errors = configured_override_entity_domain_errors(entry_runtime_config_data(entry))
-    if not errors:
-        ir.async_delete_issue(hass, DOMAIN, _INVALID_OVERRIDE_ENTITY_DOMAINS_ISSUE_ID)
-        return
-
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        _INVALID_OVERRIDE_ENTITY_DOMAINS_ISSUE_ID,
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=_INVALID_OVERRIDE_ENTITY_DOMAINS_ISSUE_ID,
-        translation_placeholders={
-            "entities": ", ".join(errors),
-        },
+        translation_key=issue_id,
+        translation_placeholders=placeholders,
     )
 
 
@@ -171,19 +153,10 @@ def _async_update_mapping_device_conflicts_issue(
     conflicts = mapping_device_conflicts(
         hass, data, config, er.async_get(hass), dr.async_get(hass)
     )
-    if not conflicts:
-        ir.async_delete_issue(hass, DOMAIN, _MAPPING_DEVICE_CONFLICTS_ISSUE_ID)
-        return
-
-    ir.async_create_issue(
+    _async_set_mapping_warning(
         hass,
-        DOMAIN,
         _MAPPING_DEVICE_CONFLICTS_ISSUE_ID,
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=_MAPPING_DEVICE_CONFLICTS_ISSUE_ID,
-        translation_placeholders={"conflict_count": str(len(conflicts))},
+        {"conflict_count": str(len(conflicts))} if conflicts else None,
     )
 
 

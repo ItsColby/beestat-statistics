@@ -95,14 +95,12 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
                 f"options step {step_id} needs a useful description",
             )
 
-        for step_id, options_step in strings["options"]["step"].items():
-            if "data" not in options_step:
-                continue
-            self.assertEqual(
-                set(options_step["data"]),
-                set(options_step["data_description"]),
-                f"options step {step_id} must describe every field",
-            )
+            if "data" in options_step:
+                self.assertEqual(
+                    set(options_step["data"]),
+                    set(options_step["data_description"]),
+                    f"options step {step_id} must describe every field",
+                )
 
         self.assertIn(
             "api_key_required",
@@ -363,7 +361,8 @@ def _literal_translation_keys(path: Path) -> set[str]:
         + re.findall(r'ThermostatSettingSensorSpec\(\s*"([^"]+)"', text)
         + re.findall(
             (
-                r"(?:Button|BeestatSensor)EntityDescription\("
+                r"(?:(?:Button|BeestatSensor)EntityDescription|"
+                r"BeestatThermostatSettingBinarySensor)\("
                 r'[\s\S]*?translation_key\s*=\s*"([^"]+)"'
             ),
             text,

@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from homeassistant.core import HomeAssistant
 
 from custom_components.beestat_statistics import backup
 from custom_components.beestat_statistics import (
@@ -52,13 +51,6 @@ from tests.real_time_wait import wait_for_event
 _FENCE = canonical_json({"kind": "history_invalidated_root", "token": "0" * 64})
 
 
-@pytest.fixture
-def object_store(hass: HomeAssistant, tmp_path):
-    store = HourlyStore(hass, "retention-contract")
-    with patch.object(store._store, "path", str(tmp_path / "hourly-journal.json")):
-        yield store
-
-
 async def _collect(store, keep, *, prefix=HISTORY_FENCE_PREFIX, closed=lambda: False):
     return await store.async_collect_objects(
         keep, retained_prefix=prefix, closed=closed
@@ -77,8 +69,8 @@ def _kind(store, kind):
 async def test_collection_removes_only_unreferenced_proof_and_operation_objects(
     object_store,
 ):
-    kept_proof, old_proof = await _write(object_store, "proof", b'{"p":1}', b'{"p":0}')
-    kept_operation, old_operation, fence = await _write(
+    kept_proof, _ = await _write(object_store, "proof", b'{"p":1}', b'{"p":0}')
+    kept_operation, _, fence = await _write(
         object_store, "operation", b'{"o":1}', b'{"o":0}', _FENCE
     )
     sources = await _write(object_store, "source", b"original")
@@ -91,8 +83,6 @@ async def test_collection_removes_only_unreferenced_proof_and_operation_objects(
     assert _kind(object_store, "operation") == sorted({kept_operation, fence})
     assert _kind(object_store, "source") == sources
     assert _kind(object_store, "manifest") == manifests
-    assert old_proof not in _kind(object_store, "proof")
-    assert old_operation not in _kind(object_store, "operation")
 
 
 async def test_collection_removes_only_stale_interrupted_writes(object_store):
@@ -152,7 +142,6 @@ async def test_backup_pause_waits_for_a_running_sweep_and_blocks_new_ones(
         assert not pause.done()
         release.set()
         await pause
-        # The sweep saw the pause before deleting anything.
         if not cancel_caller:
             assert await sweep == 0
     assert _kind(object_store, "proof") == [old]
@@ -347,7 +336,6 @@ async def _accepted_pass(runtime, monkeypatch, *, rows):
     assert await _pass(runtime) is None
     root = await runtime.store.async_load()
     assert root["operation"]["status"] == "completed"
-    # Each pass commits a new generation, superseding the previous one.
     assert root["revision"] > revision
     return _objects(runtime)
 
@@ -386,7 +374,6 @@ async def test_repeated_changed_and_unchanged_passes_keep_storage_bounded(
             runtime, start=start, end=start + timedelta(hours=1)
         )
         assert (bucket["reason"], bucket["value"]) == ("ready", 0.25)
-    # A fresh manager recovers from the durable root and retained objects alone.
     runtime.importer.hourly = HourlyImportManager(
         hass, runtime.entry, store=runtime.store, recorder=runtime.recorder
     )
@@ -479,7 +466,6 @@ async def test_interrupted_collection_is_inert_and_finishes_on_the_next_pass(
     _horizon(runtime, END + timedelta(minutes=55))
     with patch.object(Path, "unlink", crash_after_first):
         objects = await _accepted_pass(runtime, monkeypatch, rows=_rows(1))
-    # Each failed file is skipped, not fatal to the rest of the sweep.
     assert calls > 2
     assert {f"proof/{name}" for name in garbage} & set(objects)
     assert (await _logical_hour(runtime))["value"] == 0.25
@@ -531,7 +517,6 @@ async def test_routine_pass_rewrites_only_touched_months_and_hours(
     _horizon(runtime, END + timedelta(hours=1, minutes=55))
     before = set(_objects(runtime))
     second = await _routine(runtime, monkeypatch, _rows(2))
-    # The untouched month keeps its exact proof and gets no batch or catalog.
     assert _proofs(second)["2026-08"] == _proofs(first)["2026-08"]
     added = set(_objects(runtime)) - before
     assert _by_kind(added)["proof"] == 1
@@ -630,7 +615,6 @@ async def test_each_proof_is_stored_once_and_named_by_its_batch(
     _, batches = _batches(runtime, await runtime.store.async_load())
     sealed = {batch["month"]: batch["proof_object"] for batch in batches}
     assert batches and not any("proof" in batch for batch in batches)
-    # Sealing writes each proof; verifying a batch only publishes its name.
     objects = _objects(runtime)
     assert {f"proof/{reference}" for reference in sealed.values()} <= set(objects)
     await _finish(runtime)
@@ -761,7 +745,6 @@ def test_supersession_keeps_only_nearest_predecessors_with_the_same_closure():
 
 
 def _series(since, until):
-    # Provider reads return only the requested window's points.
     first = max(START, since)
     return [
         {

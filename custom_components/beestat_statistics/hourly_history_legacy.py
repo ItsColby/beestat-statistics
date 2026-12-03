@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from .hourly_history_contract import METADATA_FIELDS, bounds, utc
-from .hourly_rows import HourlyStatisticRow, RecorderSnapshot
+from .hourly_rows import HourlyStatisticRow, RecorderSnapshot, finite_number
 
 _DAY = timedelta(days=1)
 _READ_WINDOW = timedelta(days=20)
@@ -223,20 +222,11 @@ def _daily_numeric(
     }
 
 
-def _finite(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return False
-    try:
-        return math.isfinite(value)
-    except OverflowError:
-        return False
-
-
 def _counter(row: HourlyStatisticRow) -> bool:
     return (
-        _finite(row.sum)
-        and _finite(row.state)
-        and row.sum is not None
+        row.sum is not None
+        and finite_number(row.sum) is not None
+        and finite_number(row.state) is not None
         and row.sum >= 0
         and row.state == row.sum
         and row.mean is None
@@ -246,12 +236,16 @@ def _counter(row: HourlyStatisticRow) -> bool:
 
 
 def _measurement(row: HourlyStatisticRow) -> dict[str, Any] | None:
-    if not _finite(row.mean) or row.sum is not None or row.state is not None:
+    if (
+        row.mean is None
+        or finite_number(row.mean) is None
+        or row.sum is not None
+        or row.state is not None
+    ):
         return None
-    assert row.mean is not None
-    if row.min is not None and (not _finite(row.min) or row.min > row.mean):
+    if row.min is not None and (finite_number(row.min) is None or row.min > row.mean):
         return None
-    if row.max is not None and (not _finite(row.max) or row.max < row.mean):
+    if row.max is not None and (finite_number(row.max) is None or row.max < row.mean):
         return None
     return {
         "method": "legacy_sample_mean",

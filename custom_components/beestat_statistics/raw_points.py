@@ -205,8 +205,6 @@ async def async_read_raw_points(
             status="failed", error=str(err), attempts=[asdict(a) for a in err.attempts]
         )
     response["finished_at"] = datetime.now(UTC).isoformat()
-    # The receipt and source result belong exclusively to this acquisition;
-    # cancelled callers discard the result without publishing it.
     return await asyncio.to_thread(_complete_response, response, result)
 
 

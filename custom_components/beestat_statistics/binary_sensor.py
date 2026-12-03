@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .alerts import active_alert_examples, classify_active_alerts
 from .config_model import ConfiguredSensor, ConfiguredThermostat
+from .config_rows import isoformat_or_none
 from .const import (
     sensor_entity_unique_id,
     thermostat_entity_unique_id,
@@ -33,11 +34,15 @@ from .entity import (
     thermostat_device_info,
 )
 from .filter_forecast import FilterForecast, build_filter_forecast
-from .runtime import BeestatStatisticsConfigEntry, BeestatStatisticsRuntime
+from .runtime import BeestatStatisticsConfigEntry
 from .thermostat_settings import audio_boolean_setting, boolean_setting
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.helpers.device_registry import DeviceInfo
+
+    from .thermostat_settings import ThermostatSettingsSnapshot
 
 PARALLEL_UPDATES = 0
 
@@ -77,13 +82,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Beestat comfort-profile binary sensors from a config entry."""
 
-    runtime: BeestatStatisticsRuntime = entry.runtime_data
-    async_add_new_entities(
-        runtime.coordinator,
-        async_add_entities,
-        _build_entities,
-        entry.async_on_unload,
-    )
+    async_add_new_entities(entry, async_add_entities, _build_entities)
 
 
 def _build_entities(
@@ -131,30 +130,37 @@ def _build_entities(
         BeestatThermostatSettingBinarySensor(
             coordinator,
             thermostat,
-            key=key,
+            translation_key=key,
             setting_key=setting_key,
             inverted=inverted,
+            read_setting=boolean_setting,
         )
         for thermostat in data.config.thermostats
-        for key, setting_key, inverted in (_THERMOSTAT_SETTING_BINARY_SENSORS)
+        for key, setting_key, inverted in _THERMOSTAT_SETTING_BINARY_SENSORS
     )
     entities.extend(
-        BeestatThermostatAudioBinarySensor(coordinator, thermostat)
+        BeestatThermostatSettingBinarySensor(
+            coordinator,
+            thermostat,
+            translation_key="microphone_enabled",
+            setting_key="microphoneEnabled",
+            inverted=False,
+            read_setting=audio_boolean_setting,
+        )
         for thermostat in data.config.thermostats
     )
     return entities
 
 
-class BeestatThermostatAudioBinarySensor(
+class _ThermostatBinarySensor(
     CoordinatorEntity[BeestatRuntimeDataCoordinator],
     BinarySensorEntity,
 ):
-    """Expose microphone state when an Ecobee model supplies it."""
+    """Attach thermostat binary diagnostics to their configured device."""
 
     _attr_has_entity_name = True
-    _attr_translation_key = "microphone_enabled"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_entity_registry_enabled_default = False
+    _attr_translation_key: str
 
     def __init__(
         self,
@@ -165,49 +171,19 @@ class BeestatThermostatAudioBinarySensor(
         link_entity_to_device(self, coordinator.hass, thermostat.device_id)
         self._thermostat = thermostat
         self._attr_unique_id = thermostat_entity_unique_id(
-            thermostat.thermostat_id, "microphone_enabled"
+            thermostat.thermostat_id, self._attr_translation_key
         )
 
     @property
     def device_info(self) -> DeviceInfo | None:
-        """Return the mapped thermostat device."""
+        """Return the Beestat thermostat device."""
 
         return thermostat_device_info(self._thermostat)
 
-    @property
-    def available(self) -> bool:
-        """Return whether this thermostat supplies microphone state."""
 
-        return super().available and self._source_value is not None
-
-    @property
-    def is_on(self) -> bool | None:
-        """Return the configured microphone state."""
-
-        return self._source_value
-
-    @property
-    def _source_value(self) -> bool | None:
-        data = self.coordinator.data
-        if (
-            data is None
-            or (
-                snapshot := data.thermostat_settings.get(self._thermostat.thermostat_id)
-            )
-            is None
-        ):
-            return None
-        return audio_boolean_setting(snapshot, "microphoneEnabled")
-
-
-class BeestatThermostatSettingBinarySensor(
-    CoordinatorEntity[BeestatRuntimeDataCoordinator],
-    BinarySensorEntity,
-):
+class BeestatThermostatSettingBinarySensor(_ThermostatBinarySensor):
     """Expose one useful read-only Ecobee setting without making it routine UI."""
 
-    _attr_has_entity_name = True
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
 
     def __init__(
@@ -215,26 +191,16 @@ class BeestatThermostatSettingBinarySensor(
         coordinator: BeestatRuntimeDataCoordinator,
         thermostat: ConfiguredThermostat,
         *,
-        key: str,
+        translation_key: str,
         setting_key: str,
         inverted: bool,
+        read_setting: Callable[[ThermostatSettingsSnapshot, str], bool | None],
     ) -> None:
-        super().__init__(coordinator)
-        link_entity_to_device(self, coordinator.hass, thermostat.device_id)
-        self._thermostat = thermostat
+        self._attr_translation_key = translation_key
+        super().__init__(coordinator, thermostat)
         self._setting_key = setting_key
         self._inverted = inverted
-        self._attr_translation_key = key
-        self._attr_unique_id = thermostat_entity_unique_id(
-            thermostat.thermostat_id,
-            key,
-        )
-
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Return the mapped thermostat device."""
-
-        return thermostat_device_info(self._thermostat)
+        self._read_setting = read_setting
 
     @property
     def available(self) -> bool:
@@ -262,7 +228,7 @@ class BeestatThermostatSettingBinarySensor(
             is None
         ):
             return None
-        return boolean_setting(snapshot, self._setting_key)
+        return self._read_setting(snapshot, self._setting_key)
 
 
 class BeestatImportPartialProblemBinarySensor(
@@ -465,14 +431,27 @@ class BeestatSensorInUseBinarySensor(
         return data.sensor_metadata.get(self._sensor.sensor_id)
 
 
-class BeestatThermostatAlertProblemBinarySensor(
-    CoordinatorEntity[BeestatRuntimeDataCoordinator],
-    BinarySensorEntity,
-):
+class _ThermostatMetadataBinarySensor(_ThermostatBinarySensor):
+    """Expose a diagnostic based on cached thermostat metadata."""
+
+    @property
+    def available(self) -> bool:
+        """Return if Beestat thermostat metadata is available."""
+
+        return super().available and self._metadata is not None
+
+    @property
+    def _metadata(self) -> ThermostatMetadata | None:
+        data: BeestatRuntimeData | None = self.coordinator.data
+        if data is None:
+            return None
+        return data.thermostat_metadata.get(self._thermostat.thermostat_id)
+
+
+class BeestatThermostatAlertProblemBinarySensor(_ThermostatMetadataBinarySensor):
     """Expose whether Beestat/Ecobee reports any active thermostat alert."""
 
-    _attr_has_entity_name = True
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "active_alert"
     _attr_entity_registry_enabled_default = False
     _unrecorded_attributes = frozenset(
         {
@@ -481,32 +460,6 @@ class BeestatThermostatAlertProblemBinarySensor(
             "alert_category",
         }
     )
-
-    def __init__(
-        self,
-        coordinator: BeestatRuntimeDataCoordinator,
-        thermostat: ConfiguredThermostat,
-    ) -> None:
-        super().__init__(coordinator)
-        link_entity_to_device(self, coordinator.hass, thermostat.device_id)
-        self._thermostat = thermostat
-        self._attr_translation_key = "active_alert"
-        self._attr_unique_id = thermostat_entity_unique_id(
-            thermostat.thermostat_id,
-            "active_alert",
-        )
-
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Return the Beestat thermostat device."""
-
-        return thermostat_device_info(self._thermostat)
-
-    @property
-    def available(self) -> bool:
-        """Return if Beestat thermostat metadata is available."""
-
-        return super().available and self._metadata is not None
 
     @property
     def is_on(self) -> bool | None:
@@ -530,13 +483,6 @@ class BeestatThermostatAlertProblemBinarySensor(
             "active_alerts": active_alert_examples(metadata.active_alerts),
         }
 
-    @property
-    def _metadata(self) -> ThermostatMetadata | None:
-        data: BeestatRuntimeData | None = self.coordinator.data
-        if data is None:
-            return None
-        return data.thermostat_metadata.get(self._thermostat.thermostat_id)
-
 
 class BeestatEquipmentAlertProblemBinarySensor(
     BeestatThermostatAlertProblemBinarySensor
@@ -546,18 +492,6 @@ class BeestatEquipmentAlertProblemBinarySensor(
     _attr_translation_key = "equipment_alert"
     _attr_device_class: BinarySensorDeviceClass | None = BinarySensorDeviceClass.PROBLEM
     _attr_entity_registry_enabled_default = True
-
-    def __init__(
-        self,
-        coordinator: BeestatRuntimeDataCoordinator,
-        thermostat: ConfiguredThermostat,
-    ) -> None:
-        super().__init__(coordinator, thermostat)
-        self._attr_translation_key = "equipment_alert"
-        self._attr_unique_id = thermostat_entity_unique_id(
-            thermostat.thermostat_id,
-            "equipment_alert",
-        )
 
     @property
     def is_on(self) -> bool | None:
@@ -572,16 +506,11 @@ class BeestatEquipmentAlertProblemBinarySensor(
         }
 
 
-class BeestatFilterDueProblemBinarySensor(
-    CoordinatorEntity[BeestatRuntimeDataCoordinator],
-    BinarySensorEntity,
-):
+class BeestatFilterDueProblemBinarySensor(_ThermostatBinarySensor):
     """Expose whether the thermostat filter is due now."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "filter_due"
     _attr_device_class: BinarySensorDeviceClass | None = BinarySensorDeviceClass.PROBLEM
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
     _unrecorded_attributes = frozenset(
         {
@@ -592,25 +521,6 @@ class BeestatFilterDueProblemBinarySensor(
             "remaining_runtime_hours",
         }
     )
-
-    def __init__(
-        self,
-        coordinator: BeestatRuntimeDataCoordinator,
-        thermostat: ConfiguredThermostat,
-    ) -> None:
-        super().__init__(coordinator)
-        link_entity_to_device(self, coordinator.hass, thermostat.device_id)
-        self._thermostat = thermostat
-        self._attr_unique_id = thermostat_entity_unique_id(
-            thermostat.thermostat_id,
-            "filter_due",
-        )
-
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Return the Beestat thermostat device."""
-
-        return thermostat_device_info(self._thermostat)
 
     @property
     def available(self) -> bool:
@@ -636,9 +546,7 @@ class BeestatFilterDueProblemBinarySensor(
         return {
             "changed_source": forecast.changed_source,
             "days_remaining": forecast.days_remaining,
-            "due_date": (
-                forecast.due_date.isoformat() if forecast.due_date is not None else None
-            ),
+            "due_date": isoformat_or_none(forecast.due_date),
             "notice_days": forecast.notice_days,
             "remaining_runtime_hours": forecast.remaining_runtime_hours,
         }
@@ -672,18 +580,6 @@ class BeestatFilterDueSoonProblemBinarySensor(BeestatFilterDueProblemBinarySenso
     _attr_translation_key = "filter_due_soon"
     _attr_device_class = None
 
-    def __init__(
-        self,
-        coordinator: BeestatRuntimeDataCoordinator,
-        thermostat: ConfiguredThermostat,
-    ) -> None:
-        super().__init__(coordinator, thermostat)
-        self._attr_translation_key = "filter_due_soon"
-        self._attr_unique_id = thermostat_entity_unique_id(
-            thermostat.thermostat_id,
-            "filter_due_soon",
-        )
-
     @property
     def is_on(self) -> bool | None:
         """Return the independent projected notice state, including overdue dates."""
@@ -694,36 +590,12 @@ class BeestatFilterDueSoonProblemBinarySensor(BeestatFilterDueProblemBinarySenso
         return forecast.due_soon
 
 
-class BeestatRuntimeStaleProblemBinarySensor(
-    CoordinatorEntity[BeestatRuntimeDataCoordinator],
-    BinarySensorEntity,
-):
+class BeestatRuntimeStaleProblemBinarySensor(_ThermostatBinarySensor):
     """Expose stale Beestat runtime summaries as a diagnostic problem."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "runtime_summary_stale"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _unrecorded_attributes = frozenset({"lag_days", "threshold_days"})
-
-    def __init__(
-        self,
-        coordinator: BeestatRuntimeDataCoordinator,
-        thermostat: ConfiguredThermostat,
-    ) -> None:
-        super().__init__(coordinator)
-        link_entity_to_device(self, coordinator.hass, thermostat.device_id)
-        self._thermostat = thermostat
-        self._attr_unique_id = thermostat_entity_unique_id(
-            thermostat.thermostat_id,
-            "runtime_summary_stale",
-        )
-
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Return the Beestat thermostat device."""
-
-        return thermostat_device_info(self._thermostat)
 
     @property
     def available(self) -> bool:
@@ -757,42 +629,12 @@ class BeestatRuntimeStaleProblemBinarySensor(
         return data.thermostats.get(self._thermostat.thermostat_id)
 
 
-class BeestatCloudDataStaleProblemBinarySensor(
-    CoordinatorEntity[BeestatRuntimeDataCoordinator],
-    BinarySensorEntity,
-):
+class BeestatCloudDataStaleProblemBinarySensor(_ThermostatMetadataBinarySensor):
     """Expose stale Beestat cloud data windows as a diagnostic problem."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "cloud_data_stale"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _unrecorded_attributes = frozenset({"lag_minutes", "threshold_minutes"})
-
-    def __init__(
-        self,
-        coordinator: BeestatRuntimeDataCoordinator,
-        thermostat: ConfiguredThermostat,
-    ) -> None:
-        super().__init__(coordinator)
-        link_entity_to_device(self, coordinator.hass, thermostat.device_id)
-        self._thermostat = thermostat
-        self._attr_unique_id = thermostat_entity_unique_id(
-            thermostat.thermostat_id,
-            "cloud_data_stale",
-        )
-
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Return the Beestat thermostat device."""
-
-        return thermostat_device_info(self._thermostat)
-
-    @property
-    def available(self) -> bool:
-        """Return if Beestat thermostat metadata is available."""
-
-        return super().available and self._metadata is not None
 
     @property
     def is_on(self) -> bool | None:
@@ -817,10 +659,3 @@ class BeestatCloudDataStaleProblemBinarySensor(
             "lag_minutes": metadata.data_lag_minutes,
             "threshold_minutes": self.coordinator.cloud_data_stale_threshold_minutes,
         }
-
-    @property
-    def _metadata(self) -> ThermostatMetadata | None:
-        data: BeestatRuntimeData | None = self.coordinator.data
-        if data is None:
-            return None
-        return data.thermostat_metadata.get(self._thermostat.thermostat_id)

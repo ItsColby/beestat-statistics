@@ -251,7 +251,6 @@ class FilterRuntimeTest(unittest.TestCase):
                     )
                 )
 
-        # The same complete summary becomes usable once the horizon covers it.
         end = noon + timedelta(hours=12)
         recovered = runtime.build_filter_runtime_observation(
             [{"date": day.isoformat(), "count": 288, "sum_fan": 86400}],

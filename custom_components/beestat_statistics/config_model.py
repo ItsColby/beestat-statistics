@@ -14,8 +14,8 @@ from homeassistant.helpers import entity_registry as er
 
 from .config_rows import (
     as_bool,
-    effective_override_items,
-    override_id,
+    effective_override_map,
+    parse_iso_date_prefix,
     row_resource_id,
     string_or_none,
 )
@@ -60,6 +60,7 @@ from .entity_reference import (
     THERMOSTAT_STABLE_ENTITY_FIELDS,
     entity_reference_field,
     has_explicit_entity_mapping,
+    resolve_mapping_fields,
     resolve_override_entity_id,
 )
 from .filter_action import FilterChangeEvent, parse_filter_change_event
@@ -246,15 +247,10 @@ def build_beestat_config(
         conflicted_thermostat_ids,
     )
     thermostat_by_id = {item.thermostat_id: item for item in thermostats}
+    sensor_items = _configured_resource_rows(sensor_rows, sensor_overrides, "sensor_id")
     inherited_sensor_parents: dict[int, ConfiguredThermostat] = {}
-    for row in sensor_rows:
-        sensor_id = row_resource_id(row, "sensor_id", "id")
-        if sensor_id is None or not _is_thermostat_sensor(row):
-            continue
-        override = sensor_overrides.get(sensor_id, {})
-        if _is_disabled(override) or (
-            as_bool(row.get("inactive")) and sensor_id not in sensor_overrides
-        ):
+    for sensor_id, row, override in sensor_items:
+        if not _is_thermostat_sensor(row):
             continue
         parent_id = row_resource_id(override, CONF_THERMOSTAT_ID) or row_resource_id(
             row, "thermostat_id"
@@ -272,9 +268,8 @@ def build_beestat_config(
         for resource_id in conflict.resource_ids
     )
     sensors = _build_sensors(
-        sensor_rows,
-        sensor_overrides,
-        thermostats,
+        sensor_items,
+        thermostat_by_id,
         local_devices,
         conflicted_sensor_ids,
     )
@@ -370,7 +365,7 @@ def configured_override_entity_ids(
         ),
         (CONF_SENSORS, SENSOR_STABLE_ENTITY_FIELDS),
     ):
-        for item in effective_override_items(config_data.get(key)):
+        for item in effective_override_map(config_data.get(key)).values():
             if _is_disabled(item):
                 continue
             references.extend(
@@ -398,7 +393,7 @@ def configured_unresolved_entity_ids(
         (CONF_THERMOSTATS, THERMOSTAT_STABLE_ENTITY_FIELDS),
         (CONF_SENSORS, SENSOR_STABLE_ENTITY_FIELDS),
     ):
-        for item in effective_override_items(config_data.get(key)):
+        for item in effective_override_map(config_data.get(key)).values():
             if _is_disabled(item):
                 continue
             for field in fields:
@@ -451,7 +446,7 @@ def configured_mapping_device_conflicts(
         (CONF_SENSORS, SENSOR_STABLE_ENTITY_FIELDS, "sensor"),
     ):
         claims_by_device: dict[str, list[int]] = {}
-        items = _override_map(config_data.get(key))
+        items = effective_override_map(config_data.get(key))
         if resource_type == "sensor" and inherited_sensor_parents:
             for sensor_id in inherited_sensor_parents:
                 items.setdefault(sensor_id, {})
@@ -466,7 +461,6 @@ def configured_mapping_device_conflicts(
                 and inherited_sensor_parents
                 and (parent := inherited_sensor_parents.get(resource_id)) is not None
             ):
-                # Built-in sensors inherit their parent before applying overrides.
                 # Validate that effective claim, including the parent anchor, with
                 # the same native proof used for explicit thermostat mappings.
                 parent_mapping = {
@@ -565,11 +559,10 @@ def _override_entity_domain_errors(
     item_type: str,
 ) -> tuple[str, ...]:
     errors: list[str] = []
-    for item in effective_override_items(overrides):
+    for item_id, item in effective_override_map(overrides).items():
         if _is_disabled(item):
             continue
-        item_id = override_id(item)
-        item_label = f"{item_type} {item_id}" if item_id is not None else item_type
+        item_label = f"{item_type} {item_id}"
         for field, expected_domain in domains:
             entity_id = string_or_none(item.get(field))
             if entity_id is None or _entity_domain(entity_id) == expected_domain:
@@ -580,6 +573,35 @@ def _override_entity_domain_errors(
     return tuple(errors)
 
 
+def _configured_resource_rows(
+    rows: tuple[dict[str, Any], ...],
+    overrides: dict[int, dict[str, Any]],
+    id_field: str,
+) -> list[tuple[int, dict[str, Any], dict[str, Any]]]:
+    """Select enabled source rows and include saved-only resources."""
+
+    items: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
+    seen: set[int] = set()
+    for row in rows:
+        resource_id = row_resource_id(row, id_field, "id")
+        if resource_id is None:
+            continue
+        override = overrides.get(resource_id, {})
+        if _is_disabled(override):
+            continue
+        if as_bool(row.get("inactive")) and resource_id not in overrides:
+            continue
+        items.append((resource_id, row, override))
+        seen.add(resource_id)
+
+    items.sort(key=lambda item: str(item[0]))
+    for resource_id, override in sorted(overrides.items()):
+        if resource_id in seen or _is_disabled(override):
+            continue
+        items.append((resource_id, {}, override))
+    return items
+
+
 def _build_thermostats(
     hass: Any,
     rows: tuple[dict[str, Any], ...],
@@ -587,30 +609,10 @@ def _build_thermostats(
     local_devices: tuple[LocalEcobeeDevice, ...],
     conflicted_ids: frozenset[int],
 ) -> tuple[ConfiguredThermostat, ...]:
-    items: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
-    seen: set[int] = set()
     local_thermostats = tuple(
         device for device in local_devices if device.is_thermostat
     )
-
-    for row in sorted(
-        rows, key=lambda item: str(row_resource_id(item, "thermostat_id", "id") or "")
-    ):
-        thermostat_id = row_resource_id(row, "thermostat_id", "id")
-        if thermostat_id is None:
-            continue
-        override = overrides.get(thermostat_id, {})
-        if _is_disabled(override):
-            continue
-        if as_bool(row.get("inactive")) and thermostat_id not in overrides:
-            continue
-        items.append((thermostat_id, row, override))
-        seen.add(thermostat_id)
-
-    for thermostat_id, override in sorted(overrides.items()):
-        if thermostat_id in seen or _is_disabled(override):
-            continue
-        items.append((thermostat_id, {}, override))
+    items = _configured_resource_rows(rows, overrides, "thermostat_id")
 
     local_by_id = _resolve_unique_local_matches(
         tuple(
@@ -618,11 +620,13 @@ def _build_thermostats(
             for thermostat_id, row, override in items
             if thermostat_id not in conflicted_ids
             if (
-                candidate := _thermostat_match_candidate(
+                candidate := _local_match_candidate(
                     thermostat_id,
                     row,
                     override,
                     local_thermostats,
+                    THERMOSTAT_STABLE_ENTITY_FIELDS,
+                    allow_single_ecobee_fallback=True,
                 )
             )
             is not None
@@ -733,39 +737,14 @@ def _thermostat_from_row(
 
 
 def _build_sensors(
-    rows: tuple[dict[str, Any], ...],
-    overrides: dict[int, dict[str, Any]],
-    thermostats: tuple[ConfiguredThermostat, ...],
+    items: list[tuple[int, dict[str, Any], dict[str, Any]]],
+    thermostat_by_id: dict[int, ConfiguredThermostat],
     local_devices: tuple[LocalEcobeeDevice, ...],
     conflicted_ids: frozenset[int],
 ) -> tuple[ConfiguredSensor, ...]:
-    items: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
-    seen: set[int] = set()
-    thermostat_by_id = {
-        thermostat.thermostat_id: thermostat for thermostat in thermostats
-    }
     local_sensors = tuple(
         device for device in local_devices if not device.is_thermostat
     )
-
-    for row in sorted(
-        rows, key=lambda item: str(row_resource_id(item, "sensor_id", "id") or "")
-    ):
-        sensor_id = row_resource_id(row, "sensor_id", "id")
-        if sensor_id is None:
-            continue
-        override = overrides.get(sensor_id, {})
-        if _is_disabled(override):
-            continue
-        if as_bool(row.get("inactive")) and sensor_id not in overrides:
-            continue
-        items.append((sensor_id, row, override))
-        seen.add(sensor_id)
-
-    for sensor_id, override in sorted(overrides.items()):
-        if sensor_id in seen or _is_disabled(override):
-            continue
-        items.append((sensor_id, {}, override))
 
     local_by_id = _resolve_unique_local_matches(
         tuple(
@@ -781,11 +760,12 @@ def _build_sensors(
                 in thermostat_by_id
             )
             if (
-                candidate := _sensor_match_candidate(
+                candidate := _local_match_candidate(
                     sensor_id,
                     row,
                     override,
                     local_sensors,
+                    SENSOR_STABLE_ENTITY_FIELDS,
                 )
             )
             is not None
@@ -803,13 +783,6 @@ def _build_sensors(
                 thermostat_by_id,
                 local_by_id.get(sensor_id),
                 mapping_conflicted=sensor_id in conflicted_ids,
-                default_include_temperature=_sensor_supports(
-                    row,
-                    _TEMPERATURE_CAPABILITIES,
-                    fallback_field="temperature",
-                )
-                if row
-                else True,
             )
         )
 
@@ -825,7 +798,6 @@ def _sensor_from_row(
     local: LocalEcobeeDevice | None,
     *,
     mapping_conflicted: bool,
-    default_include_temperature: bool,
 ) -> ConfiguredSensor:
     thermostat_id = row_resource_id(override, CONF_THERMOSTAT_ID) or row_resource_id(
         row,
@@ -862,6 +834,13 @@ def _sensor_from_row(
         fallback=f"sensor_{sensor_id}",
         suffix=str(sensor_id),
     )
+    capabilities = _capability_types(row)
+
+    def supports(names: set[str], fallback_field: str) -> bool:
+        if capabilities:
+            return not capabilities.isdisjoint(names)
+        return row.get(fallback_field) not in (None, "")
+
     return ConfiguredSensor(
         sensor_id=sensor_id,
         slug=slug,
@@ -871,28 +850,22 @@ def _sensor_from_row(
         include_temperature=_override_bool(
             override,
             CONF_INCLUDE_TEMPERATURE,
-            default_include_temperature,
+            not row or supports(_TEMPERATURE_CAPABILITIES, "temperature"),
         ),
         include_air_quality=_override_bool(
             override,
             CONF_INCLUDE_AIR_QUALITY,
-            _sensor_supports(
-                row, _AIR_QUALITY_CAPABILITIES, fallback_field="air_quality"
-            ),
+            supports(_AIR_QUALITY_CAPABILITIES, "air_quality"),
         ),
         include_co2=_override_bool(
             override,
             CONF_INCLUDE_CO2,
-            _sensor_supports(
-                row, _CO2_CAPABILITIES, fallback_field="co2_concentration"
-            ),
+            supports(_CO2_CAPABILITIES, "co2_concentration"),
         ),
         include_voc=_override_bool(
             override,
             CONF_INCLUDE_VOC,
-            _sensor_supports(
-                row, _VOC_CAPABILITIES, fallback_field="voc_concentration"
-            ),
+            supports(_VOC_CAPABILITIES, "voc_concentration"),
         ),
         temperature_entity_id=None
         if mapping_conflicted
@@ -909,58 +882,31 @@ def _sensor_from_row(
     )
 
 
-def _thermostat_match_candidate(
-    thermostat_id: int,
+def _local_match_candidate(
+    resource_id: int,
     row: dict[str, Any],
     override: dict[str, Any],
-    local_thermostats: tuple[LocalEcobeeDevice, ...],
+    devices: tuple[LocalEcobeeDevice, ...],
+    fields: tuple[str, ...],
+    *,
+    allow_single_ecobee_fallback: bool = False,
 ) -> _LocalMatchCandidate | None:
-    explicit_devices = _explicit_local_devices(
-        override,
-        THERMOSTAT_STABLE_ENTITY_FIELDS,
-        local_thermostats,
-    )
+    explicit_devices = _explicit_local_devices(override, fields, devices)
     if len(explicit_devices) == 1:
-        return _LocalMatchCandidate(thermostat_id, explicit_devices[0], True, 3)
-    if has_explicit_entity_mapping(override, THERMOSTAT_STABLE_ENTITY_FIELDS):
+        return _LocalMatchCandidate(resource_id, explicit_devices[0], True, 3)
+    if has_explicit_entity_mapping(override, fields):
         return None
     row_key = _slugify(string_or_none(row.get("name")) or "")
     if row_key:
         local = _select_preferred_local_match(
-            tuple(local for local in local_thermostats if row_key in local.match_keys)
+            tuple(local for local in devices if row_key in local.match_keys)
         )
         if local is not None:
-            return _LocalMatchCandidate(thermostat_id, local, False, 2)
-    strong_matches = tuple(
-        local for local in local_thermostats if local.has_ecobee_signal
-    )
-    if len(strong_matches) == 1:
-        return _LocalMatchCandidate(thermostat_id, strong_matches[0], False, 1)
-    return None
-
-
-def _sensor_match_candidate(
-    sensor_id: int,
-    row: dict[str, Any],
-    override: dict[str, Any],
-    local_sensors: tuple[LocalEcobeeDevice, ...],
-) -> _LocalMatchCandidate | None:
-    explicit_devices = _explicit_local_devices(
-        override,
-        SENSOR_STABLE_ENTITY_FIELDS,
-        local_sensors,
-    )
-    if len(explicit_devices) == 1:
-        return _LocalMatchCandidate(sensor_id, explicit_devices[0], True, 3)
-    if has_explicit_entity_mapping(override, SENSOR_STABLE_ENTITY_FIELDS):
-        return None
-    row_key = _slugify(string_or_none(row.get("name")) or "")
-    if row_key:
-        local = _select_preferred_local_match(
-            tuple(local for local in local_sensors if row_key in local.match_keys)
-        )
-        if local is not None:
-            return _LocalMatchCandidate(sensor_id, local, False, 2)
+            return _LocalMatchCandidate(resource_id, local, False, 2)
+    if allow_single_ecobee_fallback:
+        strong_matches = tuple(local for local in devices if local.has_ecobee_signal)
+        if len(strong_matches) == 1:
+            return _LocalMatchCandidate(resource_id, strong_matches[0], False, 1)
     return None
 
 
@@ -1107,7 +1053,7 @@ def _local_ecobee_devices(hass: Any) -> tuple[LocalEcobeeDevice, ...]:
     entity_registry = er.async_get(hass)
     device_registry = dr.async_get(hass)
     entries_by_device: dict[str, list[Any]] = {}
-    for entry in _registry_entries(entity_registry):
+    for entry in entity_registry.entities.values():
         if getattr(entry, "platform", None) != _HOMEKIT_PLATFORM:
             continue
         if getattr(entry, "disabled_by", None) is not None:
@@ -1123,9 +1069,11 @@ def _local_ecobee_devices(hass: Any) -> tuple[LocalEcobeeDevice, ...]:
         if device is None or getattr(device, "disabled_by", None) is not None:
             continue
         climate_entity_id = _first_entity(entries, "climate")
-        temperature_entity_id = _first_temperature_entity(entries)
-        occupancy_entity_id = _first_binary_entity(entries, "occupancy")
-        motion_entity_id = _first_binary_entity(entries, "motion")
+        temperature_entity_id = _first_class_entity(
+            entries, "sensor", "temperature", name_hint="temp"
+        )
+        occupancy_entity_id = _first_class_entity(entries, "binary_sensor", "occupancy")
+        motion_entity_id = _first_class_entity(entries, "binary_sensor", "motion")
         if climate_entity_id is None and temperature_entity_id is None:
             continue
         has_ecobee_signal = _has_ecobee_signal(device, entries)
@@ -1160,10 +1108,6 @@ def _local_ecobee_devices(hass: Any) -> tuple[LocalEcobeeDevice, ...]:
             )
         )
     return tuple(devices)
-
-
-def _registry_entries(entity_registry: Any) -> list[Any]:
-    return list(entity_registry.entities.values())
 
 
 def _has_ecobee_signal(device: Any, entries: list[Any]) -> bool:
@@ -1204,30 +1148,25 @@ def _first_entity(entries: list[Any], domain: str) -> str | None:
     return None
 
 
-def _first_temperature_entity(entries: list[Any]) -> str | None:
-    candidates: list[str] = []
+def _first_class_entity(
+    entries: list[Any],
+    domain: str,
+    device_class: str,
+    *,
+    name_hint: str | None = None,
+) -> str | None:
+    prefix = f"{domain}."
+    hint = name_hint or device_class
+    first_hint = None
     for entry in entries:
         entity_id = getattr(entry, "entity_id", "")
-        if not entity_id.startswith("sensor."):
-            continue
-        if _entry_device_class(entry) == "temperature":
-            return entity_id
-        if "temperature" in entity_id or "temp" in entity_id:
-            candidates.append(entity_id)
-    return candidates[0] if candidates else None
-
-
-def _first_binary_entity(entries: list[Any], device_class: str) -> str | None:
-    candidates: list[str] = []
-    for entry in entries:
-        entity_id = getattr(entry, "entity_id", "")
-        if not entity_id.startswith("binary_sensor."):
+        if not entity_id.startswith(prefix):
             continue
         if _entry_device_class(entry) == device_class:
             return entity_id
-        if device_class in entity_id:
-            candidates.append(entity_id)
-    return candidates[0] if candidates else None
+        if first_hint is None and hint in entity_id:
+            first_hint = entity_id
+    return first_hint
 
 
 def _entry_device_class(entry: Any) -> str:
@@ -1304,16 +1243,6 @@ def _filter_changed_entity_id(
     return None
 
 
-def _override_map(value: Any) -> dict[int, dict[str, Any]]:
-    overrides: dict[int, dict[str, Any]] = {}
-    for item in effective_override_items(value):
-        item_id = override_id(item)
-        if item_id is None:
-            continue
-        overrides[item_id] = dict(item)
-    return overrides
-
-
 def _mapped_entity_id(
     override: Mapping[str, Any], field: str, fallback: str | None
 ) -> str | None:
@@ -1348,18 +1277,12 @@ def _resolved_override_map(
 ) -> dict[int, dict[str, Any]]:
     """Return overrides with stable references resolved to current entity IDs."""
 
-    overrides = _override_map(value)
+    overrides = effective_override_map(value)
     registry = er.async_get(hass)
-    for item in overrides.values():
-        for field in fields:
-            if entity_reference_field(field) not in item:
-                continue
-            resolved = resolve_override_entity_id(registry, item, field)
-            if resolved is None:
-                item.pop(field, None)
-            else:
-                item[field] = resolved
-    return overrides
+    return {
+        item_id: resolve_mapping_fields(registry, item, fields)
+        for item_id, item in overrides.items()
+    }
 
 
 def _configured_entity_id(
@@ -1372,18 +1295,6 @@ def _configured_entity_id(
         if resolved is not None:
             return resolved
     return string_or_none(item.get(field))
-
-
-def _sensor_supports(
-    row: dict[str, Any],
-    capability_names: set[str],
-    *,
-    fallback_field: str,
-) -> bool:
-    capabilities = _capability_types(row)
-    if capabilities:
-        return bool(capabilities & capability_names)
-    return row.get(fallback_field) not in (None, "")
 
 
 def _capability_types(row: dict[str, Any]) -> set[str]:
@@ -1473,14 +1384,7 @@ def _title_from_slug(value: str) -> str:
 
 
 def _date_or_none(value: Any) -> date | None:
-    if isinstance(value, date):
-        return value
-    if not isinstance(value, str):
-        return None
-    try:
-        return date.fromisoformat(value[:10])
-    except ValueError:
-        return None
+    return value if isinstance(value, date) else parse_iso_date_prefix(value)
 
 
 def _bounded_float_or_default(

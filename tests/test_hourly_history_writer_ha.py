@@ -426,12 +426,13 @@ async def test_fence_refuses_while_a_store_save_is_pending(
 
 
 @pytest.mark.usefixtures("unload_entries")
-async def test_fence_check_rejects_a_failed_predecessor_fence_task(
-    hass, freezer, monkeypatch, tmp_path
+@pytest.mark.parametrize("outcome", ["failed", "cancelled"])
+async def test_fence_check_rejects_an_unsuccessful_predecessor_fence_task(
+    hass, freezer, monkeypatch, tmp_path, outcome
 ):
     runtime, importer = await _fence_manager(hass, freezer, monkeypatch, tmp_path)
 
-    await _finished_task(hass, runtime.entry.entry_id, _TOKEN, outcome="failed")
+    await _finished_task(hass, runtime.entry.entry_id, _TOKEN, outcome=outcome)
     with pytest.raises(
         HourlyImportError, match="history_invalidation_fence_unverified"
     ):
@@ -516,18 +517,6 @@ def _fence_absent(importer, monkeypatch, *, during=None):
         raise FileNotFoundError
 
     monkeypatch.setattr(importer._store, "async_read_object", absent)
-
-
-@pytest.mark.usefixtures("unload_entries")
-async def test_fence_check_rejects_a_cancelled_predecessor_fence_task(
-    hass, freezer, monkeypatch, tmp_path
-):
-    runtime, importer = await _fence_manager(hass, freezer, monkeypatch, tmp_path)
-    await _finished_task(hass, runtime.entry.entry_id, _TOKEN, outcome="cancelled")
-    with pytest.raises(
-        HourlyImportError, match="history_invalidation_fence_unverified"
-    ):
-        await importer._check_history_root_fence({"version": 3, "token": _TOKEN})
 
 
 @pytest.mark.usefixtures("unload_entries")

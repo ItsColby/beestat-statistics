@@ -1,4 +1,4 @@
-"""Logical history proof, calendar and revision behavior without Home Assistant."""
+"""Logical history proof, calendar and revision behavior."""
 
 from __future__ import annotations
 
@@ -360,7 +360,7 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self,
     ):
         self.point()
-        self.legacy()
+        self.legacy(timezone_revision="tz-old")
         result = self.result(self.request(end=START + 24 * HOUR, period="day"))
         bucket = result["series"][0]["buckets"][0]
         self.assertEqual(bucket["value"], 2.5)
@@ -371,14 +371,6 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self.assertEqual(bucket["confidence"], ["legacy_summary_precision"])
         self.assertEqual(len(bucket["eligible_intervals"]), 24)
         self.assertEqual(result["series"][0]["summary"]["complete_total"], 2.5)
-
-    def test_legacy_evidence_with_stale_timezone_revision_still_qualifies(self):
-        self.point()
-        self.legacy(timezone_revision="tz-old")
-        result = self.result(self.request(end=START + 24 * HOUR, period="day"))
-        self.assertEqual(
-            result["series"][0]["buckets"][0]["source_basis"], "legacy_daily"
-        )
         self.assertNotIn("timezone_revision", result)
 
     def test_legacy_evidence_for_another_zone_does_not_qualify(self):
@@ -466,18 +458,27 @@ class HourlyHistoryQueryTest(unittest.TestCase):
     def test_legacy_measurement_fallback_is_sample_mean_with_distinct_method_basis(
         self,
     ):
-        identifier = self.add_quantity("sensor:2:temperature", "measurement")
-        self.legacy(
-            quantity=identifier, method="legacy_sample_mean", mean=68, min=66, max=70
-        )
-        result = self.result(
-            self.request(end=START + 24 * HOUR, period="day", quantity_ids=[identifier])
-        )
-        bucket = result["series"][0]["buckets"][0]
-        self.assertEqual((bucket["value"], bucket["min"], bucket["max"]), (68, 66, 70))
-        self.assertEqual(bucket["method_basis"], "legacy_sample_mean")
-        self.assertIsNone(result["series"][0]["summary"]["observed_mean"])
-        self.assertEqual(result["series"][0]["summary"]["legacy_days"], 1)
+        for quantity, mean, extrema in (
+            ("sensor:2:temperature", 68, {"min": 66, "max": 70}),
+            ("thermostat:1:indoor_humidity", 45, {}),
+        ):
+            with self.subTest(quantity=quantity):
+                self.add_quantity(quantity, "measurement")
+                self.legacy(
+                    quantity=quantity, method="legacy_sample_mean", mean=mean, **extrema
+                )
+                request = self.request(
+                    end=START + 24 * HOUR, period="day", quantity_ids=[quantity]
+                )
+                series = self.result(request)["series"][0]
+                bucket = series["buckets"][0]
+                self.assertEqual(
+                    (bucket["value"], bucket["min"], bucket["max"]),
+                    (mean, extrema.get("min"), extrema.get("max")),
+                )
+                self.assertEqual(bucket["method_basis"], "legacy_sample_mean")
+                self.assertIsNone(series["summary"]["observed_mean"])
+                self.assertEqual(series["summary"]["legacy_days"], 1)
 
     def test_paging_keeps_evaluation_fixed_and_applies_limit_across_series(self):
         second = self.add_quantity("thermostat:1:fan_runtime")
@@ -593,16 +594,6 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         before = copy.deepcopy((request, self.material, self.context))
         self.result(request)
         self.assertEqual((request, self.material, self.context), before)
-
-    def test_mean_only_legacy_measurement_does_not_invent_extrema(self):
-        identifier = self.add_quantity("thermostat:1:indoor_humidity", "measurement")
-        self.legacy(quantity=identifier, method="legacy_sample_mean", mean=45)
-        bucket = self.bucket(
-            self.request(end=START + 24 * HOUR, period="day", quantity_ids=[identifier])
-        )
-        self.assertEqual(bucket["value"], 45)
-        self.assertIsNone(bucket["min"])
-        self.assertIsNone(bucket["max"])
 
     def test_measurement_and_legacy_day_key_sets_are_a_consumer_contract(self):
         # Descriptors here are fixtures, so the writer test pins those; this

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 from math import isfinite
 from typing import Any
 
@@ -41,25 +42,40 @@ def override_id(item: Mapping[str, Any]) -> int | None:
     return None
 
 
-def effective_override_items(value: Any) -> tuple[dict[str, Any], ...]:
-    """Return one effective override per ID using the runtime last-row rule."""
+def effective_override_map(value: Any) -> dict[int, dict[str, Any]]:
+    """Index the last valid override row for each resource ID."""
 
-    if not isinstance(value, list):
-        return ()
     effective: dict[int, dict[str, Any]] = {}
+    if not isinstance(value, list):
+        return effective
     for item in value:
         if not isinstance(item, dict):
             continue
         item_id = override_id(item)
         if item_id is not None:
             effective[item_id] = item
-    return tuple(effective.values())
+    return effective
 
 
 def string_or_none(value: Any) -> str | None:
     if value in (None, ""):
         return None
     return str(value)
+
+
+def parse_iso_date_prefix(value: Any) -> date | None:
+    """Read the calendar date without interpreting its time or timezone."""
+
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def isoformat_or_none(value: date | None) -> str | None:
+    return value.isoformat() if value is not None else None
 
 
 def as_bool(value: Any) -> bool:
@@ -119,3 +135,17 @@ def finite_float_or_none(value: Any) -> float | None:
     except OverflowError, TypeError, ValueError:
         return None
     return parsed if isfinite(parsed) else None
+
+
+def exact_int_or_none(value: Any) -> int | None:
+    """Parse an integer source value without accepting booleans or truncating floats."""
+
+    if isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except OverflowError, TypeError, ValueError:
+        return None
+    if isinstance(value, float) and value != parsed:
+        return None
+    return parsed

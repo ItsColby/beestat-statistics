@@ -9,7 +9,7 @@ from math import ceil, floor, fsum, isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .config_rows import as_bool
+from .config_rows import as_bool, finite_float_or_none
 
 _STEP = 300
 
@@ -118,13 +118,8 @@ def parse_source_datetime(value: Any) -> datetime | None:
 
 
 def finite_nonnegative(value: Any, maximum: float | None = None) -> float | None:
-    if isinstance(value, bool):
-        return None
-    try:
-        result = float(value)
-    except TypeError, ValueError, OverflowError:
-        return None
-    if not isfinite(result) or result < 0 or (maximum is not None and result > maximum):
+    result = finite_float_or_none(value)
+    if result is None or result < 0 or (maximum is not None and result > maximum):
         return None
     return result
 

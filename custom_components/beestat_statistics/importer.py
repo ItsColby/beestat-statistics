@@ -38,6 +38,7 @@ from .api import (
 from .config_model import (
     build_sensor_statistics as build_sensor_specs,
 )
+from .config_rows import isoformat_or_none
 from .configuration import configuration_response
 from .const import (
     DEFAULT_SUMMARY_OVERLAP_DAYS,
@@ -79,8 +80,6 @@ from .import_support import (
     _filter_series_statistics,
     _filter_summary_rows_by_thermostat,
     _format_beestat_time,
-    _format_day,
-    _format_start,
     _hourly_resource_identities,
     _iter_windows,
     _latest_cumulative_starts,
@@ -156,16 +155,22 @@ class BeestatStatisticsImporter:
             raise ValueError("history_entry_unavailable")
         temporal = self._coordinator.capture_temporal_context()
         identity = _writer_identity(entry, data)
-        configuration = configuration_response(
-            entry_id=entry.entry_id,
-            entry_data=entry.data,
-            entry_options=entry.options,
-            config=data.config,
-            point_lookback_days=self._point_lookback_days,
-            scan_interval_seconds=entry_scan_interval_seconds(entry),
-        )
-        revision = history_digest(configuration)
+
+        def config_revision(runtime_data: BeestatRuntimeData) -> str:
+            return history_digest(
+                configuration_response(
+                    entry_id=entry.entry_id,
+                    entry_data=entry.data,
+                    entry_options=entry.options,
+                    config=runtime_data.config,
+                    point_lookback_days=self._point_lookback_days,
+                    scan_interval_seconds=entry_scan_interval_seconds(entry),
+                )
+            )
+
+        revision = config_revision(data)
         stop = temporal.evaluated_at.replace(minute=0, second=0, microsecond=0)
+        selected_quantity_ids = frozenset(self.hourly.history_quantity_ids())
         inventory = build_hourly_statistics(
             {},
             {},
@@ -180,8 +185,7 @@ class BeestatStatisticsImporter:
                     base.removesuffix(HOURLY_V2_SUFFIX)
                     for base, resource in identity["resources"].items()
                     if not unmapped_sensor(resource)
-                    and history_quantity_id(resource)
-                    in self.hourly.history_quantity_ids()
+                    and history_quantity_id(resource) in selected_quantity_ids
                 ),
             ),
         )
@@ -205,17 +209,7 @@ class BeestatStatisticsImporter:
                 or current.config != data.config
                 or _writer_identity(entry, current) != identity
                 or not self._coordinator.temporal_context_is_current(temporal)
-                or history_digest(
-                    configuration_response(
-                        entry_id=entry.entry_id,
-                        entry_data=entry.data,
-                        entry_options=entry.options,
-                        config=current.config,
-                        point_lookback_days=self._point_lookback_days,
-                        scan_interval_seconds=entry_scan_interval_seconds(entry),
-                    )
-                )
-                != revision
+                or config_revision(current) != revision
             ):
                 raise ValueError("history_context_changed")
 
@@ -389,7 +383,6 @@ class BeestatStatisticsImporter:
         if status["status"] == "unselected":
             return None
         if rebuilding:
-            # An explicit historical repair needs its own sealed plan and bounds.
             return "history_rebuild_requires_plan"
         if status["status"] == "blocked":
             return "history_operation_blocked"
@@ -430,7 +423,6 @@ class BeestatStatisticsImporter:
                 context=self._history_context()
             )
         except (OSError, ValueError) as err:
-            # Unreferenced objects are inert; the next completed pass retries.
             _LOGGER.warning(
                 "History object collection skipped (%s)", exception_fingerprint(err)
             )
@@ -661,7 +653,7 @@ class BeestatStatisticsImporter:
                 runtime_data = self._coordinator.data
                 allowed_legacy_ids = current_partition.legacy_statistic_ids
 
-        assert prepared is not None  # the loop either breaks or raises
+        assert prepared is not None
 
         imported_rows = 0
         latest_start_by_id: dict[str, str | None] = {}
@@ -672,14 +664,12 @@ class BeestatStatisticsImporter:
                 cast(Iterable[StatisticData], item.statistics),
             )
             imported_rows += len(item.statistics)
-            latest_start_by_id[item.statistic_id] = _format_start(item)
+            latest_start_by_id[item.statistic_id] = isoformat_or_none(item.latest_start)
 
         return ImportResult(
             imported_series=len(prepared.series),
             imported_rows=imported_rows,
-            source_rows=len(prepared.summary_rows)
-            + sum(len(rows) for rows in prepared.thermostat_rows_by_id.values())
-            + sum(len(rows) for rows in prepared.sensor_rows_by_id.values()),
+            source_rows=prepared.source_rows,
             skipped_windows=prepared.skipped_windows.total_count,
             skipped_runtime_thermostat_windows=(
                 prepared.skipped_windows.runtime_thermostat_count
@@ -690,13 +680,11 @@ class BeestatStatisticsImporter:
             skipped_window_examples=prepared.skipped_windows.examples,
             latest_start_by_statistic_id=latest_start_by_id,
             summary_mode=prepared.summary_plan.mode,
-            summary_window_start=_format_day(prepared.summary_plan.window_start),
-            summary_window_end=_format_day(prepared.summary_plan.window_end),
+            summary_window_start=isoformat_or_none(prepared.summary_plan.window_start),
+            summary_window_end=isoformat_or_none(prepared.summary_plan.window_end),
             summary_overlap_days=prepared.summary_plan.overlap_days,
             summary_fallback_reason=prepared.summary_plan.fallback_reason,
             cumulative_seed_count=len(prepared.summary_plan.seeds),
-            legacy_imported_series=len(prepared.series),
-            legacy_imported_rows=imported_rows,
         )
 
     async def _async_prepare_import(
@@ -709,7 +697,7 @@ class BeestatStatisticsImporter:
         rebuild_end: dt_date | None,
         thermostat_id: int | None,
         temporal_context: TemporalContext,
-        allowed_legacy_ids: frozenset[str] | None = None,
+        allowed_legacy_ids: frozenset[str],
     ) -> PreparedImport:
         """Prepare one coherent local-time import before Recorder writes."""
 
@@ -728,7 +716,8 @@ class BeestatStatisticsImporter:
             thermostat_id,
         )
         skipped_windows = SkippedWindowEvidence()
-        thermostat_rows_by_id = await self._async_fetch_thermostat_rows(
+        thermostat_rows_by_id = await self._async_fetch_point_rows(
+            "runtime_thermostat",
             lookback_days,
             runtime_data,
             skipped_windows,
@@ -738,7 +727,8 @@ class BeestatStatisticsImporter:
             temporal_context=temporal_context,
             allowed_statistic_ids=allowed_legacy_ids,
         )
-        sensor_rows_by_id = await self._async_fetch_sensor_rows(
+        sensor_rows_by_id = await self._async_fetch_point_rows(
+            "runtime_sensor",
             lookback_days,
             runtime_data,
             skipped_windows,
@@ -756,16 +746,13 @@ class BeestatStatisticsImporter:
             runtime_data.config,
             existing_statistic_ids=existing_statistic_ids,
         )
-        if allowed_legacy_ids is not None:
-            known_ids = {
-                key.removesuffix(HOURLY_V2_SUFFIX)
-                for key in _hourly_resource_identities(runtime_data.config)
-            }
-            if any(item.statistic_id not in known_ids for item in series):
-                raise ValueError("Legacy output has no verified resource identity")
-            series = [
-                item for item in series if item.statistic_id in allowed_legacy_ids
-            ]
+        known_ids = {
+            key.removesuffix(HOURLY_V2_SUFFIX)
+            for key in _hourly_resource_identities(runtime_data.config)
+        }
+        if any(item.statistic_id not in known_ids for item in series):
+            raise ValueError("Legacy output has no verified resource identity")
+        series = [item for item in series if item.statistic_id in allowed_legacy_ids]
         if summary_plan.seeds:
             series = apply_cumulative_seeds(series, summary_plan.seeds)
         if rebuild_start is not None or rebuild_end is not None:
@@ -777,10 +764,10 @@ class BeestatStatisticsImporter:
             )
         return PreparedImport(
             summary_plan=summary_plan,
-            summary_rows=summary_rows,
+            source_rows=len(summary_rows)
+            + sum(len(rows) for rows in thermostat_rows_by_id.values())
+            + sum(len(rows) for rows in sensor_rows_by_id.values()),
             skipped_windows=skipped_windows,
-            thermostat_rows_by_id=thermostat_rows_by_id,
-            sensor_rows_by_id=sensor_rows_by_id,
             series=[item for item in series if item.statistics],
         )
 
@@ -791,25 +778,22 @@ class BeestatStatisticsImporter:
         force_full_summary: bool,
         temporal_context: TemporalContext,
         existing_statistic_ids: frozenset[str],
-        allowed_legacy_ids: frozenset[str] | None = None,
+        allowed_legacy_ids: frozenset[str],
     ) -> SummaryImportPlan:
-        cached_rows = list(runtime_data.summary_rows)
         if force_full_summary:
-            full_rows = await self._async_full_summary_rows(runtime_data)
-            return SummaryImportPlan.full(
-                full_rows,
-                fallback_reason="forced_full_baseline",
+            return await self._async_full_summary_plan(
+                runtime_data, fallback_reason="forced_full_baseline"
             )
 
+        cached_rows = list(runtime_data.summary_rows)
         statistic_ids = cumulative_statistic_ids(
             runtime_data.config,
             cached_rows,
             existing_statistic_ids=existing_statistic_ids,
         )
-        if allowed_legacy_ids is not None:
-            statistic_ids = tuple(
-                value for value in statistic_ids if value in allowed_legacy_ids
-            )
+        statistic_ids = tuple(
+            value for value in statistic_ids if value in allowed_legacy_ids
+        )
         if not statistic_ids:
             return SummaryImportPlan.full(
                 cached_rows,
@@ -818,10 +802,8 @@ class BeestatStatisticsImporter:
 
         latest_by_id = await self._async_latest_cumulative_starts(statistic_ids)
         if len(latest_by_id) != len(statistic_ids):
-            full_rows = await self._async_full_summary_rows(runtime_data)
-            return SummaryImportPlan.full(
-                full_rows,
-                fallback_reason="missing_latest_recorder_statistics",
+            return await self._async_full_summary_plan(
+                runtime_data, fallback_reason="missing_latest_recorder_statistics"
             )
 
         latest_day = min(
@@ -836,10 +818,8 @@ class BeestatStatisticsImporter:
             ).date()
         )
         if window_start > window_end:
-            full_rows = await self._async_full_summary_rows(runtime_data)
-            return SummaryImportPlan.full(
-                full_rows,
-                fallback_reason="empty_summary_window",
+            return await self._async_full_summary_plan(
+                runtime_data, fallback_reason="empty_summary_window"
             )
 
         seeds = await self._async_cumulative_seeds(
@@ -849,10 +829,8 @@ class BeestatStatisticsImporter:
             local_tz=temporal_context.local_tz,
         )
         if len(seeds) != len(statistic_ids):
-            full_rows = await self._async_full_summary_rows(runtime_data)
-            return SummaryImportPlan.full(
-                full_rows,
-                fallback_reason="missing_prior_recorder_seed",
+            return await self._async_full_summary_plan(
+                runtime_data, fallback_reason="missing_prior_recorder_seed"
             )
 
         try:
@@ -866,10 +844,8 @@ class BeestatStatisticsImporter:
             _LOGGER.warning(
                 "Falling back to full Beestat summary baseline after windowed read failed"
             )
-            full_rows = await self._async_full_summary_rows(runtime_data)
-            return SummaryImportPlan.full(
-                full_rows,
-                fallback_reason="summary_window_read_failed",
+            return await self._async_full_summary_plan(
+                runtime_data, fallback_reason="summary_window_read_failed"
             )
 
         # The Recorder window can include hardware absent from the recent cache,
@@ -882,14 +858,12 @@ class BeestatStatisticsImporter:
                     rows,
                     existing_statistic_ids=existing_statistic_ids,
                 )
-                if allowed_legacy_ids is None or value in allowed_legacy_ids
+                if value in allowed_legacy_ids
             }
             <= seeds.keys()
         ):
-            full_rows = await self._async_full_summary_rows(runtime_data)
-            return SummaryImportPlan.full(
-                full_rows,
-                fallback_reason="missing_prior_recorder_seed",
+            return await self._async_full_summary_plan(
+                runtime_data, fallback_reason="missing_prior_recorder_seed"
             )
 
         return SummaryImportPlan(
@@ -902,25 +876,29 @@ class BeestatStatisticsImporter:
             fallback_reason=None,
         )
 
-    async def _async_full_summary_rows(
+    async def _async_full_summary_plan(
         self,
         runtime_data: BeestatRuntimeData,
-    ) -> list[dict[str, Any]]:
-        if runtime_data.summary_rows_full:
-            return list(runtime_data.summary_rows)
-        return await self._client.async_read_id("runtime_thermostat_summary")
+        *,
+        fallback_reason: str,
+    ) -> SummaryImportPlan:
+        rows = (
+            list(runtime_data.summary_rows)
+            if runtime_data.summary_rows_full
+            else await self._client.async_read_id("runtime_thermostat_summary")
+        )
+        return SummaryImportPlan.full(rows, fallback_reason=fallback_reason)
 
     async def _async_existing_detailed_statistic_ids(
         self,
         runtime_data: BeestatRuntimeData,
         *,
-        allowed_legacy_ids: frozenset[str] | None = None,
+        allowed_legacy_ids: frozenset[str],
     ) -> frozenset[str]:
         """Retain imported hardware even when its source runtime becomes all zero."""
 
         statistic_ids = set(detailed_runtime_statistic_ids(runtime_data.config))
-        if allowed_legacy_ids is not None:
-            statistic_ids.intersection_update(allowed_legacy_ids)
+        statistic_ids.intersection_update(allowed_legacy_ids)
         recorder = get_recorder_instance(self._hass)
         # Reads use a different executor from imports. Queue an unconditional
         # marker so even the last running import, including an old entry's
@@ -962,8 +940,9 @@ class BeestatStatisticsImporter:
             )
         )
 
-    async def _async_fetch_thermostat_rows(
+    async def _async_fetch_point_rows(
         self,
+        resource: SkippedWindowResource,
         lookback_days: int,
         runtime_data: BeestatRuntimeData,
         skipped_windows: SkippedWindowEvidence,
@@ -972,7 +951,7 @@ class BeestatStatisticsImporter:
         end_day: dt_date | None = None,
         thermostat_id: int | None = None,
         temporal_context: TemporalContext,
-        allowed_statistic_ids: frozenset[str] | None = None,
+        allowed_statistic_ids: frozenset[str],
     ) -> dict[int, list[dict[str, Any]]]:
         start, end = _point_window(
             lookback_days,
@@ -981,106 +960,65 @@ class BeestatStatisticsImporter:
             end_day,
             evaluated_at=temporal_context.evaluated_at,
         )
-        thermostat_data_end = _thermostat_data_end_map(
-            list(runtime_data.thermostat_rows)
-        )
+        thermostat_data_end = _thermostat_data_end_map(runtime_data.thermostat_rows)
 
-        rows_by_id: dict[int, list[dict[str, Any]]] = {}
-        thermostat_ids = sorted(
-            thermostat.thermostat_id
-            for thermostat in runtime_data.config.thermostats
-            if thermostat_id is None or thermostat.thermostat_id == thermostat_id
-            if allowed_statistic_ids is None
-            or any(
-                f"{STATISTIC_SOURCE}:{thermostat.slug}_{spec.statistic_suffix}"
-                in allowed_statistic_ids
-                for spec in THERMOSTAT_POINT_STATISTICS
-            )
-        )
-        for current_thermostat_id in thermostat_ids:
-            rows: list[dict[str, Any]] = []
-            cap_end = min(end, thermostat_data_end.get(current_thermostat_id, end))
-            if start > cap_end:
-                rows_by_id[current_thermostat_id] = []
-                continue
-            for window_start, window_end in _iter_windows(start, cap_end):
-                rows.extend(
-                    await self._async_read_runtime_window(
-                        "runtime_thermostat",
-                        current_thermostat_id,
-                        window_start,
-                        window_end,
-                        skipped_windows,
-                    )
+        if resource == "runtime_thermostat":
+            id_field = "thermostat_id"
+            thermostat_ids = sorted(
+                thermostat.thermostat_id
+                for thermostat in runtime_data.config.thermostats
+                if thermostat_id is None or thermostat.thermostat_id == thermostat_id
+                if any(
+                    f"{STATISTIC_SOURCE}:{thermostat.slug}_{spec.statistic_suffix}"
+                    in allowed_statistic_ids
+                    for spec in THERMOSTAT_POINT_STATISTICS
                 )
-            rows_by_id[current_thermostat_id] = _dedupe_rows(
-                rows, id_field="thermostat_id"
             )
-        return rows_by_id
-
-    async def _async_fetch_sensor_rows(
-        self,
-        lookback_days: int,
-        runtime_data: BeestatRuntimeData,
-        skipped_windows: SkippedWindowEvidence,
-        *,
-        start_day: dt_date | None = None,
-        end_day: dt_date | None = None,
-        thermostat_id: int | None = None,
-        temporal_context: TemporalContext,
-        allowed_statistic_ids: frozenset[str] | None = None,
-    ) -> dict[int, list[dict[str, Any]]]:
-        start, end = _point_window(
-            lookback_days,
-            temporal_context.local_tz,
-            start_day,
-            end_day,
-            evaluated_at=temporal_context.evaluated_at,
-        )
-        sensor_to_thermostat = _sensor_thermostat_map(list(runtime_data.sensor_rows))
-        thermostat_data_end = _thermostat_data_end_map(
-            list(runtime_data.thermostat_rows)
-        )
-        configured_sensor_ids = {
-            sensor.sensor_id
-            for sensor in runtime_data.config.sensors
-            if thermostat_id is None or sensor.thermostat_id == thermostat_id
-        }
+            resources: Iterable[tuple[int, int | None]] = (
+                (item_id, item_id) for item_id in thermostat_ids
+            )
+        else:
+            id_field = "sensor_id"
+            sensor_to_thermostat = _sensor_thermostat_map(runtime_data.sensor_rows)
+            configured_sensor_ids = {
+                sensor.sensor_id
+                for sensor in runtime_data.config.sensors
+                if thermostat_id is None or sensor.thermostat_id == thermostat_id
+            }
+            sensor_ids = sorted(
+                {
+                    spec.sensor_id
+                    for spec in build_sensor_specs(runtime_data.config)
+                    if spec.sensor_id in configured_sensor_ids
+                    if f"{STATISTIC_SOURCE}:{spec.statistic_suffix}"
+                    in allowed_statistic_ids
+                }
+            )
+            resources = (
+                (sensor_id, sensor_to_thermostat.get(sensor_id))
+                for sensor_id in sensor_ids
+            )
 
         rows_by_id: dict[int, list[dict[str, Any]]] = {}
-        sensor_ids = sorted(
-            {
-                spec.sensor_id
-                for spec in build_sensor_specs(runtime_data.config)
-                if spec.sensor_id in configured_sensor_ids
-                if allowed_statistic_ids is None
-                or f"{STATISTIC_SOURCE}:{spec.statistic_suffix}"
-                in allowed_statistic_ids
-            }
-        )
-        for sensor_id in sensor_ids:
+        for resource_id, parent_id in resources:
             rows: list[dict[str, Any]] = []
-            mapped_thermostat_id = sensor_to_thermostat.get(sensor_id)
             cap_end = min(
                 end,
-                thermostat_data_end.get(mapped_thermostat_id, end)
-                if mapped_thermostat_id is not None
+                thermostat_data_end.get(parent_id, end)
+                if parent_id is not None
                 else end,
             )
-            if start > cap_end:
-                rows_by_id[sensor_id] = []
-                continue
             for window_start, window_end in _iter_windows(start, cap_end):
                 rows.extend(
                     await self._async_read_runtime_window(
-                        "runtime_sensor",
-                        sensor_id,
+                        resource,
+                        resource_id,
                         window_start,
                         window_end,
                         skipped_windows,
                     )
                 )
-            rows_by_id[sensor_id] = _dedupe_rows(rows, id_field="sensor_id")
+            rows_by_id[resource_id] = _dedupe_rows(rows, id_field=id_field)
         return rows_by_id
 
     async def _async_read_runtime_window(
@@ -1098,12 +1036,10 @@ class BeestatStatisticsImporter:
             if resource == "runtime_thermostat"
             else self._client.async_read_runtime_sensor
         )
+        formatted_start = _format_beestat_time(start)
+        formatted_end = _format_beestat_time(end)
         try:
-            window_rows = await read(
-                resource_id,
-                _format_beestat_time(start),
-                _format_beestat_time(end),
-            )
+            window_rows = await read(resource_id, formatted_start, formatted_end)
             skipped_windows.transient_failure_count = 0
             return window_rows
         except BeestatAuthError, BeestatPermanentError:
@@ -1144,14 +1080,14 @@ class BeestatStatisticsImporter:
 
             skipped_windows.record(
                 resource,
-                start=_format_beestat_time(start),
-                end=_format_beestat_time(end),
+                start=formatted_start,
+                end=formatted_end,
             )
             _LOGGER.warning(
                 "Skipping Beestat %s window start=%s end=%s: %s",
                 resource,
-                _format_beestat_time(start),
-                _format_beestat_time(end),
+                formatted_start,
+                formatted_end,
                 exception_fingerprint(err),
             )
             return []

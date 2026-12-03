@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from datetime import date as dt_date
 from typing import Any
@@ -21,6 +20,7 @@ from .config_model import BeestatConfig
 from .config_model import (
     build_sensor_statistics as build_sensor_specs,
 )
+from .config_payload import thermostat_account_hashes
 from .config_rows import (
     as_bool,
     finite_float_or_none,
@@ -42,6 +42,7 @@ from .statistics_builder import (
     CumulativeStatisticSeed,
     StatisticsSeries,
     _local_midnight,
+    _parse_summary_day_or_none,
 )
 from .url_validation import normalize_api_base
 
@@ -91,10 +92,8 @@ class PreparedImport:
     """One complete statistics import prepared before Recorder effects."""
 
     summary_plan: SummaryImportPlan
-    summary_rows: list[dict[str, Any]]
+    source_rows: int
     skipped_windows: SkippedWindowEvidence
-    thermostat_rows_by_id: dict[int, list[dict[str, Any]]]
-    sensor_rows_by_id: dict[int, list[dict[str, Any]]]
     series: list[StatisticsSeries]
 
 
@@ -130,48 +129,34 @@ def _combined_import_result(
 ) -> ImportResult:
     """Report acknowledged counts separately from uncertain hourly effects."""
 
-    parts = [legacy] if legacy is not None else []
-    return ImportResult(
-        imported_series=sum(result.imported_series for result in parts),
-        imported_rows=sum(result.imported_rows for result in parts),
-        source_rows=sum(result.source_rows for result in parts),
-        skipped_windows=sum(result.skipped_windows for result in parts),
-        skipped_runtime_thermostat_windows=sum(
-            result.skipped_runtime_thermostat_windows for result in parts
-        ),
-        skipped_runtime_sensor_windows=sum(
-            result.skipped_runtime_sensor_windows for result in parts
-        ),
-        skipped_window_examples=tuple(
-            example for result in parts for example in result.skipped_window_examples
-        ),
-        latest_start_by_statistic_id={
-            key: value
-            for result in parts
-            for key, value in result.latest_start_by_statistic_id.items()
-        },
-        summary_mode=(
-            "mixed"
-            if has_hourly and legacy is not None
-            else "hourly"
-            if has_hourly
-            else legacy.summary_mode
-            if legacy is not None
-            else "full"
-        ),
-        summary_window_start=legacy.summary_window_start if legacy else None,
-        summary_window_end=legacy.summary_window_end if legacy else None,
-        summary_overlap_days=legacy.summary_overlap_days if legacy else None,
-        summary_fallback_reason=(
-            hourly_blocked_reason
-            or (legacy.summary_fallback_reason if legacy else None)
-        ),
-        cumulative_seed_count=legacy.cumulative_seed_count if legacy else 0,
-        legacy_imported_series=legacy.imported_series if legacy else 0,
-        legacy_imported_rows=legacy.imported_rows if legacy else 0,
+    if legacy is None:
+        return ImportResult(
+            imported_series=0,
+            imported_rows=0,
+            source_rows=0,
+            skipped_windows=0,
+            skipped_runtime_thermostat_windows=0,
+            skipped_runtime_sensor_windows=0,
+            skipped_window_examples=(),
+            latest_start_by_statistic_id={},
+            summary_mode="hourly" if has_hourly else "full",
+            summary_window_start=None,
+            summary_window_end=None,
+            summary_overlap_days=None,
+            summary_fallback_reason=hourly_blocked_reason or None,
+            cumulative_seed_count=0,
+            hourly_blocked_reason=hourly_blocked_reason,
+            coverage_incomplete=bool(hourly_blocked_reason),
+        )
+    return replace(
+        legacy,
+        latest_start_by_statistic_id=dict(legacy.latest_start_by_statistic_id),
+        summary_mode="mixed" if has_hourly else legacy.summary_mode,
+        summary_fallback_reason=hourly_blocked_reason or legacy.summary_fallback_reason,
+        legacy_imported_series=legacy.imported_series,
+        legacy_imported_rows=legacy.imported_rows,
         hourly_blocked_reason=hourly_blocked_reason,
-        coverage_incomplete=bool(hourly_blocked_reason)
-        or any(result.coverage_incomplete for result in parts),
+        coverage_incomplete=bool(hourly_blocked_reason or legacy.coverage_incomplete),
     )
 
 
@@ -358,13 +343,7 @@ def _account_identity(
     entry: BeestatStatisticsConfigEntry,
     data: BeestatRuntimeData,
 ) -> dict[str, Any]:
-    anchors = sorted(
-        {
-            hashlib.sha256(str(resource_id).encode()).hexdigest()
-            for row in data.thermostat_rows
-            if (resource_id := row_resource_id(row, "thermostat_id", "id")) is not None
-        }
-    )
+    anchors = sorted(set(thermostat_account_hashes(data.thermostat_rows).values()))
     parsed = urlsplit(normalize_api_base(entry.data.get(CONF_API_BASE, API_BASE)))
     host = parsed.hostname or ""
     if ":" in host:
@@ -405,18 +384,10 @@ def _writer_identity(
 
 
 def _latest_summary_day(rows: list[dict[str, Any]]) -> dt_date | None:
-    days = [_row_date(row.get("date")) for row in rows]
-    valid_days = [item for item in days if item is not None]
-    return max(valid_days) if valid_days else None
-
-
-def _row_date(value: Any) -> dt_date | None:
-    if value in (None, ""):
-        return None
-    try:
-        return dt_date.fromisoformat(str(value)[:10])
-    except ValueError:
-        return None
+    return max(
+        (day for row in rows if (day := _parse_summary_day_or_none(row)) is not None),
+        default=None,
+    )
 
 
 def _row_start_datetime(row: Mapping[str, Any]) -> datetime | None:
@@ -441,10 +412,6 @@ def _row_start_datetime(row: Mapping[str, Any]) -> datetime | None:
         return None
 
 
-def _format_day(value: dt_date | None) -> str | None:
-    return value.isoformat() if value is not None else None
-
-
 def _iter_windows(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
     windows: list[tuple[datetime, datetime]] = []
     current = start
@@ -461,7 +428,7 @@ def _format_beestat_time(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _sensor_thermostat_map(rows: list[dict[str, Any]]) -> dict[int, int]:
+def _sensor_thermostat_map(rows: Iterable[dict[str, Any]]) -> dict[int, int]:
     mapping: dict[int, int] = {}
     for row in rows:
         sensor_id = row_resource_id(row, "sensor_id", "id")
@@ -471,7 +438,7 @@ def _sensor_thermostat_map(rows: list[dict[str, Any]]) -> dict[int, int]:
     return mapping
 
 
-def _thermostat_data_end_map(rows: list[dict[str, Any]]) -> dict[int, datetime]:
+def _thermostat_data_end_map(rows: Iterable[dict[str, Any]]) -> dict[int, datetime]:
     mapping: dict[int, datetime] = {}
     for row in rows:
         thermostat_id = row_resource_id(row, "thermostat_id", "id")
@@ -505,8 +472,3 @@ def _dedupe_rows(rows: list[dict[str, Any]], *, id_field: str) -> list[dict[str,
         (row for row in deduped.values() if not as_bool(row.get("deleted"))),
         key=lambda row: (str(row.get("timestamp", "")), str(row.get(id_field, ""))),
     )
-
-
-def _format_start(series: StatisticsSeries) -> str | None:
-    latest = series.latest_start
-    return latest.isoformat() if latest else None

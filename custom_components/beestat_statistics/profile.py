@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .config_rows import finite_float_or_none, optional_bool
+from .config_rows import exact_int_or_none, finite_float_or_none, optional_bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,15 +122,8 @@ def _text_or_none(value: Any) -> str | None:
 
 
 def _nonnegative_int_or_none(value: Any) -> int | None:
-    if isinstance(value, bool) or value in (None, ""):
-        return None
-    try:
-        parsed = int(value)
-    except OverflowError, TypeError, ValueError:
-        return None
-    if isinstance(value, float) and value != parsed:
-        return None
-    return parsed if parsed >= 0 else None
+    parsed = exact_int_or_none(value)
+    return parsed if parsed is not None and parsed >= 0 else None
 
 
 def _enum_or_none(value: Any, allowed: set[str]) -> str | None:

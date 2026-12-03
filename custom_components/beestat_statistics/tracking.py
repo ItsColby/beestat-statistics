@@ -110,14 +110,14 @@ def _room_temperature_entity_ids(data: BeestatRuntimeData | None) -> set[str]:
 def _async_track_room_temperature_sources(
     hass: HomeAssistant,
     entry: BeestatStatisticsConfigEntry,
-) -> Callable[[], None]:
+) -> None:
     """Reproject current-profile spreads on local temperature state changes."""
 
     @callback
     def handle_temperature_change(_event: Event[Any]) -> None:
         entry.runtime_data.coordinator.async_rebuild_runtime_from_cached_rows()
 
-    return _async_track_runtime_entity_states(
+    _async_track_runtime_entity_states(
         hass,
         entry,
         _room_temperature_entity_ids,
@@ -131,7 +131,7 @@ def _async_track_runtime_entity_states(
     entry: BeestatStatisticsConfigEntry,
     sources: Callable[[BeestatRuntimeData | None], Iterable[str]],
     action: Callable[[Event[Any]], None],
-) -> Callable[[], None]:
+) -> None:
     """Keep one state listener aligned with the current normalized source set."""
 
     coordinator = entry.runtime_data.coordinator
@@ -167,7 +167,6 @@ def _async_track_runtime_entity_states(
             remove_state_listener()
 
     entry.async_on_unload(remove)
-    return remove
 
 
 @callback
@@ -180,12 +179,10 @@ def _async_track_source_device_relinks(
     coordinator = entry.runtime_data.coordinator
     watched_entity_ids = _mapped_source_entity_ids(coordinator.data)
     entity_registry = er.async_get(hass)
-    stable_references = configured_entity_references(entry_runtime_config_data(entry))
+    config_data = entry_runtime_config_data(entry)
+    stable_references = configured_entity_references(config_data)
     watched_entity_ids.update(
-        configured_override_entity_ids(
-            entry_runtime_config_data(entry),
-            entity_registry=entity_registry,
-        )
+        configured_override_entity_ids(config_data, entity_registry=entity_registry)
     )
     watched_device_ids = _mapped_source_device_ids(coordinator.data)
 

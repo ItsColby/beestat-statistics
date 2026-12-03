@@ -136,7 +136,6 @@ class ConfigurationResponseTest(unittest.TestCase):
             ),
             thermostat_settings={
                 1001: self.thermostat_settings.ThermostatSettingsSnapshot(
-                    thermostat_id=1001,
                     source_details={
                         "comfort_and_schedule": {"autoAway": True},
                     },

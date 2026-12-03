@@ -34,9 +34,7 @@ from custom_components.beestat_statistics.config_model import (
     ConfiguredThermostat,
 )
 from custom_components.beestat_statistics.config_rows import finite_float_or_none
-from custom_components.beestat_statistics.const import (
-    DOMAIN,
-)
+from custom_components.beestat_statistics.const import DOMAIN, HOURLY_V2_SUFFIX
 from custom_components.beestat_statistics.coordinator import (
     BeestatRuntimeDataCoordinator,
     _effective_resource_rows,
@@ -46,7 +44,6 @@ from custom_components.beestat_statistics.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.beestat_statistics.filter_forecast import build_filter_forecast
-from custom_components.beestat_statistics.filter_runtime import parse_source_datetime
 from custom_components.beestat_statistics.hourly_import_core import WriterPartition
 from custom_components.beestat_statistics.import_evidence import (
     MAX_TRANSIENT_WINDOW_FAILURES,
@@ -56,6 +53,7 @@ from custom_components.beestat_statistics.import_support import (
     PreparedImport,
     SummaryImportPlan,
     _dedupe_rows,
+    _hourly_resource_identities,
     _row_start_datetime,
     _sensor_thermostat_map,
     _thermostat_data_end_map,
@@ -72,6 +70,7 @@ from custom_components.beestat_statistics.statistics_builder import (
     CumulativeStatisticSeed,
     StatisticsSeries,
     _summary_rows_by_thermostat,
+    build_statistics,
 )
 from custom_components.beestat_statistics.tracking import (
     _async_track_runtime_entity_states,
@@ -195,6 +194,7 @@ async def test_point_rows_collapse_duplicate_identities_before_aggregation() -> 
                 "timestamp": "2026-07-01T00:10:00Z",
                 "deleted": True,
             },
+            {"sensor_id": 10, "timestamp": "2026-07-01T00:15:00Z", "deleted": "true"},
         ],
         id_field="sensor_id",
     ) == [
@@ -244,7 +244,7 @@ async def test_malformed_point_ids_cannot_shadow_a_valid_source_row(
     deleted_fallback = {
         "sensor_id": 10,
         "timestamp": "2026-07-01 12:05:00",
-        "deleted": True,
+        "deleted": "true",
     }
     assert _dedupe_rows(
         [valid_row, fallback_row, deleted_fallback], id_field="sensor_id"
@@ -262,15 +262,6 @@ async def test_daily_paths_parse_a_string_deleted_flag_like_hourly(flag: str) ->
     summary = {"thermostat_id": 1, "date": "2026-07-01", "deleted": flag}
     assert _effective_summary_rows([summary]) == (summary,)
     assert _summary_rows_by_thermostat([summary]) == {1: [(date(2026, 7, 1), summary)]}
-    assert _dedupe_rows([{**point, "deleted": "true"}], id_field="sensor_id") == []
-
-
-@pytest.mark.parametrize(
-    "value",
-    ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"],
-)
-async def test_source_data_end_rejects_unrepresentable_utc_instants(value: str) -> None:
-    assert parse_source_datetime(value) is None
 
 
 async def test_point_acquisition_maps_prefer_the_normalized_resource_identity() -> None:
@@ -335,13 +326,18 @@ async def test_sensor_runtime_is_read_once_for_all_enabled_statistics(
     )
     skipped_windows = SkippedWindowEvidence()
 
-    rows = await importer._async_fetch_sensor_rows(
+    rows = await importer._async_fetch_point_rows(
+        "runtime_sensor",
         1,
         data,
         skipped_windows,
         start_day=date(2026, 7, 1),
         thermostat_id=1,
         temporal_context=coordinator.capture_temporal_context(),
+        allowed_statistic_ids=frozenset(
+            base.removesuffix(HOURLY_V2_SUFFIX)
+            for base in _hourly_resource_identities(data.config)
+        ),
     )
 
     client.async_read_runtime_sensor.assert_awaited_once_with(
@@ -391,8 +387,8 @@ async def test_legacy_partition_filters_acquisition_without_changing_output(
     )
     data = replace(coordinator.data, config=config)
     coordinator.data = data
-    client.async_read_runtime_thermostat = AsyncMock(
-        side_effect=lambda resource_id, *_: [
+    thermostat_rows = {
+        resource_id: [
             {
                 "thermostat_id": resource_id,
                 "timestamp": "2026-07-01 12:00:00",
@@ -400,9 +396,10 @@ async def test_legacy_partition_filters_acquisition_without_changing_output(
                 "setpoint_cool": 75,
             }
         ]
-    )
-    client.async_read_runtime_sensor = AsyncMock(
-        side_effect=lambda resource_id, *_: [
+        for resource_id in (1, 2)
+    }
+    sensor_rows = {
+        resource_id: [
             {
                 "sensor_id": resource_id,
                 "timestamp": "2026-07-01 12:00:00",
@@ -410,19 +407,27 @@ async def test_legacy_partition_filters_acquisition_without_changing_output(
                 "voc_concentration": 4,
             }
         ]
+        for resource_id in (10, 20)
+    }
+    client.async_read_runtime_thermostat = AsyncMock(
+        side_effect=lambda resource_id, *_: thermostat_rows[resource_id]
+    )
+    client.async_read_runtime_sensor = AsyncMock(
+        side_effect=lambda resource_id, *_: sensor_rows[resource_id]
     )
     importer = BeestatStatisticsImporter(
         hass, client, coordinator, point_lookback_days=1
     )
     summary = [{"thermostat_id": 1, "date": "2026-07-01", "sum_fan": 3600}]
-    arguments = {
-        "lookback_days": 1,
-        "force_full_summary": False,
-        "rebuild_start": None,
-        "rebuild_end": None,
-        "thermostat_id": None,
-        "temporal_context": coordinator.capture_temporal_context(),
-    }
+    all_legacy_ids = frozenset(
+        base.removesuffix(HOURLY_V2_SUFFIX)
+        for base in _hourly_resource_identities(config)
+    )
+    owned_ids = all_legacy_ids if selected is None else selected
+    temporal_context = coordinator.capture_temporal_context()
+    expected = build_statistics(
+        summary, thermostat_rows, sensor_rows, temporal_context.local_tz, config
+    )
     with (
         patch.object(
             importer,
@@ -437,11 +442,15 @@ async def test_legacy_partition_filters_acquisition_without_changing_output(
             ),
         ),
     ):
-        baseline = await importer._async_prepare_import(data, **arguments)
-        client.async_read_runtime_thermostat.reset_mock()
-        client.async_read_runtime_sensor.reset_mock()
         scoped = await importer._async_prepare_import(
-            data, **arguments, allowed_legacy_ids=selected
+            data,
+            lookback_days=1,
+            force_full_summary=False,
+            rebuild_start=None,
+            rebuild_end=None,
+            thermostat_id=None,
+            temporal_context=temporal_context,
+            allowed_legacy_ids=owned_ids,
         )
     assert [
         call.args[0] for call in client.async_read_runtime_thermostat.await_args_list
@@ -449,12 +458,9 @@ async def test_legacy_partition_filters_acquisition_without_changing_output(
     assert [
         call.args[0] for call in client.async_read_runtime_sensor.await_args_list
     ] == sensor_ids
-    expected = [
-        item
-        for item in baseline.series
-        if selected is None or item.statistic_id in selected
+    assert scoped.series == [
+        item for item in expected if item.statistic_id in owned_ids
     ]
-    assert scoped.series == expected
     if selected:
         assert {item.statistic_id for item in scoped.series} == selected
 
@@ -467,14 +473,9 @@ async def test_point_window_permanent_http_failure_is_not_bisected(
 ) -> None:
     """Permanent transport rejection aborts a long history read after one request."""
 
-    now = datetime(2026, 7, 31, 16, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
     session = _FakeSession([_FakeResponse({}, status=status)])
     client = BeestatClient(session, "test-token", "https://api.test/", retries=3)
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    now, _, importer = _point_window_importer(hass, freezer, client=client, hour=16)
     read_window = partial(importer._async_read_runtime_window, f"runtime_{resource}")
     skipped_windows = SkippedWindowEvidence()
     with pytest.raises(BeestatPermanentError):
@@ -492,9 +493,6 @@ async def test_point_window_recoverable_failure_keeps_narrower_window_fallback(
 ) -> None:
     """Response-size rejection and server failures can recover from smaller reads."""
 
-    now = datetime(2026, 7, 31, 16, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
     failed = (
         _FakeResponse({"data": [{"value": "x" * 1024}]})
         if failure == "oversize"
@@ -508,9 +506,7 @@ async def test_point_window_recoverable_failure_keeps_narrower_window_fallback(
         retries=3 if failure == "oversize" else 1,
         max_response_bytes=128,
     )
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    now, _, importer = _point_window_importer(hass, freezer, client=client, hour=16)
     read_window = partial(importer._async_read_runtime_window, f"runtime_{resource}")
     skipped_windows = SkippedWindowEvidence()
     rows = await read_window(1, now - timedelta(days=2), now, skipped_windows)
@@ -525,20 +521,33 @@ async def test_point_window_outage_stops_bisecting_after_failure_budget(
 ) -> None:
     """Repeated server failures abort the pass instead of fanning out per window."""
 
-    now = datetime(2026, 7, 31, 16, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
     session = _FakeSession([_FakeResponse({}, status=500)] * 200)
     client = BeestatClient(session, "test-token", "https://api.test/", retries=1)
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    now, _, importer = _point_window_importer(hass, freezer, client=client, hour=16)
     skipped_windows = SkippedWindowEvidence()
     with pytest.raises(BeestatApiError):
         await importer._async_read_runtime_window(
             "runtime_thermostat", 1, now - timedelta(days=30), now, skipped_windows
         )
     assert session.call_count == MAX_TRANSIENT_WINDOW_FAILURES + 1
+
+
+def _point_window_importer(
+    hass: HomeAssistant,
+    freezer: Any,
+    *,
+    client: BeestatClient | None = None,
+    hour: int = 0,
+) -> tuple[datetime, BeestatClient, BeestatStatisticsImporter]:
+    now = datetime(2026, 7, 31, hour, tzinfo=UTC)
+    freezer.move_to(now)
+    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
+    if client is None:
+        client = BeestatClient(_FakeSession([]), "test-token", "https://api.test/")
+    importer = BeestatStatisticsImporter(
+        hass, client, coordinator, point_lookback_days=1
+    )
+    return now, client, importer
 
 
 def _day_reader(
@@ -575,13 +584,7 @@ async def test_point_window_persistent_bad_day_is_skipped_from_long_window(
 ) -> None:
     """One persistently failing day in a 30-day window is skipped with evidence."""
 
-    now = datetime(2026, 7, 31, 0, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    client = BeestatClient(_FakeSession([]), "test-token", "https://api.test/")
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    now, client, importer = _point_window_importer(hass, freezer)
     read, _calls = _day_reader({date(2026, 7, 10)})
     skipped_windows = SkippedWindowEvidence()
     with patch.object(client, "async_read_runtime_thermostat", new=read):
@@ -600,13 +603,7 @@ async def test_point_window_bad_day_at_window_start_needs_failure_budget(
 ) -> None:
     """A bad first day fails six levels down plus its neighbour, seven in a row."""
 
-    now = datetime(2026, 7, 31, 0, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    client = BeestatClient(_FakeSession([]), "test-token", "https://api.test/")
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    now, client, importer = _point_window_importer(hass, freezer)
     first_day = (now - timedelta(days=30)).date()
     read, _calls = _day_reader({first_day})
     consecutive = 0
@@ -629,10 +626,9 @@ async def test_point_window_bad_day_at_window_start_needs_failure_budget(
             "runtime_thermostat", 1, now - timedelta(days=30), now, skipped_windows
         )
     assert rows
+    # A budget of four failures would abort this pass before the day is skipped.
     assert longest == 7
     assert skipped_windows.total_count == 2
-    # Four tolerated failures would abort this pass before the day is skipped.
-    assert longest > 4
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -642,17 +638,14 @@ async def test_point_window_bad_day_at_window_start_needs_failure_budget(
     ids=["window-start", "window-middle", "window-end"],
 )
 async def test_point_window_adjacent_bad_days_outcome_depends_on_alignment(
-    hass: HomeAssistant, freezer: Any, offset: int, aborts: bool
+    hass: HomeAssistant,
+    freezer: Any,
+    offset: int,
+    aborts: bool,
 ) -> None:
     """Two adjacent bad days abort or are skipped depending on bisection alignment."""
 
-    now = datetime(2026, 7, 31, 0, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    client = BeestatClient(_FakeSession([]), "test-token", "https://api.test/")
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    now, client, importer = _point_window_importer(hass, freezer)
     first_day = (now - timedelta(days=30)).date() + timedelta(days=offset)
     read, _calls = _day_reader({first_day, first_day + timedelta(days=1)})
     skipped_windows = SkippedWindowEvidence()
@@ -675,49 +668,12 @@ async def test_point_window_adjacent_bad_days_outcome_depends_on_alignment(
 
 
 @pytest.mark.usefixtures("unload_entries")
-async def test_point_window_budget_exceeding_failure_aborts(
-    hass: HomeAssistant, freezer: Any
-) -> None:
-    """Consecutive failures within the budget are tolerated; one more aborts."""
-
-    now = datetime(2026, 7, 31, 0, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    client = BeestatClient(_FakeSession([]), "test-token", "https://api.test/")
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
-    reads = 0
-
-    async def always_fail(*_args: Any) -> list[dict[str, Any]]:
-        nonlocal reads
-        reads += 1
-        raise BeestatApiError("down")
-
-    skipped_windows = SkippedWindowEvidence()
-    with (
-        patch.object(client, "async_read_runtime_thermostat", new=always_fail),
-        pytest.raises(BeestatApiError),
-    ):
-        await importer._async_read_runtime_window(
-            "runtime_thermostat", 1, now - timedelta(days=30), now, skipped_windows
-        )
-    assert reads == MAX_TRANSIENT_WINDOW_FAILURES + 1
-
-
-@pytest.mark.usefixtures("unload_entries")
 async def test_point_window_intermittent_failures_stay_within_bisection_tree(
     hass: HomeAssistant, freezer: Any
 ) -> None:
     """Alternating success and failure never exceed the 63-node bisection tree."""
 
-    now = datetime(2026, 7, 31, 0, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    client = BeestatClient(_FakeSession([]), "test-token", "https://api.test/")
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    now, client, importer = _point_window_importer(hass, freezer)
     reads = 0
 
     skipped_windows = SkippedWindowEvidence()
@@ -742,13 +698,7 @@ async def test_point_window_recovered_failures_do_not_exhaust_budget(
 ) -> None:
     """Transient failures that later succeed never abort a long history read."""
 
-    now = datetime(2026, 7, 31, 0, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    client = BeestatClient(_FakeSession([]), "test-token", "https://api.test/")
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    now, client, importer = _point_window_importer(hass, freezer)
     start = now - timedelta(days=60)
     stamp = "%Y-%m-%d %H:%M:%S"
     windows = [
@@ -1229,7 +1179,8 @@ async def test_source_refresh_replaces_real_stale_timer(
         evaluated_at=before,
         data_end=datetime(2026, 7, 1, 11, 30, tzinfo=UTC),
     )
-    coordinator._async_schedule_projection_boundary(coordinator.data)
+    coordinator.async_set_updated_data(coordinator.data)
+    coordinator.async_set_updated_data(coordinator.data)
     refreshed = coordinator._build_runtime_data(
         [],
         [
@@ -1252,14 +1203,21 @@ async def test_source_refresh_replaces_real_stale_timer(
     updates: list[str] = []
     coordinator.async_add_listener(lambda: updates.append("updated"))
 
-    freezer.move_to(old_deadline)
-    async_fire_time_changed_exact(hass, old_deadline)
-    await hass.async_block_till_done()
-    assert updates == []
+    with patch.object(
+        coordinator,
+        "_async_rebuild_projection_from_cached",
+        wraps=coordinator._async_rebuild_projection_from_cached,
+    ) as rebuild:
+        freezer.move_to(old_deadline)
+        async_fire_time_changed_exact(hass, old_deadline)
+        await hass.async_block_till_done()
+        rebuild.assert_not_called()
+        assert updates == []
 
-    freezer.move_to(new_deadline)
-    async_fire_time_changed_exact(hass, new_deadline)
-    await hass.async_block_till_done()
+        freezer.move_to(new_deadline)
+        async_fire_time_changed_exact(hass, new_deadline)
+        await hass.async_block_till_done()
+        rebuild.assert_called_once_with(new_deadline)
 
     assert coordinator.data.thermostat_metadata[1].data_lag_minutes == 421
     assert coordinator.data.projected_at == new_deadline
@@ -1474,27 +1432,20 @@ async def test_import_restarts_before_recorder_write_after_timezone_change(
             fallback_reason=None,
         )
 
-    async def thermostat_rows(
+    async def point_rows(
+        resource,
         _lookback_days,
         _runtime_data,
         _skipped_windows,
         **kwargs,
     ):
         context = kwargs["temporal_context"]
-        attempts.append(("thermostat", context.local_tz, context.evaluated_at))
-        if sum(name == "thermostat" for name, _zone, _at in attempts) == 1:
+        attempts.append((resource, context.local_tz, context.evaluated_at))
+        if resource == "runtime_thermostat" and (
+            sum(name == resource for name, _zone, _at in attempts) == 1
+        ):
             await hass.config.async_update(time_zone="Europe/London")
             await hass.async_block_till_done()
-        return {}
-
-    async def sensor_rows(
-        _lookback_days,
-        _runtime_data,
-        _skipped_windows,
-        **kwargs,
-    ):
-        context = kwargs["temporal_context"]
-        attempts.append(("sensor", context.local_tz, context.evaluated_at))
         return {}
 
     def build_series(
@@ -1518,8 +1469,7 @@ async def test_import_restarts_before_recorder_write_after_timezone_change(
             importer, "_async_existing_detailed_statistic_ids", return_value=frozenset()
         ),
         patch.object(importer, "_async_summary_import_plan", new=summary_plan),
-        patch.object(importer, "_async_fetch_thermostat_rows", new=thermostat_rows),
-        patch.object(importer, "_async_fetch_sensor_rows", new=sensor_rows),
+        patch.object(importer, "_async_fetch_point_rows", new=point_rows),
         patch(
             "custom_components.beestat_statistics.importer.build_statistics",
             side_effect=build_series,
@@ -1567,10 +1517,8 @@ async def test_import_timezone_restart_is_bounded_before_recorder_write(
     )
     prepared = PreparedImport(
         summary_plan=summary_plan,
-        summary_rows=[],
+        source_rows=0,
         skipped_windows=SkippedWindowEvidence(),
-        thermostat_rows_by_id={},
-        sensor_rows_by_id={},
         series=[
             StatisticsSeries(
                 metadata={"statistic_id": "beestat:zone_a_fan_runtime_hours"},
@@ -1787,7 +1735,7 @@ async def test_daily_summary_excludes_frozen_inventory_seeds_and_new_stages(
         importer, "_async_cumulative_seeds", AsyncMock(side_effect=seeds)
     )
     full = AsyncMock(side_effect=AssertionError("Frozen IDs caused a full baseline"))
-    monkeypatch.setattr(importer, "_async_full_summary_rows", full)
+    monkeypatch.setattr(importer, "_async_full_summary_plan", full)
     client.async_read_runtime_thermostat_summary = AsyncMock(
         return_value=[
             {**coordinator.data.summary_rows[0], "sum_compressor_cool_2": 3600},

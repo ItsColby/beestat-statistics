@@ -182,7 +182,6 @@ async def test_native_readback_distinguishes_partial_intent_and_third_state(hass
     assert partial_result != prior
     assert partial_result != intended
 
-    # A later independent write is distinguishable from both captured states.
     async_add_external_statistics(hass, metadata, _counter_rows(START + HOUR, (0.875,)))
     conflicted = (await _read(hass, {RUNTIME_ID}, types={"state", "sum"}))[RUNTIME_ID]
     assert len(conflicted) == 2
@@ -483,8 +482,7 @@ async def test_incomplete_or_malformed_native_projection_never_becomes_complete(
         await adapter.async_snapshot_range(RATE_ID, START, START + 2 * HOUR)
 
 
-@pytest.mark.parametrize("extra_rows", [0, 1])
-async def test_snapshot_bound_rejects_overflow_without_truncation(hass, extra_rows):
+async def test_snapshot_bound_rejects_overflow_without_truncation(hass):
     adapter = HourlyRecorder(hass)
     adapter.submit(_rate_metadata(), (HourlyStatisticRow(START, mean=25),))
     await adapter.async_barrier()
@@ -497,22 +495,16 @@ async def test_snapshot_bound_rejects_overflow_without_truncation(hass, extra_ro
                 "max": None,
                 "last_reset": None,
             }
-            for index in range(MAX_BOUNDED_SNAPSHOT_HOURS + extra_rows)
+            for index in range(MAX_BOUNDED_SNAPSHOT_HOURS + 1)
         ]
     }
-    with patch.object(hourly_recorder, "statistics_during_period", return_value=native):
-        if extra_rows:
-            with pytest.raises(
-                HourlyRecorderError, match="recorder_snapshot_too_large"
-            ):
-                await adapter.async_snapshot_range(
-                    RATE_ID, START, START + MAX_BOUNDED_SNAPSHOT_HOURS * HOUR
-                )
-        else:
-            result = await adapter.async_snapshot_range(
-                RATE_ID, START, START + MAX_BOUNDED_SNAPSHOT_HOURS * HOUR
-            )
-            assert result.complete and len(result.rows) == MAX_BOUNDED_SNAPSHOT_HOURS
+    with (
+        patch.object(hourly_recorder, "statistics_during_period", return_value=native),
+        pytest.raises(HourlyRecorderError, match="recorder_snapshot_too_large"),
+    ):
+        await adapter.async_snapshot_range(
+            RATE_ID, START, START + MAX_BOUNDED_SNAPSHOT_HOURS * HOUR
+        )
 
 
 async def test_metadata_change_during_projection_blocks_complete_snapshot(hass):

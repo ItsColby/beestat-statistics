@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import types
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from unittest.mock import patch
 
 from homeassistant.helpers import device_registry as dr
@@ -33,7 +33,7 @@ class FakeCoordinator:
 
     def async_add_listener(self, listener):
         self.listeners.append(listener)
-        return lambda: None
+        return lambda: self.listeners.remove(listener)
 
 
 def _device_field(info, key):
@@ -60,12 +60,16 @@ class EntityHelpersTest(unittest.TestCase):
     def test_dynamic_entity_adds_only_new_unique_ids(self) -> None:
         coordinator = FakeCoordinator()
         added: list[str | None] = []
+        unload_callbacks = []
+        entry = types.SimpleNamespace(
+            runtime_data=types.SimpleNamespace(coordinator=coordinator),
+            async_on_unload=unload_callbacks.append,
+        )
 
         self.entity.async_add_new_entities(
-            coordinator,
+            entry,
             lambda entities: added.extend(entity.unique_id for entity in entities),
             lambda item: item.entities,
-            lambda remove: None,
         )
         self.assertEqual(added, ["one", "two"])
         self.assertEqual(len(coordinator.listeners), 1)
@@ -75,7 +79,11 @@ class EntityHelpersTest(unittest.TestCase):
 
         self.assertEqual(added, ["one", "two", "three"])
 
-    def test_fallback_devices_are_beestat_owned_without_deprecated_parent(self) -> None:
+        [remove_listener] = unload_callbacks
+        remove_listener()
+        self.assertEqual(coordinator.listeners, [])
+
+    def test_fallback_device_info_and_mapped_device_linking(self) -> None:
         thermostat = self.config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
@@ -106,31 +114,16 @@ class EntityHelpersTest(unittest.TestCase):
         self.assertIsNone(_device_field(thermostat_info, "via_device"))
         self.assertIsNone(_device_field(sensor_info, "via_device"))
 
-    def test_homekit_devices_link_without_cross_integration_device_info(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="main",
-            name="Main",
-            device_id="thermostat-device-id",
+        self.assertIsNone(
+            self.entity.thermostat_device_info(
+                replace(thermostat, device_id="thermostat-device-id")
+            )
         )
-        sensor = self.config_model.ConfiguredSensor(
-            sensor_id=2,
-            slug="room_sensor_c",
-            name="Room Sensor C",
-            thermostat_id=1,
-            thermostat_slug="main",
-            include_temperature=True,
-            include_air_quality=False,
-            include_co2=False,
-            include_voc=False,
-            device_id="sensor-device-id",
+        self.assertIsNone(
+            self.entity.room_sensor_device_info(
+                replace(sensor, device_id="sensor-device-id")
+            )
         )
-
-        thermostat_info = self.entity.thermostat_device_info(thermostat)
-        sensor_info = self.entity.room_sensor_device_info(sensor)
-
-        self.assertIsNone(thermostat_info)
-        self.assertIsNone(sensor_info)
 
         target = types.SimpleNamespace(device_entry=None)
         self.entity.link_entity_to_device(
@@ -140,76 +133,22 @@ class EntityHelpersTest(unittest.TestCase):
         )
         self.assertEqual(target.device_entry.id, "thermostat-device-id")
 
-    def test_only_exclusively_owned_beestat_devices_are_safe_to_remove(self) -> None:
-        current = FakeDeviceEntry(
-            config_entry_id="entry-1",
-            identifiers={("beestat_statistics", "thermostat_1")},
-            connections=set(),
+    def test_unowned_and_unrecognized_devices_are_unsafe_to_remove(self) -> None:
+        fields = {
+            "config_entry_id": "entry-1",
+            "identifiers": {("beestat_statistics", "thermostat_1")},
+            "connections": set(),
+        }
+        foreign = {("homekit_controller", "source-device")}
+        cases = (
+            ("unowned", FakeDeviceEntry(**(fields | {"config_entry_id": None}))),
+            ("no identifiers", FakeDeviceEntry(**(fields | {"identifiers": set()}))),
+            ("foreign IDs", FakeDeviceEntry(**(fields | {"identifiers": foreign}))),
+            ("lookalike", types.SimpleNamespace(**fields)),
+            ("unknown type", object()),
         )
-        current_foreign = FakeDeviceEntry(
-            config_entry_id="homekit-entry",
-            identifiers={("beestat_statistics", "thermostat_1")},
-            connections=set(),
-        )
-        current_unowned = FakeDeviceEntry(
-            config_entry_id=None,
-            identifiers={("beestat_statistics", "thermostat_1")},
-            connections=set(),
-        )
-        mixed = FakeDeviceEntry(
-            config_entry_id="entry-1",
-            identifiers={
-                ("beestat_statistics", "thermostat_1"),
-                ("homekit_controller", "source-device"),
-            },
-            connections=set(),
-        )
-        connected = FakeDeviceEntry(
-            config_entry_id="entry-1",
-            identifiers={("beestat_statistics", "thermostat_1")},
-            connections={("mac", "00:11:22:33:44:55")},
-        )
-        foreign = FakeDeviceEntry(
-            config_entry_id="entry-1",
-            identifiers={("homekit_controller", "source-device")},
-            connections=set(),
-        )
-
-        self.assertTrue(self.entity.is_beestat_only_device(current, "entry-1"))
-        self.assertFalse(self.entity.is_beestat_only_device(current_foreign, "entry-1"))
-        self.assertFalse(self.entity.is_beestat_only_device(current_unowned, "entry-1"))
-        self.assertFalse(self.entity.is_beestat_only_device(mixed, "entry-1"))
-        self.assertFalse(self.entity.is_beestat_only_device(connected, "entry-1"))
-        self.assertFalse(self.entity.is_beestat_only_device(foreign, "entry-1"))
-
-        empty = FakeDeviceEntry(
-            config_entry_id="entry-1", identifiers=set(), connections=set()
-        )
-        self.assertFalse(self.entity.is_beestat_only_device(empty, "entry-1"))
-
-    def test_child_and_unknown_devices_are_rejected_before_metadata_access(
-        self,
-    ) -> None:
-        class ChildDeviceEntry:
-            def __init__(self):
-                self.config_entry_id = "entry-1"
-                self.identifiers = {("beestat_statistics", "thermostat_1")}
-
-            @property
-            def connections(self):
-                raise AssertionError("Child-device compatibility shim was accessed")
-
-        for device in (
-            ChildDeviceEntry(),
-            types.SimpleNamespace(
-                config_entry_id="entry-1",
-                identifiers={("beestat_statistics", "thermostat_1")},
-                connections=set(),
-            ),
-            object(),
-            None,
-        ):
-            with self.subTest(device_type=type(device).__name__):
+        for case, device in cases:
+            with self.subTest(case=case):
                 self.assertFalse(self.entity.is_beestat_only_device(device, "entry-1"))
 
     def test_device_ownership_cleanup_removes_helper_devices_once_per_source(

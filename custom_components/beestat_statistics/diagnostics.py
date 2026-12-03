@@ -9,7 +9,9 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 
-from .config_model import filter_boundary_status
+from .config_model import ConfiguredThermostat, filter_boundary_status
+from .config_payload import saved_override_collection
+from .config_rows import isoformat_or_none
 from .const import (
     CONF_ACCOUNT_FINGERPRINT,
     CONF_API_BASE,
@@ -124,7 +126,7 @@ def _coordinator_diagnostics(
     for name in _COORDINATOR_FIELDS:
         value = getattr(coordinator, name)
         if name in _ISO_FIELDS:
-            value = _isoformat(value)
+            value = isoformat_or_none(value)
         elif name in _TEXT_FIELDS:
             value = _redacted_text(value, redaction_values)
         elif name == "last_import_skipped_window_examples":
@@ -153,12 +155,14 @@ async def async_get_config_entry_diagnostics(
         "entry": _entry_diagnostics(entry),
         "coordinator": _coordinator_diagnostics(runtime, redaction_values),
         "beestat_data": {
-            "fetched_at": _isoformat(data.fetched_at) if data else None,
-            "sync_success_at": _isoformat(data.sync_success_at) if data else None,
-            "metadata_sync_success_at": _isoformat(data.metadata_sync_success_at)
+            "fetched_at": isoformat_or_none(data.fetched_at) if data else None,
+            "sync_success_at": isoformat_or_none(data.sync_success_at)
             if data
             else None,
-            "summary_row_count": data.summary_row_count if data else None,
+            "metadata_sync_success_at": isoformat_or_none(data.metadata_sync_success_at)
+            if data
+            else None,
+            "summary_row_count": len(data.summary_rows) if data else None,
             "thermostat_row_count": len(data.thermostat_rows) if data else None,
             "thermostat_settings_count": (
                 len(data.thermostat_settings) if data else None
@@ -229,15 +233,7 @@ def _override_summary(
 ) -> dict[str, str | int]:
     """Return the owner and row count for one saved override collection."""
 
-    if key in entry.options:
-        source = "options"
-        value = entry.options[key]
-    elif key in entry.data:
-        source = "data"
-        value = entry.data[key]
-    else:
-        source = "automatic"
-        value = ()
+    source, value = saved_override_collection(entry.data, entry.options, key)
     count = (
         sum(1 for item in value if isinstance(item, Mapping))
         if isinstance(value, list | tuple)
@@ -265,24 +261,20 @@ def _thermostat_diagnostics(data: BeestatRuntimeData) -> list[dict[str, Any]]:
         summary = data.thermostats.get(thermostat.thermostat_id)
         if summary is None:
             continue
-        diagnostics.append(_thermostat_summary_diagnostics(data, summary))
+        diagnostics.append(_thermostat_summary_diagnostics(data, thermostat, summary))
     return diagnostics
 
 
 def _thermostat_summary_diagnostics(
     data: BeestatRuntimeData,
+    thermostat: ConfiguredThermostat,
     summary: ThermostatRuntimeSummary,
 ) -> dict[str, Any]:
-    metadata = data.thermostat_metadata.get(summary.thermostat_id)
-    thermostat = next(
-        item
-        for item in data.config.thermostats
-        if item.thermostat_id == summary.thermostat_id
-    )
+    metadata = data.thermostat_metadata.get(thermostat.thermostat_id)
     observation = summary.filter_runtime_observation
     rate = summary.recent_runtime_rate
     return {
-        "thermostat_id": summary.thermostat_id,
+        "thermostat_id": thermostat.thermostat_id,
         "latest_date": str(summary.latest_date) if summary.latest_date else None,
         "lag_days": summary.lag_days,
         "filter_runtime_hours": summary.filter_runtime_hours,
@@ -302,7 +294,7 @@ def _thermostat_summary_diagnostics(
         "next_scheduled_profile": (
             metadata.next_scheduled_climate_name if metadata else None
         ),
-        "next_scheduled_at": _isoformat(
+        "next_scheduled_at": isoformat_or_none(
             metadata.next_scheduled_at if metadata else None
         ),
         "current_profile_sensor_count": (
@@ -335,7 +327,3 @@ def _redacted_text(value: str | None, redaction_values: tuple[str, ...]) -> str 
     for text in redaction_values:
         redacted = redacted.replace(text, "REDACTED")
     return redacted
-
-
-def _isoformat(value: Any) -> str | None:
-    return value.isoformat() if value else None

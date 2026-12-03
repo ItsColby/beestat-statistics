@@ -539,15 +539,9 @@ class BeestatClient:
 
         return await self._async_read_points(
             "runtime_sensor",
-            {
-                "attributes": {
-                    "sensor_id": sensor_id,
-                    "timestamp": {
-                        "operator": "between",
-                        "value": [start, end],
-                    },
-                }
-            },
+            {"sensor_id": sensor_id},
+            start,
+            end,
             raw_response=raw_response,
             max_response_bytes=max_response_bytes,
         )
@@ -586,15 +580,9 @@ class BeestatClient:
 
         return await self._async_read_points(
             "runtime_thermostat",
-            {
-                "attributes": {
-                    "thermostat_id": thermostat_id,
-                    "timestamp": {
-                        "operator": "between",
-                        "value": [start, end],
-                    },
-                }
-            },
+            {"thermostat_id": thermostat_id},
+            start,
+            end,
             raw_response=raw_response,
             max_response_bytes=max_response_bytes,
         )
@@ -602,11 +590,19 @@ class BeestatClient:
     async def _async_read_points(
         self,
         resource: str,
-        arguments: dict[str, Any],
+        resource_filter: dict[str, int],
+        start: str,
+        end: str,
         *,
         raw_response: bool,
         max_response_bytes: int | None,
     ) -> list[dict[str, Any]] | BeestatRawResponse:
+        arguments = {
+            "attributes": {
+                **resource_filter,
+                "timestamp": {"operator": "between", "value": [start, end]},
+            }
+        }
         if not raw_response:
             return _normalize_rows(
                 await self._async_call_raw(

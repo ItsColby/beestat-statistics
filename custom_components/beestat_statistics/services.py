@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -71,7 +70,6 @@ from .hourly_history_service import (
     STAGE_HISTORY_SCHEMA,
 )
 from .import_support import UnknownThermostatError
-from .importer import BeestatStatisticsImporter
 from .raw_points import parse_raw_point_request
 from .runtime import (
     BeestatStatisticsRuntime,
@@ -228,27 +226,26 @@ def async_register_services(hass: HomeAssistant) -> None:
     )
 
 
-def _first_runtime(hass: HomeAssistant) -> BeestatStatisticsRuntime | None:
+def _first_runtime(hass: HomeAssistant) -> BeestatStatisticsRuntime:
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.state is not ConfigEntryState.LOADED:
             continue
         runtime: BeestatStatisticsRuntime | None = getattr(entry, "runtime_data", None)
         if runtime is not None:
             return runtime
-    return None
-
-
-def _has_data(runtime: BeestatStatisticsRuntime) -> bool:
-    return runtime.coordinator.data is not None
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="no_loaded_entry",
+    )
 
 
 def _loaded_entry(
     hass: HomeAssistant,
     entry_id: str,
     *,
-    ready: Callable[[BeestatStatisticsRuntime], bool],
+    require_data: bool = False,
 ) -> tuple[ConfigEntry, BeestatStatisticsRuntime]:
-    """Return a loaded entry and its runtime once ready accepts the runtime."""
+    """Return a loaded Beestat entry, optionally requiring coordinator data."""
 
     entry = hass.config_entries.async_get_entry(entry_id)
     if (
@@ -256,7 +253,7 @@ def _loaded_entry(
         or entry.domain != DOMAIN
         or entry.state is not ConfigEntryState.LOADED
         or (runtime := getattr(entry, "runtime_data", None)) is None
-        or not ready(runtime)
+        or (require_data and runtime.coordinator.data is None)
     ):
         raise ServiceValidationError(
             translation_domain=DOMAIN,
@@ -269,11 +266,6 @@ async def _async_handle_import_service(hass: HomeAssistant, call: ServiceCall) -
     """Import Beestat statistics on demand."""
 
     runtime = _first_runtime(hass)
-    if runtime is None:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="no_loaded_entry",
-        )
     with beestat_error_boundary(
         runtime.coordinator,
         "Beestat statistics import service failure",
@@ -292,17 +284,17 @@ async def _async_handle_get_configuration(
     """Return the effective configuration for one loaded entry."""
 
     entry, runtime = _loaded_entry(
-        hass, call.data[ATTR_CONFIG_ENTRY_ID], ready=_has_data
+        hass, call.data[ATTR_CONFIG_ENTRY_ID], require_data=True
     )
     data = runtime.coordinator.data
     return configuration_response(
         entry_id=entry.entry_id,
         entry_data=entry.data,
         entry_options=entry.options,
-        config=runtime.coordinator.data.config,
+        config=data.config,
         point_lookback_days=entry_point_lookback_days(entry),
         scan_interval_seconds=entry_scan_interval_seconds(entry),
-        thermostat_rows=runtime.coordinator.data.thermostat_rows,
+        thermostat_rows=data.thermostat_rows,
         thermostat_settings=data.thermostat_settings,
         runtime_quality={
             thermostat.thermostat_id: filter_forecast_quality_attributes(
@@ -323,17 +315,11 @@ async def _async_handle_get_configuration(
     )
 
 
-def _loaded_hourly_importer(
-    hass: HomeAssistant, entry_id: str
-) -> tuple[ConfigEntry, BeestatStatisticsImporter]:
-    entry, runtime = _loaded_entry(hass, entry_id, ready=lambda _runtime: True)
-    return entry, runtime.importer
-
-
 async def _async_handle_hourly_service(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
-    entry, importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    importer = runtime.importer
     try:
         return await importer.async_get_hourly_history(dict(call.data))
     except BeestatAuthError:
@@ -367,7 +353,8 @@ async def _async_handle_history_service(
 ) -> ServiceResponse:
     """Keep evidence admission and history effects behind an active admin."""
     await _admin_required(hass, call, "hourly_history_admin_required")
-    _entry, importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    _entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    importer = runtime.importer
     try:
         request = dict(call.data)
         if call.service == SERVICE_STAGE_HOURLY_SOURCE:
@@ -398,7 +385,8 @@ async def _async_handle_raw_points_service(
     """Export only a bounded fixed resource read for an active admin caller."""
 
     await _admin_required(hass, call, "raw_points_admin_required")
-    _entry, importer = _loaded_hourly_importer(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    _entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    importer = runtime.importer
     try:
         request = parse_raw_point_request(
             call.data["resource"],
@@ -424,11 +412,6 @@ async def _async_handle_rebuild_service(hass: HomeAssistant, call: ServiceCall) 
     """Rebuild Beestat statistics on demand."""
 
     runtime = _first_runtime(hass)
-    if runtime is None:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="no_loaded_entry",
-        )
     start_date = call.data.get(ATTR_START_DATE)
     end_date = call.data.get(ATTR_END_DATE)
     if start_date is not None and end_date is not None and start_date > end_date:
@@ -571,7 +554,7 @@ async def _async_handle_record_filter_change(
 def _loaded_filter_coordinator(
     hass: HomeAssistant, entry_id: str, thermostat_id: int
 ) -> BeestatRuntimeDataCoordinator:
-    _entry, runtime = _loaded_entry(hass, entry_id, ready=_has_data)
+    _entry, runtime = _loaded_entry(hass, entry_id, require_data=True)
     if not any(
         item.thermostat_id == thermostat_id
         for item in runtime.coordinator.data.config.thermostats

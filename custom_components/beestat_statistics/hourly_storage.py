@@ -251,7 +251,6 @@ class HourlyStore:
         directory = root / kind
         if kind not in _OBJECT_KINDS:
             raise HourlyStorageError("hourly_object_identity_invalid")
-        # Never follow an injected link/junction outside this owned namespace.
         for part in (root, directory):
             if part.is_symlink() or part.is_junction():
                 raise HourlyStorageError("hourly_object_path_invalid")
@@ -291,7 +290,6 @@ class HourlyStore:
             self._sync_directory(directory)
         for kind in sorted(_COLLECTED_KINDS):
             directory = root / kind
-            # Never follow an injected link/junction outside this owned namespace.
             for part in (root, directory):
                 if part.is_symlink() or part.is_junction():
                     raise HourlyStorageError("hourly_object_path_invalid")
@@ -321,7 +319,6 @@ class HourlyStore:
             try:
                 outcome = self._reclaim(path, keep, retained_prefix, stale)
             except OSError as err:
-                # One locked or unreadable file must not stop the rest of the sweep.
                 failure = failure or err
                 continue
             removed += outcome is True

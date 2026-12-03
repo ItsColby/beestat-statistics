@@ -66,12 +66,8 @@ def _time(value: str | datetime) -> datetime:
     return instant
 
 
-def _iso(value: datetime) -> str:
-    return _time(value).isoformat()
-
-
-def _row(row: HourlyStatisticRow | None) -> dict[str, Any] | None:
-    return None if row is None else {**asdict(row), "start": _iso(row.start)}
+def _row(row: HourlyStatisticRow) -> dict[str, Any]:
+    return {**asdict(row), "start": _time(row.start).isoformat()}
 
 
 def _native(row: dict[str, Any]) -> HourlyStatisticRow:
@@ -86,19 +82,13 @@ def _metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:
     )
 
 
-def _resource(value: dict[str, Any]) -> tuple[Any, ...]:
-    return value.get("thermostat_id"), value.get("sensor_id"), value.get("quantity")
-
-
-def _validate_resource(
-    value: Any, *, allow_unmapped_sensor: bool = False
-) -> tuple[int | None, int | None, str]:
+def _validate_resource(value: Any) -> tuple[int | None, int | None, str]:
     if not isinstance(value, dict):
         raise TypeError("Invalid source resource")
-    thermostat_id, sensor_id, quantity = _resource(value)
-    unmapped_sensor = (
-        allow_unmapped_sensor and thermostat_id is None and sensor_id is not None
-    )
+    thermostat_id = value.get("thermostat_id")
+    sensor_id = value.get("sensor_id")
+    quantity = value.get("quantity")
+    unmapped_sensor = thermostat_id is None and sensor_id is not None
     if (
         (not unmapped_sensor and (type(thermostat_id) is not int or thermostat_id <= 0))
         or (sensor_id is not None and (type(sensor_id) is not int or sensor_id <= 0))
@@ -116,7 +106,7 @@ def _partition_resources(
     current: dict[tuple[int | None, int | None, str], str] = {}
     parents: dict[int, int | None] = {}
     for base, value in identity["resources"].items():
-        resource = _validate_resource(value, allow_unmapped_sensor=True)
+        resource = _validate_resource(value)
         thermostat_id, sensor_id, _quantity = resource
         if (
             not isinstance(base, str)

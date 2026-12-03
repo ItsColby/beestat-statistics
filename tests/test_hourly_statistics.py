@@ -77,6 +77,26 @@ class HourlyStatisticsTest(unittest.TestCase):
             for index in range(count)
         ]
 
+    def _rows_with_source_defect(self, boundary, *, off_grid):
+        stamp = (boundary + timedelta(minutes=1 if off_grid else 0)).isoformat()
+        thermostat_rows = self.thermostat_rows(count=24)
+        sensor_rows = self.sensor_rows(count=24)
+        thermostat_rows.append(
+            {
+                **thermostat_rows[0],
+                "timestamp": stamp,
+                "thermostat_id": 1 if off_grid else 2,
+            }
+        )
+        sensor_rows.append(
+            {
+                **sensor_rows[0],
+                "timestamp": stamp,
+                "sensor_id": 10 if off_grid else 11,
+            }
+        )
+        return thermostat_rows, sensor_rows
+
     def build(self, thermostat_rows=None, sensor_rows=None, **options):
         arguments = {
             "start": self.start,
@@ -302,22 +322,8 @@ class HourlyStatisticsTest(unittest.TestCase):
         }
         for off_grid in (False, True):
             with self.subTest(off_grid=off_grid):
-                stamp = self.start + timedelta(minutes=1 if off_grid else 0)
-                thermostat_rows = self.thermostat_rows(count=24)
-                sensor_rows = self.sensor_rows(count=24)
-                thermostat_rows.append(
-                    {
-                        **thermostat_rows[0],
-                        "timestamp": stamp.isoformat(),
-                        "thermostat_id": 1 if off_grid else 2,
-                    }
-                )
-                sensor_rows.append(
-                    {
-                        **sensor_rows[0],
-                        "timestamp": stamp.isoformat(),
-                        "sensor_id": 10 if off_grid else 11,
-                    }
+                thermostat_rows, sensor_rows = self._rows_with_source_defect(
+                    self.start, off_grid=off_grid
                 )
                 series = self.build(
                     thermostat_rows=thermostat_rows,
@@ -403,22 +409,8 @@ class HourlyStatisticsTest(unittest.TestCase):
         stop = self.end + timedelta(hours=1)
         for off_grid in (False, True):
             with self.subTest(off_grid=off_grid):
-                stamp = self.end + timedelta(minutes=1 if off_grid else 0)
-                thermostat_rows = self.thermostat_rows(count=24)
-                sensor_rows = self.sensor_rows(count=24)
-                thermostat_rows.append(
-                    {
-                        **thermostat_rows[0],
-                        "timestamp": stamp.isoformat(),
-                        "thermostat_id": 1 if off_grid else 2,
-                    }
-                )
-                sensor_rows.append(
-                    {
-                        **sensor_rows[0],
-                        "timestamp": stamp.isoformat(),
-                        "sensor_id": 10 if off_grid else 11,
-                    }
+                thermostat_rows, sensor_rows = self._rows_with_source_defect(
+                    self.end, off_grid=off_grid
                 )
                 series = self.build(
                     thermostat_rows=thermostat_rows,
@@ -634,18 +626,17 @@ class HourlyStatisticsTest(unittest.TestCase):
 
     def test_current_hour_and_provider_tail_are_provisional(self):
         cases = (
-            {"evaluated_at": self.end - timedelta(seconds=1)},
-            {"source_end_by_thermostat": {1: self.end - timedelta(minutes=10)}},
-            {"source_end_by_thermostat": {}},
+            ({"evaluated_at": self.end - timedelta(seconds=1)}, None),
+            ({"source_end_by_thermostat": {1: self.end - timedelta(minutes=10)}}, None),
+            ({"source_end_by_thermostat": {}}, "source_horizon_unavailable"),
         )
-        for options in cases:
+        for options, blocked_reason in cases:
             with self.subTest(options=options):
                 item = self.item(self.build(**options), "room_a_temperature")
+                self.assertEqual(item.blocked_reason, blocked_reason)
                 self.assertEqual(item.hours[0].reason, "provisional")
                 self.assertEqual(item.hours[0].valid_slots, 12)
                 self.assertIsNone(item.hours[0].values)
-        item = self.item(self.build(source_end_by_thermostat={}), "room_a_temperature")
-        self.assertEqual(item.blocked_reason, "source_horizon_unavailable")
 
     def test_voc_uses_ppb_samples_and_requires_complete_valid_hours(self):
         item = self.item(self.build(), "room_a_voc_concentration")

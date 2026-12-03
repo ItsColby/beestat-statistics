@@ -103,7 +103,6 @@ def test_native_identity_is_required_for_mixed_probe_mapping(hass, thermostat_pa
     pair = thermostat_pair
     config = {"thermostats": [pair.row]}
     registry = er.async_get(hass)
-    # The previous registry-device-ID-only guard rejects this physical device.
     assert (
         configured_mapping_device_conflicts(config, registry)[0].reason
         == "cross_device"
@@ -383,7 +382,6 @@ async def test_identity_drift_rebuilds_both_sources_and_recovers(
     initial = rebuild()
     assert initial.thermostats[0].device_id == pair.homekit_device.id
     assert mapped_source(initial).temperature_entity_id == pair.temperature.entity_id
-    # Cloud availability never changes the explicit source to the display value.
     hass.states.async_set(
         pair.temperature.entity_id, "unavailable", {"unit_of_measurement": "°F"}
     )

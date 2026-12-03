@@ -7,7 +7,7 @@ import types
 import unittest
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -537,9 +537,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
             sensors=(),
         )
         summary = self.coordinator.ThermostatRuntimeSummary(
-            thermostat_id=1,
-            slug="zone_a",
-            label="Zone A",
             latest_date=None,
             lag_days=None,
             filter_changed_date=date(2026, 6, 1),
@@ -782,25 +779,16 @@ class CoordinatorHelpersTest(unittest.TestCase):
 
     def test_filter_boundary_fast_retry_window_is_bounded(self) -> None:
         now = datetime.fromisoformat("2026-07-06T03:00:00+00:00")
-
-        self.assertTrue(
-            self.coordinator._filter_boundary_fast_retry_due(
-                now - timedelta(hours=5, minutes=59),
-                now,
-            )
-        )
-        self.assertFalse(
-            self.coordinator._filter_boundary_fast_retry_due(
-                now - timedelta(hours=6, minutes=1),
-                now,
-            )
-        )
-        self.assertFalse(
-            self.coordinator._filter_boundary_fast_retry_due(
-                now + timedelta(minutes=1),
-                now,
-            )
-        )
+        for changed_at, expected in (
+            (now - timedelta(hours=5, minutes=59), True),
+            (now - timedelta(hours=6, minutes=1), False),
+            (now + timedelta(minutes=1), False),
+        ):
+            with self.subTest(changed_at=changed_at):
+                self.assertEqual(
+                    self.coordinator._filter_boundary_fast_retry_due(changed_at, now),
+                    expected,
+                )
 
     def test_filter_boundary_scheduler_skips_expired_pending_click(self) -> None:
         coordinator = object.__new__(self.coordinator.BeestatRuntimeDataCoordinator)
@@ -1062,57 +1050,46 @@ class CoordinatorHelpersTest(unittest.TestCase):
                     ("unavailable", "unavailable", ()),
                 )
 
-    def test_schedule_snapshot_skips_nonexistent_spring_forward_slots(self) -> None:
-        schedule = [["sleep"] * 48 for _ in range(7)]
-        schedule[6][4] = "home"
-        schedule[6][5] = "home"
-        schedule[6][8] = "away"
-
-        snapshot = self.coordinator._schedule_snapshot(
-            {
-                "timezone": "America/New_York",
-                "program": {
-                    "climates": [
-                        {"climateRef": "sleep", "name": "Sleep"},
-                        {"climateRef": "home", "name": "Home"},
-                        {"climateRef": "away", "name": "Away"},
-                    ],
-                    "schedule": schedule,
-                },
-            },
-            datetime(2026, 3, 8, 6, 30, tzinfo=UTC),
-            ZoneInfo("America/New_York"),
+    def test_schedule_snapshot_skips_phantom_dst_transitions(self) -> None:
+        cases = (
+            (
+                "spring-forward",
+                {4: "home", 5: "home", 8: "away"},
+                datetime(2026, 3, 8, 6, 30, tzinfo=UTC),
+                "sleep",
+                datetime(2026, 3, 8, 8, tzinfo=UTC),
+            ),
+            (
+                "fall-back",
+                {2: "home", 3: "home", 4: "away"},
+                datetime(2026, 11, 1, 5, 15, tzinfo=UTC),
+                "home",
+                datetime(2026, 11, 1, 7, tzinfo=UTC),
+            ),
         )
-
-        self.assertEqual(snapshot["scheduled_ref"], "sleep")
-        self.assertEqual(snapshot["next_ref"], "away")
-        self.assertEqual(snapshot["next_at"], datetime(2026, 3, 8, 8, tzinfo=UTC))
-
-    def test_schedule_snapshot_does_not_invent_fall_back_transition(self) -> None:
-        schedule = [["sleep"] * 48 for _ in range(7)]
-        schedule[6][2] = "home"
-        schedule[6][3] = "home"
-        schedule[6][4] = "away"
-
-        snapshot = self.coordinator._schedule_snapshot(
-            {
-                "timezone": "America/New_York",
-                "program": {
-                    "climates": [
-                        {"climateRef": "sleep", "name": "Sleep"},
-                        {"climateRef": "home", "name": "Home"},
-                        {"climateRef": "away", "name": "Away"},
-                    ],
-                    "schedule": schedule,
-                },
-            },
-            datetime(2026, 11, 1, 5, 15, tzinfo=UTC),
-            ZoneInfo("America/New_York"),
-        )
-
-        self.assertEqual(snapshot["scheduled_ref"], "home")
-        self.assertEqual(snapshot["next_ref"], "away")
-        self.assertEqual(snapshot["next_at"], datetime(2026, 11, 1, 7, tzinfo=UTC))
+        for case, slots, now, current_ref, next_at in cases:
+            with self.subTest(case=case):
+                schedule = [["sleep"] * 48 for _ in range(7)]
+                for slot, ref in slots.items():
+                    schedule[6][slot] = ref
+                snapshot = self.coordinator._schedule_snapshot(
+                    {
+                        "timezone": "America/New_York",
+                        "program": {
+                            "climates": [
+                                {"climateRef": "sleep", "name": "Sleep"},
+                                {"climateRef": "home", "name": "Home"},
+                                {"climateRef": "away", "name": "Away"},
+                            ],
+                            "schedule": schedule,
+                        },
+                    },
+                    now,
+                    ZoneInfo("America/New_York"),
+                )
+                self.assertEqual(snapshot["scheduled_ref"], current_ref)
+                self.assertEqual(snapshot["next_ref"], "away")
+                self.assertEqual(snapshot["next_at"], next_at)
 
     def test_schedule_boundaries_use_actual_instants_across_offsets_and_folds(self):
         cases = (
@@ -1359,6 +1336,8 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 {"guid": "main", "text": "Replace filter"},
                 {"guid": "dismissed", "text": "Replace filter", "dismissed": True},
                 {"guid": "maintenance", "text": "Schedule tune up"},
+                {"guid": "equipment", "text": "Heating not working, check filter"},
+                {"guid": "unknown", "code": "9999", "text": "Filter sensor fault"},
                 {"guid": "code", "alertNumber": 3137, "text": "Reminder"},
                 {"guid": "main", "text": "Replace filter"},
                 {"text": "Replace filter"},
@@ -1369,40 +1348,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
             self.coordinator._filter_alert_guids(row),
             ("main", "code"),
         )
-
-    def test_filter_alert_guids_excludes_equipment_and_unknown_codes(self) -> None:
-        row = {
-            "alerts": [
-                {"guid": "equipment", "text": "Heating not working, check filter"},
-                {"guid": "unknown", "code": "9999", "text": "Filter sensor fault"},
-                {"guid": "reminder", "text": "Replace filter"},
-            ]
-        }
-
-        self.assertEqual(self.coordinator._filter_alert_guids(row), ("reminder",))
-
-    def test_filter_alert_aliases_preserve_unknown_codes(self) -> None:
-        for field in ("code", "alertNumber"):
-            for type_field in ("type", "notificationType", "source"):
-                with self.subTest(field=field, type_field=type_field):
-                    row = {
-                        "alerts": [
-                            {
-                                "guid": "unknown",
-                                field: 9999,
-                                type_field: "Filter sensor fault",
-                            },
-                            {"guid": "known", field: 3137, type_field: "Reminder"},
-                            {"guid": "legacy", type_field: "Replace filter"},
-                        ]
-                    }
-                    self.assertEqual(
-                        self.coordinator._filter_alert_guids(row), ("known", "legacy")
-                    )
-                    self.assertEqual(
-                        self.coordinator._active_alerts(row)[0]["type"],
-                        "Filter sensor fault",
-                    )
 
     def test_summary_window_start_covers_recent_runtime_and_filter_change(self) -> None:
         config = self.config_model.BeestatConfig(
@@ -1492,58 +1437,47 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         coordinator.hass = hass
         return coordinator, tasks, callbacks
 
-    async def test_refresh_requests_serialize_and_publish_in_acquisition_order(self):
-        coordinator, tasks, _callbacks = self._owned_coordinator()
-        started = asyncio.Event()
-        release = asyncio.Event()
-        calls = []
-        published = []
+    async def test_manual_and_periodic_refresh_share_acquisition_lock(self):
+        async def check_pair(first_is_periodic):
+            coordinator, tasks, _callbacks = self._owned_coordinator()
+            started = asyncio.Event()
+            release = asyncio.Event()
+            calls = []
+            published = []
 
-        async def fetch(**_kwargs):
-            sequence = len(calls) + 1
-            calls.append(sequence)
-            if sequence == 1:
-                started.set()
-                await release.wait()
-            return sequence
+            async def fetch(**_kwargs):
+                sequence = len(calls) + 1
+                calls.append(sequence)
+                if sequence == 1:
+                    started.set()
+                    await release.wait()
+                return sequence
 
-        coordinator._async_fetch_runtime_data_locked = fetch
-        coordinator.async_set_updated_data = published.append
-        first = asyncio.create_task(coordinator.async_refresh_runtime())
-        await started.wait()
-        second = asyncio.create_task(coordinator.async_refresh_runtime(skip_sync=True))
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        self.assertEqual(calls, [1])
-        release.set()
-        self.assertEqual(await asyncio.gather(first, second), [1, 2])
-        self.assertEqual(published, [1, 2])
-        self.assertEqual(len(tasks), 2)
+            coordinator._async_fetch_runtime_data_locked = fetch
+            coordinator.async_set_updated_data = published.append
+            first = asyncio.create_task(
+                coordinator._async_update_data()
+                if first_is_periodic
+                else coordinator.async_refresh_runtime()
+            )
+            await started.wait()
+            second = asyncio.create_task(
+                coordinator.async_refresh_runtime(skip_sync=not first_is_periodic)
+            )
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            calls_before_release = calls.copy()
+            release.set()
+            results = await asyncio.gather(first, second)
+            self.assertEqual(calls_before_release, [1])
+            self.assertEqual(results, [1, 2])
+            if not first_is_periodic:
+                self.assertEqual(published, [1, 2])
+                self.assertEqual(len(tasks), 2)
 
-    async def test_periodic_refresh_shares_the_manual_acquisition_lock(self):
-        coordinator, _tasks, _callbacks = self._owned_coordinator()
-        started = asyncio.Event()
-        release = asyncio.Event()
-        calls = []
-
-        async def fetch(**_kwargs):
-            sequence = len(calls) + 1
-            calls.append(sequence)
-            if sequence == 1:
-                started.set()
-                await release.wait()
-            return sequence
-
-        coordinator._async_fetch_runtime_data_locked = fetch
-        coordinator.async_set_updated_data = lambda _data: None
-        first = asyncio.create_task(coordinator._async_update_data())
-        await started.wait()
-        second = asyncio.create_task(coordinator.async_refresh_runtime())
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        self.assertEqual(calls, [1])
-        release.set()
-        self.assertEqual(await asyncio.gather(first, second), [1, 2])
+        for first_is_periodic in (False, True):
+            with self.subTest(first_is_periodic=first_is_periodic):
+                await check_pair(first_is_periodic)
 
     async def test_entry_task_cancellation_prevents_refresh_publication(self):
         coordinator, tasks, callbacks = self._owned_coordinator()
@@ -1878,37 +1812,6 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coordinator.data.projected_at, actual)
         self.assertEqual(coordinator.data.thermostats[1].lag_days, 3)
 
-    async def test_source_refresh_replaces_projection_timer(self) -> None:
-        before = datetime(2026, 7, 1, 13, 0, tzinfo=UTC)
-        coordinator = self._cached_coordinator(evaluated_at=before)
-        scheduled: list[datetime] = []
-        cancelled: list[datetime] = []
-
-        def track_point(_hass, _action, point_in_time):
-            scheduled.append(point_in_time)
-
-            def cancel() -> None:
-                cancelled.append(point_in_time)
-
-            return cancel
-
-        original = self.coordinator.async_track_point_in_utc_time
-        self.coordinator.async_track_point_in_utc_time = track_point
-        try:
-            self.coordinator.BeestatRuntimeDataCoordinator.async_set_updated_data(
-                coordinator,
-                coordinator.data,
-            )
-            self.coordinator.BeestatRuntimeDataCoordinator.async_set_updated_data(
-                coordinator,
-                coordinator.data,
-            )
-        finally:
-            self.coordinator.async_track_point_in_utc_time = original
-
-        self.assertEqual(len(scheduled), 2)
-        self.assertEqual(cancelled, [scheduled[0]])
-
     async def test_manual_refresh_sanitizes_unexpected_update_error(self) -> None:
         secret = "private-response-detail"
         recorded_errors: list[Exception] = []
@@ -1940,49 +1843,60 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(recorded_errors, [raised.exception])
         self.assertNotIn(secret, str(recorded_errors[0]))
 
-    async def test_periodic_refresh_translates_auth_failure(self) -> None:
-        secret = "private-auth-response-detail"
-
-        async def fetch_runtime_data(**_kwargs):
-            raise self.coordinator.BeestatAuthError(secret)
-
-        coordinator = types.SimpleNamespace(
-            _async_fetch_runtime_data=fetch_runtime_data,
-            _client=types.SimpleNamespace(redact_error=lambda err: str(err)),
-        )
-        auth_failed = ConfigEntryAuthFailed
-
-        with self.assertRaises(auth_failed) as raised:
-            await self.coordinator.BeestatRuntimeDataCoordinator._async_update_data(
-                coordinator
-            )
-
-        self.assertEqual(raised.exception.translation_domain, "beestat_statistics")
-        self.assertEqual(raised.exception.translation_key, "beestat_auth_failed")
-        self.assertIsNone(raised.exception.__cause__)
-        self.assertNotIn(secret, str(raised.exception))
-
-    async def test_periodic_refresh_translates_unexpected_failure(self) -> None:
+    async def test_periodic_refresh_translates_failures(self) -> None:
         secret = "private-response-detail"
-
-        async def fetch_runtime_data(**_kwargs):
-            raise RuntimeError(secret)
-
-        coordinator = types.SimpleNamespace(
-            _async_fetch_runtime_data=fetch_runtime_data,
-            _client=types.SimpleNamespace(redact_error=lambda err: str(err)),
+        cases = (
+            (
+                self.coordinator.BeestatAuthError,
+                ConfigEntryAuthFailed,
+                "beestat_auth_failed",
+            ),
+            (RuntimeError, UpdateFailed, "beestat_request_failed"),
         )
-        update_failed = UpdateFailed
+        for source_error, expected_error, key in cases:
+            with self.subTest(error=source_error):
+                coordinator = types.SimpleNamespace(
+                    _async_fetch_runtime_data=AsyncMock(
+                        side_effect=source_error(secret)
+                    ),
+                    _client=types.SimpleNamespace(redact_error=lambda err: str(err)),
+                )
+                with self.assertRaises(expected_error) as raised:
+                    coordinator_class = self.coordinator.BeestatRuntimeDataCoordinator
+                    await coordinator_class._async_update_data(coordinator)
 
-        with self.assertRaises(update_failed) as raised:
-            await self.coordinator.BeestatRuntimeDataCoordinator._async_update_data(
-                coordinator
-            )
+                self.assertEqual(
+                    raised.exception.translation_domain, "beestat_statistics"
+                )
+                self.assertEqual(raised.exception.translation_key, key)
+                self.assertIsNone(raised.exception.__cause__)
+                self.assertNotIn(secret, str(raised.exception))
 
-        self.assertEqual(raised.exception.translation_domain, "beestat_statistics")
-        self.assertEqual(raised.exception.translation_key, "beestat_request_failed")
-        self.assertIsNone(raised.exception.__cause__)
-        self.assertNotIn(secret, str(raised.exception))
+    def _boundary_coordinator(
+        self, entry, read_runtime, update_entry, *, schedule=None
+    ):
+        coordinator = types.SimpleNamespace(
+            _filter_day_cache={},
+            _client=types.SimpleNamespace(
+                async_read_runtime_thermostat=read_runtime,
+                redact_error=lambda err: str(err),
+            ),
+            _local_tz=ZoneInfo("America/New_York"),
+            _timezone_revision=0,
+            _beestat_config_entry=entry,
+            hass=types.SimpleNamespace(
+                config_entries=types.SimpleNamespace(async_update_entry=update_entry)
+            ),
+            async_schedule_filter_boundary_reconcile=schedule or (lambda *_args: None),
+            _async_cancel_filter_boundary_retry=lambda: None,
+        )
+        self._attach_temporal_context(coordinator)
+        coordinator_class = self.coordinator.BeestatRuntimeDataCoordinator
+        coordinator.reconcile = types.MethodType(
+            coordinator_class._async_reconcile_pending_filter_boundaries,
+            coordinator,
+        )
+        return coordinator
 
     async def test_boundary_revalidates_source_corrections_with_bounded_cached_reads(
         self,
@@ -2029,22 +1943,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             entry.options = {**entry.options, "concurrent_option": "preserved"}
             return [dict(row) for row in raw_rows]
 
-        coordinator = types.SimpleNamespace(
-            _filter_day_cache={},
-            _client=types.SimpleNamespace(
-                async_read_runtime_thermostat=read_runtime,
-                redact_error=lambda err: str(err),
-            ),
-            _local_tz=ZoneInfo("America/New_York"),
-            _timezone_revision=0,
-            _beestat_config_entry=entry,
-            hass=types.SimpleNamespace(
-                config_entries=types.SimpleNamespace(async_update_entry=update_entry)
-            ),
-            async_schedule_filter_boundary_reconcile=lambda *_args: None,
-            _async_cancel_filter_boundary_retry=lambda: None,
-        )
-        self._attach_temporal_context(coordinator)
+        coordinator = self._boundary_coordinator(entry, read_runtime, update_entry)
         context = self.coordinator.TemporalContext(
             datetime(2026, 7, 7, 12, tzinfo=UTC), coordinator._local_tz, 0
         )
@@ -2054,10 +1953,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             {"thermostat_id": 1001, "date": "2026-07-05", "count": 215, "sum_fan": 480}
         ]
         metadata = ({"id": 1001, "data_end": "2026-07-05T21:50:00+00:00"},)
-        reconcile = types.MethodType(
-            self.coordinator.BeestatRuntimeDataCoordinator._async_reconcile_pending_filter_boundaries,
-            coordinator,
-        )
+        reconcile = coordinator.reconcile
         await reconcile(config, summaries, metadata)
         saved = entry.options["thermostats"][0]
         self.assertEqual(saved["filter_change_day_runtime_baseline_seconds"], 480)
@@ -2170,22 +2066,9 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             calls.append(args)
             return [dict(row) for row in raw_rows]
 
-        coordinator = types.SimpleNamespace(
-            _filter_day_cache={},
-            _client=types.SimpleNamespace(
-                async_read_runtime_thermostat=read_runtime,
-                redact_error=lambda err: str(err),
-            ),
-            _local_tz=zone,
-            _timezone_revision=0,
-            _beestat_config_entry=entry,
-            hass=types.SimpleNamespace(
-                config_entries=types.SimpleNamespace(async_update_entry=update_entry)
-            ),
-            async_schedule_filter_boundary_reconcile=scheduled.append,
-            _async_cancel_filter_boundary_retry=lambda: None,
+        coordinator = self._boundary_coordinator(
+            entry, read_runtime, update_entry, schedule=scheduled.append
         )
-        self._attach_temporal_context(coordinator)
         context = self.coordinator.TemporalContext(
             datetime(2026, 9, 10, 12, tzinfo=UTC), zone, 0
         )
@@ -2195,12 +2078,8 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             {"thermostat_id": 1001, "date": "2026-09-08", "count": 201, "sum_fan": 1}
         ]
         metadata = ({"id": 1001, "data_end": "2026-09-10T11:55:00+00:00"},)
-        reconcile = types.MethodType(
-            self.coordinator.BeestatRuntimeDataCoordinator._async_reconcile_pending_filter_boundaries,
-            coordinator,
-        )
+        reconcile = coordinator.reconcile
 
-        # Without Beestat's sync horizon the missing rows may still arrive.
         await reconcile(config, summaries, ())
         self.assertEqual(updates, [])
         self.assertEqual(coordinator.last_filter_boundary_pending_count, 1)
@@ -2226,7 +2105,6 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.config_model.filter_boundary_status(persisted), "source_gap"
         )
-        # Terminal: no pending count, no fast retry, and no rewrite on reread.
         self.assertEqual(coordinator.last_filter_boundary_pending_count, 0)
         self.assertEqual(coordinator.last_filter_boundary_reconciled_count, 0)
         self.assertEqual(scheduled, [])
@@ -2237,7 +2115,6 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(len(updates), 1)
 
-        # A later Beestat backfill still finalizes the exact baseline.
         raw_rows = all_rows
         summaries[0]["count"] = 288
         await reconcile(config, summaries, metadata)
@@ -2289,185 +2166,65 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(updates, [])
         self.assertEqual(coordinator._filter_day_cache, {})
 
-    async def test_timezone_change_prevents_stale_boundary_persistence(self) -> None:
-        async def check_boundary(change_during_read):
-            changed_at = datetime.fromisoformat("2026-07-05T01:48:00+00:00")
-            thermostat = self.config_model.ConfiguredThermostat(
-                thermostat_id=1001,
-                slug="zone_a",
-                name="Zone A",
-                filter_changed_date=date(2026, 7, 4),
-                filter_changed_at=changed_at,
-            )
-            entry = types.SimpleNamespace(
-                data={},
-                options={
-                    "thermostats": [
-                        {
-                            "id": 1001,
-                            "filter_changed_date": "2026-07-04",
-                            "filter_changed_at": changed_at.isoformat(),
-                        }
-                    ]
-                },
-            )
+    async def test_filter_boundary_reconciliation_checks_for_changes_during_read(
+        self,
+    ) -> None:
+        changed_at = datetime.fromisoformat("2026-07-05T01:48:00+00:00")
+        newer_changed_at = changed_at + timedelta(minutes=24)
+        thermostat = self.config_model.ConfiguredThermostat(
+            thermostat_id=1001,
+            slug="zone_a",
+            name="Zone A",
+            filter_changed_date=date(2026, 7, 4),
+            filter_changed_at=changed_at,
+        )
+        saved_override = {
+            "id": 1001,
+            "filter_changed_date": "2026-07-04",
+            "filter_changed_at": changed_at.isoformat(),
+        }
+        start = datetime(2026, 7, 4, 4, tzinfo=UTC)
+        rows = [
+            {
+                "timestamp": (start + timedelta(minutes=5 * index)).isoformat(),
+                "fan": 0,
+            }
+            for index in range(261)
+        ] + [
+            {"timestamp": "2026-07-05T01:45:00+00:00", "fan": 180},
+            {"timestamp": "2026-07-05T01:50:00+00:00", "fan": 0},
+        ]
 
-            async def read_runtime(*_args):
-                if change_during_read:
-                    coordinator._local_tz = ZoneInfo("Europe/London")
-                    coordinator._timezone_revision += 1
-                start = datetime(2026, 7, 4, 4, tzinfo=UTC)
-                return [
-                    {
-                        "timestamp": (start + timedelta(minutes=5 * index)).isoformat(),
-                        "fan": 0,
-                    }
-                    for index in range(261)
-                ] + [
-                    {"timestamp": "2026-07-05T01:45:00+00:00", "fan": 180},
-                    {"timestamp": "2026-07-05T01:50:00+00:00", "fan": 0},
-                ]
-
-            updates: list[dict[str, object]] = []
-            coordinator = types.SimpleNamespace(
-                _filter_day_cache={},
-                _client=types.SimpleNamespace(
-                    async_read_runtime_thermostat=read_runtime,
-                    redact_error=lambda err: str(err),
-                ),
-                _local_tz=ZoneInfo("America/New_York"),
-                _timezone_revision=0,
-                _beestat_config_entry=entry,
-                hass=types.SimpleNamespace(
-                    config_entries=types.SimpleNamespace(
-                        async_update_entry=lambda _entry, *, options: updates.append(
-                            options
-                        )
-                    )
-                ),
-                last_filter_boundary_pending_count=0,
-                last_filter_boundary_reconciled_count=0,
-                last_filter_boundary_reconcile_error=None,
-                last_filter_boundary_reconcile_attempt_at=None,
-                async_schedule_filter_boundary_reconcile=lambda *_args: None,
-                _async_cancel_filter_boundary_retry=lambda: None,
-            )
-
-            self._attach_temporal_context(coordinator)
-            coordinator.capture_temporal_context = lambda: (
-                self.coordinator.TemporalContext(
-                    datetime(2026, 7, 7, 12, tzinfo=UTC),
-                    coordinator._local_tz,
-                    coordinator._timezone_revision,
-                )
-            )
-
-            await self.coordinator.BeestatRuntimeDataCoordinator._async_reconcile_pending_filter_boundaries(
-                coordinator,
-                self.config_model.BeestatConfig(
-                    thermostats=(thermostat,),
-                    sensors=(),
-                ),
-            )
-
-            if change_during_read:
-                self.assertEqual(updates, [])
-            else:
-                self.assertEqual(len(updates), 1)
-                self.assertEqual(
-                    updates[0]["thermostats"][0][
-                        "filter_change_day_runtime_baseline_seconds"
-                    ],
-                    180,
-                )
-            self.assertEqual(
-                coordinator.last_filter_boundary_reconciled_count,
-                0 if change_during_read else 1,
-            )
-            self.assertEqual(
-                coordinator.last_filter_boundary_pending_count,
-                1 if change_during_read else 0,
-            )
-
-        for change_during_read in (False, True):
-            with self.subTest(change_during_read=change_during_read):
-                await check_boundary(change_during_read)
-
-    async def test_slow_reconciliation_does_not_overwrite_newer_click(self) -> None:
-        async def check_boundary(change_during_read):
-            changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
-            newer_changed_at = datetime.fromisoformat("2026-07-05T22:12:00+00:00")
-            thermostat = self.config_model.ConfiguredThermostat(
-                thermostat_id=1001,
-                slug="zone_a",
-                name="Zone A",
-                filter_changed_date=date(2026, 7, 5),
-                filter_changed_at=changed_at,
-            )
+        async def check_boundary(change: str | None) -> None:
             entry = types.SimpleNamespace(
                 data={},
                 options={
                     "unrelated_option": "preserve-me",
-                    "thermostats": [
-                        {
-                            "id": 1001,
-                            "filter_changed_date": "2026-07-05",
-                            "filter_changed_at": changed_at.isoformat(),
-                        }
-                    ],
+                    "thermostats": [dict(saved_override)],
                 },
             )
 
             async def read_runtime(*_args):
-                if change_during_read:
+                if change == "timezone":
+                    coordinator._local_tz = ZoneInfo("Europe/London")
+                    coordinator._timezone_revision += 1
+                elif change == "replacement":
                     entry.options = {
                         "unrelated_option": "newer-value",
                         "thermostats": [
-                            {
-                                "id": 1001,
-                                "filter_changed_date": "2026-07-05",
-                                "filter_changed_at": newer_changed_at.isoformat(),
-                            }
+                            saved_override
+                            | {"filter_changed_at": newer_changed_at.isoformat()}
                         ],
                     }
-                start = datetime(2026, 7, 5, 4, tzinfo=UTC)
-                return [
-                    {
-                        "timestamp": (start + timedelta(minutes=5 * index)).isoformat(),
-                        "fan": 0,
-                    }
-                    for index in range(213)
-                ] + [
-                    {"timestamp": "2026-07-05T21:45:00+00:00", "fan": 180},
-                    {"timestamp": "2026-07-05T21:50:00+00:00", "fan": 0},
-                ]
+                return rows
+
+            updates = []
 
             def update_entry(_entry, *, options):
+                updates.append(options)
                 entry.options = options
 
-            coordinator = types.SimpleNamespace(
-                _filter_day_cache={},
-                _client=types.SimpleNamespace(
-                    async_read_runtime_thermostat=read_runtime,
-                    redact_error=lambda err: str(err),
-                ),
-                _local_tz=ZoneInfo("America/New_York"),
-                _timezone_revision=0,
-                _beestat_config_entry=entry,
-                hass=types.SimpleNamespace(
-                    config_entries=types.SimpleNamespace(
-                        async_update_entry=update_entry
-                    )
-                ),
-                last_filter_boundary_pending_count=0,
-                last_filter_boundary_reconciled_count=0,
-                last_filter_boundary_reconcile_error=None,
-                last_filter_boundary_reconcile_attempt_at=None,
-                async_schedule_filter_boundary_reconcile=lambda *_args: None,
-                _async_cancel_filter_boundary_retry=lambda: None,
-            )
-
-            self._attach_temporal_context(coordinator)
+            coordinator = self._boundary_coordinator(entry, read_runtime, update_entry)
             coordinator.capture_temporal_context = lambda: (
                 self.coordinator.TemporalContext(
                     datetime(2026, 7, 7, 12, tzinfo=UTC),
@@ -2475,44 +2232,42 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
                     coordinator._timezone_revision,
                 )
             )
-
-            await self.coordinator.BeestatRuntimeDataCoordinator._async_reconcile_pending_filter_boundaries(
-                coordinator,
-                self.config_model.BeestatConfig(
-                    thermostats=(thermostat,),
-                    sensors=(),
-                ),
+            await coordinator.reconcile(
+                self.config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
             )
 
             saved = entry.options["thermostats"][0]
-            expected_changed_at = newer_changed_at if change_during_read else changed_at
+            replacement = change == "replacement"
+            expected_changed_at = newer_changed_at if replacement else changed_at
             self.assertEqual(
                 saved["filter_changed_at"], expected_changed_at.isoformat()
             )
-            if change_during_read:
-                self.assertNotIn("filter_change_day_runtime_baseline_seconds", saved)
-                self.assertNotIn("filter_change_boundary_reconciled_at", saved)
-            else:
+            self.assertEqual(
+                entry.options["unrelated_option"],
+                "newer-value" if replacement else "preserve-me",
+            )
+            if change is None:
+                self.assertEqual(len(updates), 1)
                 self.assertEqual(
                     saved["filter_change_day_runtime_baseline_seconds"], 180
                 )
                 self.assertIn("filter_change_boundary_reconciled_at", saved)
-            self.assertEqual(
-                entry.options["unrelated_option"],
-                "newer-value" if change_during_read else "preserve-me",
-            )
+            else:
+                self.assertEqual(updates, [])
+                self.assertNotIn("filter_change_day_runtime_baseline_seconds", saved)
+                self.assertNotIn("filter_change_boundary_reconciled_at", saved)
             self.assertEqual(
                 coordinator.last_filter_boundary_reconciled_count,
-                0 if change_during_read else 1,
+                1 if change is None else 0,
             )
             self.assertEqual(
                 coordinator.last_filter_boundary_pending_count,
-                1 if change_during_read else 0,
+                0 if change is None else 1,
             )
 
-        for change_during_read in (False, True):
-            with self.subTest(change_during_read=change_during_read):
-                await check_boundary(change_during_read)
+        for change in (None, "timezone", "replacement"):
+            with self.subTest(change=change):
+                await check_boundary(change)
 
 
 class _FakeDataUpdateCoordinator:

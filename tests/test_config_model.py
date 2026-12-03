@@ -472,27 +472,20 @@ class ConfigModelTest(unittest.TestCase):
         )
 
     def test_thermostat_override_can_set_native_filter_changed_date(self) -> None:
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=({"id": 1001, "name": "Zone A"},),
-            sensor_rows=(),
-            config_data={
-                "thermostats": [
-                    {
-                        "id": 1001,
-                        "filter_changed_date": "2026-07-05",
-                    }
-                ]
-            },
-        )
-
-        self.assertEqual(
-            config.thermostats[0].filter_changed_date.isoformat(),
-            "2026-07-05",
-        )
-        self.assertIsNone(
-            config.thermostats[0].filter_change_day_runtime_baseline_seconds
-        )
+        for override in ({}, {"filter_change_day_runtime_baseline_seconds": -1}):
+            with self.subTest(override=override):
+                row = {"id": 1001, "filter_changed_date": "2026-07-05", **override}
+                config = config_model.build_beestat_config(
+                    FakeHass({}),
+                    thermostat_rows=({"id": 1001, "name": "Zone A"},),
+                    sensor_rows=(),
+                    config_data={"thermostats": [row]},
+                )
+                thermostat = config.thermostats[0]
+                self.assertEqual(
+                    thermostat.filter_changed_date.isoformat(), "2026-07-05"
+                )
+                self.assertIsNone(thermostat.filter_change_day_runtime_baseline_seconds)
 
     def test_thermostat_override_parses_exact_filter_boundary_metadata(self) -> None:
         config = config_model.build_beestat_config(
@@ -530,26 +523,6 @@ class ConfigModelTest(unittest.TestCase):
         self.assertEqual(
             thermostat.filter_change_boundary_source_data_end.isoformat(),
             "2026-07-05T21:50:00+00:00",
-        )
-
-    def test_negative_filter_change_day_runtime_baseline_is_ignored(self) -> None:
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=({"id": 1001, "name": "Zone A"},),
-            sensor_rows=(),
-            config_data={
-                "thermostats": [
-                    {
-                        "id": 1001,
-                        "filter_changed_date": "2026-07-05",
-                        "filter_change_day_runtime_baseline_seconds": -1,
-                    }
-                ]
-            },
-        )
-
-        self.assertIsNone(
-            config.thermostats[0].filter_change_day_runtime_baseline_seconds
         )
 
     def test_thermostat_filter_forecast_options_default_and_override(self) -> None:
@@ -738,67 +711,56 @@ class ConfigModelTest(unittest.TestCase):
             "sensor.room_sensor_a_temperature",
         )
 
-    def test_weak_homekit_thermostat_candidate_does_not_single_fallback(self) -> None:
-        self._install_fake_registries(
-            devices={
-                "thermostat_other_zone": FakeDeviceEntry(
-                    name="Other Zone",
-                    manufacturer="",
-                    identifiers=(("homekit_controller", "other-zone-device"),),
-                ),
-            },
-            entries=[
-                FakeEntityEntry("climate.other_zone", "thermostat_other_zone"),
-                FakeEntityEntry(
-                    "sensor.other_zone_temperature",
-                    "thermostat_other_zone",
-                    original_device_class="temperature",
-                ),
-            ],
-        )
+    def test_homekit_single_thermostat_fallback_requires_ecobee_signal(self) -> None:
+        for name, device_id, identifier, slug, mapped in (
+            (
+                "Other Zone",
+                "thermostat_other_zone",
+                "other-zone-device",
+                "other_zone",
+                False,
+            ),
+            (
+                "Ecobee HomeKit Thermostat",
+                "thermostat_homekit",
+                "thermostat-device",
+                "homekit_thermostat",
+                True,
+            ),
+        ):
+            with self.subTest(name=name):
+                climate_id = f"climate.{slug}"
+                self._install_fake_registries(
+                    devices={
+                        device_id: FakeDeviceEntry(
+                            name=name,
+                            manufacturer="",
+                            identifiers=(("homekit_controller", identifier),),
+                        ),
+                    },
+                    entries=[
+                        FakeEntityEntry(climate_id, device_id),
+                        FakeEntityEntry(
+                            f"sensor.{slug}_temperature",
+                            device_id,
+                            original_device_class="temperature",
+                        ),
+                    ],
+                )
+                config = config_model.build_beestat_config(
+                    FakeHass({}),
+                    thermostat_rows=({"id": 1001, "name": "Zone A"},),
+                    sensor_rows=(),
+                    config_data={},
+                )
 
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=({"id": 1001, "name": "Zone A"},),
-            sensor_rows=(),
-            config_data={},
-        )
-
-        self.assertEqual(config.thermostats[0].name, "Zone A")
-        self.assertIsNone(config.thermostats[0].climate_entity_id)
-        self.assertIsNone(config.thermostats[0].device_id)
-
-    def test_single_fallback_accepts_ecobee_signal_from_device_name(self) -> None:
-        self._install_fake_registries(
-            devices={
-                "thermostat_homekit": FakeDeviceEntry(
-                    name="Ecobee HomeKit Thermostat",
-                    manufacturer="",
-                    identifiers=(("homekit_controller", "thermostat-device"),),
-                ),
-            },
-            entries=[
-                FakeEntityEntry("climate.homekit_thermostat", "thermostat_homekit"),
-                FakeEntityEntry(
-                    "sensor.homekit_thermostat_temperature",
-                    "thermostat_homekit",
-                    original_device_class="temperature",
-                ),
-            ],
-        )
-
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=({"id": 1001, "name": "Zone A"},),
-            sensor_rows=(),
-            config_data={},
-        )
-
-        self.assertEqual(
-            config.thermostats[0].climate_entity_id,
-            "climate.homekit_thermostat",
-        )
-        self.assertEqual(config.thermostats[0].device_id, "thermostat_homekit")
+                thermostat = config.thermostats[0]
+                self.assertEqual(
+                    thermostat.climate_entity_id, climate_id if mapped else None
+                )
+                self.assertEqual(thermostat.device_id, device_id if mapped else None)
+                if not mapped:
+                    self.assertEqual(thermostat.name, "Zone A")
 
     def test_name_matching_prefers_strong_ecobee_signal_over_weak_shape(self) -> None:
         self._install_fake_registries(
@@ -911,9 +873,7 @@ class ConfigModelTest(unittest.TestCase):
         self.assertIsNone(room_sensor.temperature_entity_id)
         self.assertIsNone(room_sensor.device_id)
 
-    def test_multiple_thermostats_do_not_share_single_strong_automatic_match(
-        self,
-    ) -> None:
+    def test_thermostat_device_has_at_most_one_claim(self) -> None:
         self._install_fake_registries(
             devices={
                 "thermostat_zone_a": FakeDeviceEntry(
@@ -931,59 +891,42 @@ class ConfigModelTest(unittest.TestCase):
             ],
         )
 
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=(
-                {"id": 1001, "name": "Unknown One"},
-                {"id": 1002, "name": "Unknown Two"},
+        cases = (
+            ("ambiguous", "Unknown One", "Unknown Two", {}, None),
+            ("named", "Zone A", "Unknown Two", {}, "thermostat_zone_a"),
+            (
+                "explicit",
+                "Explicit Zone",
+                "Zone A",
+                {"thermostats": [{"id": 1001, "climate_entity_id": "climate.zone_a"}]},
+                "thermostat_zone_a",
             ),
-            sensor_rows=(),
-            config_data={},
         )
-
-        self.assertCountEqual(
-            [
-                (item.thermostat_id, item.device_id, item.climate_entity_id)
-                for item in config.thermostats
-            ],
-            [(1001, None, None), (1002, None, None)],
-        )
-
-    def test_named_thermostat_match_wins_over_competing_strong_fallback(
-        self,
-    ) -> None:
-        self._install_fake_registries(
-            devices={
-                "thermostat_zone_a": FakeDeviceEntry(
-                    name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
-                ),
-            },
-            entries=[
-                FakeEntityEntry("climate.zone_a", "thermostat_zone_a"),
-                FakeEntityEntry(
-                    "sensor.zone_a_temperature",
-                    "thermostat_zone_a",
-                    original_device_class="temperature",
-                ),
-            ],
-        )
-
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=(
-                {"id": 1001, "name": "Zone A"},
-                {"id": 1002, "name": "Unknown Two"},
-            ),
-            sensor_rows=(),
-            config_data={},
-        )
-
-        thermostat_by_id = {
-            thermostat.thermostat_id: thermostat for thermostat in config.thermostats
-        }
-        self.assertEqual(thermostat_by_id[1001].device_id, "thermostat_zone_a")
-        self.assertIsNone(thermostat_by_id[1002].device_id)
+        for mapping, first, second, config_data, first_device in cases:
+            with self.subTest(mapping=mapping):
+                config = config_model.build_beestat_config(
+                    FakeHass({}),
+                    thermostat_rows=(
+                        {"id": 1001, "name": first},
+                        {"id": 1002, "name": second},
+                    ),
+                    sensor_rows=(),
+                    config_data=config_data,
+                )
+                self.assertCountEqual(
+                    [
+                        (item.thermostat_id, item.device_id)
+                        for item in config.thermostats
+                    ],
+                    [(1001, first_device), (1002, None)],
+                )
+                if mapping == "ambiguous":
+                    self.assertTrue(
+                        all(
+                            item.climate_entity_id is None
+                            for item in config.thermostats
+                        )
+                    )
 
     def test_duplicate_beestat_sensor_names_do_not_share_automatic_match(
         self,
@@ -1027,234 +970,85 @@ class ConfigModelTest(unittest.TestCase):
             [(2001, None, None), (2002, None, None)],
         )
 
-    def test_explicit_mapping_reserves_device_from_automatic_match(self) -> None:
-        self._install_fake_registries(
-            devices={
-                "thermostat_zone_a": FakeDeviceEntry(
-                    name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
-                ),
-            },
-            entries=[
-                FakeEntityEntry("climate.zone_a", "thermostat_zone_a"),
-                FakeEntityEntry(
-                    "sensor.zone_a_temperature",
-                    "thermostat_zone_a",
-                    original_device_class="temperature",
-                ),
-            ],
+    def test_explicit_device_claim_conflicts_fail_linking_closed(self) -> None:
+        across_devices = config_model.MappingDeviceConflict(
+            resource_type="thermostat",
+            resource_ids=(1001,),
+            reason="cross_device",
         )
+        duplicate = config_model.MappingDeviceConflict(
+            resource_type="thermostat",
+            resource_ids=(1001, 1002),
+            reason="duplicate_device",
+        )
+        cases = ((True, False), (False, True), (True, True))
+        for cross_device, duplicate_device in cases:
+            with self.subTest(
+                cross_device=cross_device, duplicate_device=duplicate_device
+            ):
+                entries = [FakeEntityEntry("climate.zone_a", "thermostat_zone_a")]
+                devices = {
+                    "thermostat_zone_a": FakeDeviceEntry(
+                        name="Zone A",
+                        identifiers=(("homekit_controller", "zone-a-device"),),
+                    )
+                }
+                mappings = [{"id": 1001, "climate_entity_id": "climate.zone_a"}]
+                first_name = "First Zone" if duplicate_device else "Zone A"
+                rows = [{"id": 1001, "name": first_name}]
+                expected_conflicts = []
+                if cross_device:
+                    entries.append(
+                        FakeEntityEntry(
+                            "sensor.zone_b_temperature",
+                            "thermostat_zone_b",
+                            original_device_class="temperature",
+                        )
+                    )
+                    devices["thermostat_zone_b"] = FakeDeviceEntry(
+                        name="Zone B",
+                        identifiers=(("homekit_controller", "zone-b-device"),),
+                    )
+                    mappings[0]["temperature_entity_id"] = "sensor.zone_b_temperature"
+                    expected_conflicts.append(across_devices)
+                if duplicate_device:
+                    entries.append(
+                        FakeEntityEntry("climate.zone_a_secondary", "thermostat_zone_a")
+                    )
+                    mappings.append(
+                        {"id": 1002, "climate_entity_id": "climate.zone_a_secondary"}
+                    )
+                    rows.append({"id": 1002, "name": "Second Zone"})
+                    expected_conflicts.append(duplicate)
+                self._install_fake_registries(devices=devices, entries=entries)
+                config_data = {"thermostats": mappings}
+                config = config_model.build_beestat_config(
+                    FakeHass({}),
+                    thermostat_rows=tuple(rows),
+                    sensor_rows=(),
+                    config_data=config_data,
+                )
 
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=(
-                {"id": 1001, "name": "Explicit Zone"},
-                {"id": 1002, "name": "Zone A"},
-            ),
-            sensor_rows=(),
-            config_data={
-                "thermostats": [{"id": 1001, "climate_entity_id": "climate.zone_a"}]
-            },
-        )
-
-        thermostat_by_id = {
-            thermostat.thermostat_id: thermostat for thermostat in config.thermostats
-        }
-        self.assertEqual(thermostat_by_id[1001].device_id, "thermostat_zone_a")
-        self.assertIsNone(thermostat_by_id[1002].device_id)
-
-    def test_explicit_mapping_across_devices_fails_device_linking_closed(self) -> None:
-        self._install_fake_registries(
-            devices={
-                "thermostat_zone_a": FakeDeviceEntry(
-                    name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
-                ),
-                "thermostat_zone_b": FakeDeviceEntry(
-                    name="Zone B",
-                    identifiers=(("homekit_controller", "zone-b-device"),),
-                ),
-            },
-            entries=[
-                FakeEntityEntry("climate.zone_a", "thermostat_zone_a"),
-                FakeEntityEntry(
-                    "sensor.zone_b_temperature",
-                    "thermostat_zone_b",
-                    original_device_class="temperature",
-                ),
-            ],
-        )
-
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=({"id": 1001, "name": "Zone A"},),
-            sensor_rows=(),
-            config_data={
-                "thermostats": [
-                    {
-                        "id": 1001,
-                        "climate_entity_id": "climate.zone_a",
-                        "temperature_entity_id": "sensor.zone_b_temperature",
-                    }
-                ]
-            },
-        )
-
-        thermostat = config.thermostats[0]
-        self.assertIsNone(thermostat.device_id)
-        self.assertEqual(thermostat.climate_entity_id, "climate.zone_a")
-        self.assertIsNone(thermostat.temperature_entity_id)
-        self.assertEqual(
-            config.mapping_device_conflicts,
-            (
-                config_model.MappingDeviceConflict(
-                    resource_type="thermostat",
-                    resource_ids=(1001,),
-                    reason="cross_device",
-                ),
-            ),
-        )
-
-    def test_duplicate_explicit_device_claims_fail_linking_closed(self) -> None:
-        entries = [
-            FakeEntityEntry("climate.zone_a", "thermostat_zone_a"),
-            FakeEntityEntry("climate.zone_a_secondary", "thermostat_zone_a"),
-        ]
-        self._install_fake_registries(
-            devices={
-                "thermostat_zone_a": FakeDeviceEntry(
-                    name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
-                ),
-            },
-            entries=entries,
-        )
-
-        config_data = {
-            "thermostats": [
-                {"id": 1001, "climate_entity_id": "climate.zone_a"},
-                {
-                    "id": 1002,
-                    "climate_entity_id": "climate.zone_a_secondary",
-                },
-            ]
-        }
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=(
-                {"id": 1001, "name": "First Zone"},
-                {"id": 1002, "name": "Second Zone"},
-            ),
-            sensor_rows=(),
-            config_data=config_data,
-        )
-
-        self.assertCountEqual(
-            [(item.thermostat_id, item.device_id) for item in config.thermostats],
-            [(1001, None), (1002, None)],
-        )
-        conflicts = config_model.configured_mapping_device_conflicts(
-            config_data,
-            FakeEntityRegistry(entries),
-        )
-        self.assertEqual(
-            conflicts,
-            (
-                config_model.MappingDeviceConflict(
-                    resource_type="thermostat",
-                    resource_ids=(1001, 1002),
-                    reason="duplicate_device",
-                ),
-            ),
-        )
-
-    def test_cross_device_mapping_participates_in_duplicate_claims(self) -> None:
-        entries = [
-            FakeEntityEntry("climate.zone_a", "thermostat_zone_a"),
-            FakeEntityEntry(
-                "sensor.zone_b_temperature",
-                "thermostat_zone_b",
-                original_device_class="temperature",
-            ),
-            FakeEntityEntry("climate.zone_a_secondary", "thermostat_zone_a"),
-        ]
-        self._install_fake_registries(
-            devices={
-                "thermostat_zone_a": FakeDeviceEntry(
-                    name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
-                ),
-                "thermostat_zone_b": FakeDeviceEntry(
-                    name="Zone B",
-                    identifiers=(("homekit_controller", "zone-b-device"),),
-                ),
-            },
-            entries=entries,
-        )
-        config_data = {
-            "thermostats": [
-                {
-                    "id": 1001,
-                    "climate_entity_id": "climate.zone_a",
-                    "temperature_entity_id": "sensor.zone_b_temperature",
-                },
-                {
-                    "id": 1002,
-                    "climate_entity_id": "climate.zone_a_secondary",
-                },
-            ]
-        }
-
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=(
-                {"id": 1001, "name": "First Zone"},
-                {"id": 1002, "name": "Second Zone"},
-            ),
-            sensor_rows=(),
-            config_data=config_data,
-        )
-
-        self.assertCountEqual(
-            [(item.thermostat_id, item.device_id) for item in config.thermostats],
-            [(1001, None), (1002, None)],
-        )
-        self.assertEqual(
-            config_model.configured_mapping_device_conflicts(
-                config_data,
-                FakeEntityRegistry(entries),
-            ),
-            (
-                config_model.MappingDeviceConflict(
-                    resource_type="thermostat",
-                    resource_ids=(1001,),
-                    reason="cross_device",
-                ),
-                config_model.MappingDeviceConflict(
-                    resource_type="thermostat",
-                    resource_ids=(1001, 1002),
-                    reason="duplicate_device",
-                ),
-            ),
-        )
-
-    def test_repeated_override_id_uses_effective_last_row_for_conflicts(self) -> None:
-        entries = [
-            FakeEntityEntry("climate.zone_a", "thermostat_zone_a"),
-            FakeEntityEntry("climate.zone_b", "thermostat_zone_b"),
-        ]
-
-        conflicts = config_model.configured_mapping_device_conflicts(
-            {
-                "thermostats": [
-                    {"id": 1001, "climate_entity_id": "climate.zone_a"},
-                    {"id": 1001, "climate_entity_id": "climate.zone_b"},
-                ]
-            },
-            FakeEntityRegistry(entries),
-        )
-
-        self.assertEqual(conflicts, ())
+                self.assertCountEqual(
+                    [
+                        (item.thermostat_id, item.device_id)
+                        for item in config.thermostats
+                    ],
+                    [(row["id"], None) for row in rows],
+                )
+                if cross_device:
+                    thermostat = config.thermostats[0]
+                    self.assertEqual(thermostat.climate_entity_id, "climate.zone_a")
+                    self.assertIsNone(thermostat.temperature_entity_id)
+                self.assertEqual(
+                    config.mapping_device_conflicts, tuple(expected_conflicts)
+                )
+                self.assertEqual(
+                    config_model.configured_mapping_device_conflicts(
+                        config_data, FakeEntityRegistry(entries)
+                    ),
+                    tuple(expected_conflicts),
+                )
 
     def test_repeated_override_id_uses_effective_last_row_for_repairs(self) -> None:
         config_data = {
@@ -1262,21 +1056,33 @@ class ConfigModelTest(unittest.TestCase):
                 {
                     "id": 1001,
                     "climate_entity_id": "sensor.shadowed_wrong_domain",
+                    "temperature_entity_id": "sensor.zone_b_temperature",
                 },
                 {
                     "id": 1001,
                     "climate_entity_id": "climate.effective",
                 },
+                {"id": 1002, "climate_entity_id": "climate.zone_b"},
             ]
         }
+        registry = FakeEntityRegistry(
+            [
+                FakeEntityEntry("climate.effective", "thermostat_zone_a"),
+                FakeEntityEntry("climate.zone_b", "thermostat_zone_b"),
+                FakeEntityEntry("sensor.zone_b_temperature", "thermostat_zone_b"),
+            ]
+        )
 
         self.assertEqual(
             config_model.configured_override_entity_ids(config_data),
-            ("climate.effective",),
+            ("climate.effective", "climate.zone_b"),
         )
         self.assertEqual(
             config_model.configured_override_entity_domain_errors(config_data),
             (),
+        )
+        self.assertEqual(
+            config_model.configured_mapping_device_conflicts(config_data, registry), ()
         )
 
     def test_duplicate_explicit_sensor_device_claims_fail_linking_closed(self) -> None:

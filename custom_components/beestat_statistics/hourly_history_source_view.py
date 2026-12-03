@@ -321,7 +321,6 @@ class WriterSources(WriterHolds):
             month: value for month, value in catalogs.items() if value["source_ids"]
         }
         references.update({month: digest(value) for month, value in catalogs.items()})
-        merged["merge_revision"] = merged["source_revision"]
         merged["source_revision"] = digest(
             {
                 "catalog": references,

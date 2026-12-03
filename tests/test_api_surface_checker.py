@@ -74,25 +74,6 @@ class ApiSurfaceCheckerTest(unittest.TestCase):
             },
         )
 
-    def test_diff_ignores_commit_metadata_but_flags_watched_file_changes(self) -> None:
-        expected = {
-            "snapshot": {"commit_sha": "old"},
-            "watched_files": {
-                "api/runtime_sensor.php": {
-                    "blob_sha": "abc",
-                    "exposed": {"private": ["read"], "public": []},
-                    "checks": {"sensor_window_rejects_over_31_days": True},
-                }
-            },
-        }
-        current_same = deepcopy(expected)
-        current_same["snapshot"]["commit_sha"] = "new"
-        current_changed = deepcopy(current_same)
-        current_changed["watched_files"]["api/runtime_sensor.php"]["blob_sha"] = "def"
-
-        self.assertEqual(self.checker.diff_surface(expected, current_same), [])
-        self.assertEqual(len(self.checker.diff_surface(expected, current_changed)), 1)
-
     def test_request_url_allows_only_expected_https_hosts(self) -> None:
         credentialed_url = f"https://user{chr(64)}api.github.com/repos/beestat/app"
         for url in (
@@ -287,17 +268,32 @@ class ApiSurfaceCheckerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             snapshot = Path(directory) / "snapshot.json"
             self.checker._write_snapshot(snapshot, baseline)
+            args = ["--snapshot", str(snapshot)]
             with (
-                patch.object(self.checker, "fetch_surface", return_value=baseline),
+                patch.object(
+                    self.checker, "fetch_surface", return_value=baseline
+                ) as fetch,
                 redirect_stdout(io.StringIO()),
                 redirect_stderr(io.StringIO()),
             ):
-                self.assertEqual(0, self.checker.main(["--snapshot", str(snapshot)]))
-                baseline["watched_files"]["api/index.php"]["blob_sha"] = "c" * 40
-                self.assertEqual(1, self.checker.main(["--snapshot", str(snapshot)]))
+                baseline["snapshot"]["commit_sha"] = "a" * 40
+                self.assertEqual(0, self.checker.main(args))
+                for path in ("api/runtime_sensor.php", "api/index.php"):
+                    current = deepcopy(baseline)
+                    current["watched_files"][path]["blob_sha"] = "c" * 40
+                    fetch.return_value = current
+                    with (
+                        self.subTest(path=path),
+                        redirect_stderr(io.StringIO()) as errors,
+                    ):
+                        self.assertEqual(1, self.checker.main(args))
+                        drift = [
+                            line
+                            for line in errors.getvalue().splitlines()
+                            if line.startswith("- ")
+                        ]
+                        self.assertEqual([f"- {path} changed"], drift)
+                self.assertEqual(0, self.checker.main([*args, "--update"]))
                 self.assertEqual(
-                    0, self.checker.main(["--snapshot", str(snapshot), "--update"])
-                )
-                self.assertEqual(
-                    baseline, json.loads(snapshot.read_text(encoding="utf-8"))
+                    fetch.return_value, json.loads(snapshot.read_text(encoding="utf-8"))
                 )

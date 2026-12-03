@@ -133,23 +133,14 @@ class HistoryDeltaTest(unittest.TestCase):
             **changes,
         )
 
-    def rows(self, result):
-        return [
-            row
-            for chunk in result["chunks"]
-            for row in json.loads(chunk["content"])["rows"]
-        ]
+    def rows(self, chunks):
+        return [row for chunk in chunks for row in json.loads(chunk["content"])["rows"]]
 
     def test_changed_zero_and_late_correction_are_retained_exactly(self):
         self.old_rows([self.row(), self.row(200, start=START + HOUR)])
         changed = [self.row(0), self.row(175, start=START + HOUR)]
         result = self.prepare([self.incoming(changed)])
         self.assertEqual(self.rows(result), changed)
-        self.assertEqual(result["changed_rows"], 2)
-        self.assertEqual(
-            result["baseline_source_revision"], self.baseline["source_revision"]
-        )
-        self.assertEqual(result["baseline_digest"], self.baseline["baseline_digest"])
 
     def test_last_row_wins_across_all_chunks_before_any_comparison(self):
         self.old_rows([self.row()])
@@ -260,9 +251,7 @@ class HistoryDeltaTest(unittest.TestCase):
         actual_end = START + HOUR + timedelta(minutes=30)
         incoming = self.incoming([self.row(start=START + HOUR)], end=actual_end)
         incoming["manifest"]["source_end"] = actual_end.isoformat()
-        result = self.prepare([incoming])
-        self.assertEqual(result["end"], self.end.isoformat())
-        chunk = result["chunks"][0]
+        (chunk,) = self.prepare([incoming])
         self.assertEqual(chunk["manifest"]["end"], actual_end.isoformat())
         self.assertEqual(
             json.loads(chunk["content"])["acquisition"]["bounds"]["end"],
@@ -274,8 +263,7 @@ class HistoryDeltaTest(unittest.TestCase):
 
     def test_input_commitment_is_exact_bytes_and_delta_is_its_own_original(self):
         incoming = self.incoming([self.row()], indent=3)
-        result = self.prepare([incoming])
-        chunk = result["chunks"][0]
+        (chunk,) = self.prepare([incoming])
         envelope = json.loads(chunk["content"])
         acquisition = envelope["acquisition"]
         self.assertFalse(acquisition["original_bytes_retained"])
@@ -327,15 +315,14 @@ class HistoryDeltaTest(unittest.TestCase):
         result = self.prepare(incoming)
         saved = copy.deepcopy(result)
         self.assertEqual((self.baseline, incoming), inputs_before)
-        self.assertEqual(result["baseline_digest"], self.baseline["baseline_digest"])
+        baseline_digest = self.baseline["baseline_digest"]
         self.baseline["source_revision"] = "b" * 64
         self.seal()
         incoming[0]["manifest"]["resource_id"] = 99
         self.assertEqual(result, saved)
-        self.assertEqual(
-            json.loads(result["chunks"][0]["content"])["baseline_source_revision"],
-            "a" * 64,
-        )
+        envelope = json.loads(result[0]["content"])
+        self.assertEqual(envelope["baseline_source_revision"], "a" * 64)
+        self.assertEqual(envelope["baseline_digest"], baseline_digest)
 
     def test_incomplete_duplicate_or_unordered_acquisition_identity_is_rejected(self):
         cases = (
@@ -393,9 +380,11 @@ class HistoryDeltaTest(unittest.TestCase):
             "temperature": 70,
         }
         self.old_rows([sensor], resource="runtime_sensor", resource_id=2)
-        result = self.prepare([self.incoming([self.row(0)])])
-        self.assertEqual(result["changed_resources"], ["runtime_thermostat:1"])
-        self.assertEqual(len(result["chunks"]), 1)
+        (chunk,) = self.prepare([self.incoming([self.row(0)])])
+        manifest = chunk["manifest"]
+        self.assertEqual(
+            (manifest["resource"], manifest["resource_id"]), ("runtime_thermostat", 1)
+        )
 
     def test_row_limit_is_applied_after_whole_acquisition_resolution(self):
         self.end = START + timedelta(days=40)
@@ -412,14 +401,10 @@ class HistoryDeltaTest(unittest.TestCase):
                 self.incoming(rows[6000:], index=1, count=2),
             ]
         )
-        self.assertEqual([item["row_count"] for item in result["chunks"]], [10000, 1])
+        self.assertEqual([len(self.rows([item])) for item in result], [10000, 1])
         self.assertEqual(self.rows(result), rows)
-        self.assertTrue(
-            all(len(item["content"]) <= 8 * 1024 * 1024 for item in result["chunks"])
-        )
-        self.assertEqual(
-            [item["manifest"]["chunk_index"] for item in result["chunks"]], [0, 1]
-        )
+        self.assertTrue(all(len(item["content"]) <= 8 * 1024 * 1024 for item in result))
+        self.assertEqual([item["manifest"]["chunk_index"] for item in result], [0, 1])
 
     def test_byte_limit_splits_changed_rows_without_reencoding_the_input_commitment(
         self,
@@ -433,6 +418,6 @@ class HistoryDeltaTest(unittest.TestCase):
         incoming = self.incoming(rows)
         with patch.object(delta, "MAX_SOURCE_BYTES", 3500):
             result = self.prepare([incoming])
-        self.assertGreater(len(result["chunks"]), 1)
-        self.assertTrue(all(len(item["content"]) <= 3500 for item in result["chunks"]))
+        self.assertGreater(len(result), 1)
+        self.assertTrue(all(len(item["content"]) <= 3500 for item in result))
         self.assertEqual(self.rows(result), rows)

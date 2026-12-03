@@ -6,7 +6,6 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
@@ -33,7 +32,6 @@ class BeestatStatisticsRuntime:
     client: BeestatClient
     coordinator: BeestatRuntimeDataCoordinator
     importer: BeestatStatisticsImporter
-    scan_interval: timedelta
 
 
 type BeestatStatisticsConfigEntry = ConfigEntry[BeestatStatisticsRuntime]

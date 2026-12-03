@@ -28,7 +28,8 @@ from .hourly_history_contract import (
 )
 from .hourly_history_root import _ROOT_VERSIONS
 from .hourly_history_source_view import WriterSources, month_windows
-from .hourly_import_core import HourlyImportError, _metadata, _native, _row
+from .hourly_import_core import HourlyImportError, _metadata, _row
+from .hourly_rows import HourlyStatisticRow
 
 _HOUR = timedelta(hours=1)
 
@@ -37,7 +38,7 @@ def _changed_window(
     old: dict[str, Any],
     proof: dict[str, Any],
     assessed: list[str],
-    before: dict[str, dict[str, Any] | None],
+    before: dict[str, dict[str, Any]],
     rows: list[dict[str, Any]],
     held: frozenset[str],
     window: tuple[datetime, datetime],
@@ -96,16 +97,14 @@ def _validate_consumers(consumer: dict[str, Any]) -> None:
         seen.add(item["consumer_id"])
 
 
-def _validate_owned_rows(before: dict[str, Any], proof_hours: dict[str, Any]) -> None:
+def _validate_owned_rows(
+    before: dict[str, dict[str, Any]], proof_hours: dict[str, Any]
+) -> None:
     for stamp, row in before.items():
-        if (
-            row
-            and any(
-                row.get(field) is not None
-                for field in ("mean", "min", "max", "state", "sum")
-            )
-            and not proof_hours.get(stamp, {}).get("row")
-        ):
+        if any(
+            row.get(field) is not None
+            for field in ("mean", "min", "max", "state", "sum")
+        ) and not proof_hours.get(stamp, {}).get("row"):
             raise HourlyImportError("history_unowned_native_row")
 
 
@@ -248,10 +247,9 @@ class WriterPlanning(WriterSources):
             values = hour.values if reason == "ready" else None
             stamp = hour.start.isoformat()
             assessed.append(stamp)
-            native = _row(_native({"start": stamp, **values})) if values else None
-            if native is None and stamp in before:
-                native = _row(_native({"start": stamp}))
-            if native is not None:
+            native = None
+            if values or stamp in before:
+                native = _row(HourlyStatisticRow(start=hour.start, **(values or {})))
                 rows.append(native)
             lineage, confidence = set(), set()
             for index in range(12):
@@ -533,8 +531,6 @@ class WriterPlanning(WriterSources):
     ) -> str:
         for batch, summary in zip(batches, manifest["batches"], strict=True):
             sealed = _sealed(batch)
-            # The proof precedes the batch that names it, so a sealed batch
-            # never references a missing proof.
             if (
                 await self.write_object("proof", batch["proof"], context)
                 != sealed["proof_object"]

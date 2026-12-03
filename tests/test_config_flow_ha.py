@@ -23,7 +23,7 @@ from homeassistant.config_entries import (
     ConfigEntryState,
 )
 from homeassistant.const import CONF_API_KEY
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -160,37 +160,22 @@ async def test_mapped_entities_link_without_shared_device_ownership(
     assert current_entity.device_id == source_device.id
 
 
-async def test_legacy_http_entry_fails_before_transport_and_creates_repair(
+@pytest.mark.parametrize(
+    "api_base",
+    ["http://api.example.test/", "https://api.example.test/?mode=test"],
+    ids=["http", "invalid-https"],
+)
+async def test_legacy_invalid_entry_fails_before_transport_and_creates_repair(
     hass: HomeAssistant,
+    api_base: str,
 ) -> None:
-    """Test an existing HTTP entry is blocked before its API key can be sent."""
+    """Test invalid entries are blocked before their API keys can be sent."""
 
     entry = _add_mock_entry(
         hass,
         data={
             CONF_API_KEY: "synthetic-key",
-            CONF_API_BASE: "http://api.example.test/",
-        },
-    )
-
-    with pytest.raises(ConfigEntryError) as raised:
-        await async_setup_entry_impl(hass, entry)
-
-    assert raised.value.translation_domain == DOMAIN
-    assert raised.value.translation_key == "invalid_api_base"
-    assert ir.async_get(hass).async_get_issue(DOMAIN, "insecure_api_base")
-
-
-async def test_legacy_invalid_https_entry_fails_before_transport_and_creates_repair(
-    hass: HomeAssistant,
-) -> None:
-    """Test an invalid HTTPS entry is blocked with an accurate setup error."""
-
-    entry = _add_mock_entry(
-        hass,
-        data={
-            CONF_API_KEY: "synthetic-key",
-            CONF_API_BASE: "https://api.example.test/?mode=test",
+            CONF_API_BASE: api_base,
         },
     )
 
@@ -470,10 +455,49 @@ async def test_mapping_repairs_follow_referenced_entity_registry_lifecycle(
         suggested_object_id="room_sensor_a_temperature",
     )
     await hass.async_block_till_done()
-    # Removal and restoration retain the stable registry UUID for this source.
     assert restored_entity.id == source_entity.id
     assert restored_entity.entity_id != source_entity.entity_id
     assert issue_registry.async_get_issue(DOMAIN, "missing_override_entities") is None
+
+
+async def test_invalid_domain_repair_reads_options_after_missing_repair_event(
+    hass: HomeAssistant,
+) -> None:
+    """Test that a Repair listener's mapping update reaches the next Repair."""
+    sensor = {CONF_ID: 2002, CONF_TEMPERATURE_ENTITY_ID: "sensor.missing"}
+    entry = _add_mock_entry(hass, options={CONF_SENSORS: [sensor]})
+
+    @callback
+    def replace_mapping(event: Event[ir.EventIssueRegistryUpdatedData]) -> None:
+        if (
+            event.data["domain"] == DOMAIN
+            and event.data["issue_id"] == "missing_override_entities"
+            and event.data["action"] == "create"
+        ):
+            hass.config_entries.async_update_entry(
+                entry,
+                options={
+                    CONF_SENSORS: [sensor | {CONF_TEMPERATURE_ENTITY_ID: "switch.room"}]
+                },
+            )
+
+    remove_listener = hass.bus.async_listen(
+        ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED, replace_mapping
+    )
+    try:
+        _async_update_override_issues(hass, entry)
+    finally:
+        remove_listener()
+
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, "invalid_override_entity_domains"
+    )
+    assert issue is not None
+    assert issue.translation_placeholders == {
+        "entities": (
+            f"sensor 2002 {CONF_TEMPERATURE_ENTITY_ID}: switch.room (expected sensor)"
+        )
+    }
 
 
 async def test_mapping_device_conflict_repair_follows_registry_moves(
@@ -565,6 +589,7 @@ async def _skip_dependency_setup_for_config_flow_tests(
 async def test_user_flow_creates_config_entry(hass: HomeAssistant) -> None:
     """Normalize copied connection fields while creating the complete entry."""
 
+    api_base = "https://example.test/"
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_USER},
@@ -582,19 +607,19 @@ async def test_user_flow_creates_config_entry(hass: HomeAssistant) -> None:
             USER_INPUT
             | {
                 CONF_API_KEY: " test-api-key \n",
-                CONF_API_BASE: f" {API_BASE} ",
+                CONF_API_BASE: f" {api_base} ",
             },
         )
 
     validate.assert_awaited_once()
     validated_input = validate.await_args.args[1]
     assert validated_input[CONF_API_KEY] == "test-api-key"
-    assert validated_input[CONF_API_BASE] == API_BASE
+    assert validated_input[CONF_API_BASE] == api_base
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == CONFIG_TITLE
     assert result["data"] == {
         CONF_API_KEY: "test-api-key",
-        CONF_API_BASE: API_BASE,
+        CONF_API_BASE: api_base,
         CONF_ACCOUNT_FINGERPRINT: ACCOUNT_A,
     }
     assert result["options"] == {
@@ -636,7 +661,13 @@ async def test_migrate_entry_rejects_entries_below_the_supported_floor(
     [
         (source, failure)
         for source in (SOURCE_USER, SOURCE_RECONFIGURE, SOURCE_REAUTH)
-        for failure in ("invalid_api_base", "cannot_connect", "invalid_auth", "unknown")
+        for failure in (
+            "invalid_api_base",
+            "cannot_connect",
+            "invalid_auth",
+            "unknown",
+            "account_identity_unavailable",
+        )
     ]
     + [(source, "api_key_required") for source in (SOURCE_USER, SOURCE_REAUTH)],
 )
@@ -667,6 +698,8 @@ async def test_connection_retry_preserves_endpoint_without_prefilling_key(
     attempted_endpoint = (
         "http://attempted.example.test/"
         if failure == "invalid_api_base"
+        else API_BASE
+        if failure == "account_identity_unavailable" and source != SOURCE_RECONFIGURE
         else "https://attempted.example.test/"
     )
     attempted_key = (
@@ -677,7 +710,9 @@ async def test_connection_retry_preserves_endpoint_without_prefilling_key(
     )
     private_detail = "private-validation-detail"
     error = (
-        RuntimeError(private_detail)
+        None
+        if failure == "account_identity_unavailable"
+        else RuntimeError(private_detail)
         if failure == "unknown"
         else BeestatAuthError("rejected")
         if failure == "invalid_auth"
@@ -685,7 +720,7 @@ async def test_connection_retry_preserves_endpoint_without_prefilling_key(
     )
     with (
         patch.object(hass.config_entries, "async_reload", return_value=True) as reload,
-        _mock_validate_input(side_effect=error) as validate,
+        _mock_validate_input(side_effect=error, return_value=None) as validate,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -758,55 +793,6 @@ async def test_connection_retry_preserves_endpoint_without_prefilling_key(
         assert saved_data["future_data"] == {"preserve": True}
 
 
-async def test_user_flow_requires_identifiable_account_anchor(
-    hass: HomeAssistant,
-) -> None:
-    """Test setup cannot create an entry when account identity is unproven."""
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_USER},
-    )
-    with _mock_validate_input(return_value=None):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            USER_INPUT,
-        )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "account_identity_unavailable"}
-    assert not hass.config_entries.async_entries(DOMAIN)
-
-
-async def test_reauth_preserves_entry_when_account_identity_is_unavailable(
-    hass: HomeAssistant,
-) -> None:
-    """Test reauth cannot carry a stale fingerprint onto an unproven account."""
-
-    entry = _add_mock_entry(
-        hass,
-        data={**_add_mock_entry_data(), "future_data": {"preserve": True}},
-    )
-    original_data = dict(entry.data)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
-        data=entry.data,
-    )
-    with _mock_validate_input(return_value=None):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                CONF_API_KEY: "replacement-key",
-                CONF_API_BASE: API_BASE,
-            },
-        )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "account_identity_unavailable"}
-    assert dict(entry.data) == original_data
-
-
 async def test_user_flow_rejects_duplicate_entry(hass: HomeAssistant) -> None:
     """Test the integration remains single-entry."""
 
@@ -820,40 +806,16 @@ async def test_user_flow_rejects_duplicate_entry(hass: HomeAssistant) -> None:
     assert result["reason"] == "single_instance_allowed"
 
 
-async def test_reconfigure_preserves_entry_when_account_identity_is_unavailable(
-    hass: HomeAssistant,
-) -> None:
-    """Test reconfigure fails closed when continuity cannot be proven."""
-
-    entry = _add_mock_entry(hass)
-    original_data = dict(entry.data)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
-    )
-    with _mock_validate_input(return_value=None):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                CONF_API_KEY: "different-key",
-                CONF_API_BASE: "https://api.example.test/",
-            },
-        )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "account_identity_unavailable"}
-    assert dict(entry.data) == original_data
-
-
 @pytest.mark.parametrize("source", [SOURCE_REAUTH, SOURCE_RECONFIGURE])
 @pytest.mark.parametrize(
-    ("legacy", "changed_field"),
+    ("legacy", "changed_field", "confirm"),
     [
-        (False, CONF_API_KEY),
-        (False, CONF_API_BASE),
-        (False, None),
-        (True, CONF_API_KEY),
-        (True, CONF_API_BASE),
+        (False, CONF_API_KEY, True),
+        (False, CONF_API_BASE, True),
+        (False, None, True),
+        (True, CONF_API_KEY, True),
+        (True, CONF_API_BASE, True),
+        (True, CONF_API_KEY, False),
     ],
     ids=[
         "anchored-key",
@@ -861,6 +823,7 @@ async def test_reconfigure_preserves_entry_when_account_identity_is_unavailable(
         "anchored-same",
         "legacy-key",
         "legacy-endpoint",
+        "legacy-key-abandoned",
     ],
 )
 async def test_connection_flow_confirms_unproven_account_continuity(
@@ -868,6 +831,7 @@ async def test_connection_flow_confirms_unproven_account_continuity(
     source: str,
     legacy: bool,
     changed_field: str | None,
+    confirm: bool,
 ) -> None:
     """Test connection replacement stages a scoped reset until confirmation."""
 
@@ -898,9 +862,13 @@ async def test_connection_flow_confirms_unproven_account_continuity(
 
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "account_change_confirm"
+        if not confirm:
+            hass.config_entries.flow.async_abort(result["flow_id"])
         assert dict(entry.data) == original_data
         assert dict(entry.options) == original_options
         reload.assert_not_called()
+        if not confirm:
+            return
 
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -954,38 +922,6 @@ async def test_connection_flow_backfills_unchanged_legacy_connection(
     assert dict(entry.data) == {**original_data, CONF_ACCOUNT_FINGERPRINT: ACCOUNT_A}
     assert dict(entry.options) == original_options
     reload.assert_called_once_with(entry.entry_id)
-
-
-@pytest.mark.parametrize("source", [SOURCE_REAUTH, SOURCE_RECONFIGURE])
-async def test_connection_flow_abandonment_preserves_legacy_entry(
-    hass: HomeAssistant,
-    source: str,
-) -> None:
-    """Test leaving account confirmation preserves every existing entry setting."""
-
-    entry = _add_source_mapping_entry(hass, legacy=True)
-    original_data = dict(entry.data)
-    original_options = dict(entry.options)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": source, "entry_id": entry.entry_id},
-        data=entry.data if source == SOURCE_REAUTH else None,
-    )
-    with (
-        _mock_validate_input(return_value=ACCOUNT_B),
-        patch.object(hass.config_entries, "async_schedule_reload") as reload,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_API_KEY: "different-account-key", CONF_API_BASE: API_BASE},
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "account_change_confirm"
-        hass.config_entries.flow.async_abort(result["flow_id"])
-
-    assert dict(entry.data) == original_data
-    assert dict(entry.options) == original_options
-    reload.assert_not_called()
 
 
 async def test_reconfigure_second_flow_wins_during_awaited_validation(
@@ -1046,27 +982,44 @@ async def test_reconfigure_second_flow_wins_during_awaited_validation(
     reload.assert_called_once_with(entry.entry_id)
 
 
-async def test_reconfigure_preserves_external_update_during_validation(
-    hass: HomeAssistant,
+@pytest.mark.parametrize("changed_owner", ["data", "options"])
+async def test_reconfigure_reconciles_concurrent_entry_update(
+    hass: HomeAssistant, changed_owner: str
 ) -> None:
-    """Test an external data update wins without a stale flow reload."""
+    """Protect concurrent data changes and preserve independent options changes."""
 
-    entry = _add_mock_entry(hass, data={**_add_mock_entry_data(), "future": {"v": 1}})
+    if changed_owner == "data":
+        entry = _add_mock_entry(
+            hass, data={**_add_mock_entry_data(), "future": {"v": 1}}
+        )
+        changes = {
+            CONF_API_KEY: "external-key",
+            "future": {"v": 2, "unknown": True},
+        }
+    else:
+        entry = _add_mock_entry(
+            hass,
+            options={
+                CONF_POINT_LOOKBACK_DAYS: 30,
+                CONF_SCAN_INTERVAL_SECONDS: 900,
+                "future_option": {"v": 1},
+            },
+        )
+        changes = {"future_option": {"v": 2}}
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
     )
-    external_data = {
-        **dict(entry.data),
-        CONF_API_KEY: "external-key",
-        "future": {"v": 2, "unknown": True},
-    }
+    current = entry.data if changed_owner == "data" else entry.options
+    external_update = {**current, **changes}
 
     async def validate(
         _hass: HomeAssistant,
         _data: dict[str, Any],
     ) -> dict[str, Any]:
-        hass.config_entries.async_update_entry(entry, data=external_data)
+        hass.config_entries.async_update_entry(
+            entry, **{changed_owner: external_update}
+        )
         return ACCOUNT_A
 
     with (
@@ -1082,54 +1035,15 @@ async def test_reconfigure_preserves_external_update_during_validation(
         )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "configuration_changed"
-    assert dict(entry.data) == external_data
-    reload.assert_not_called()
-
-
-async def test_reconfigure_reconciles_concurrent_options_update(
-    hass: HomeAssistant,
-) -> None:
-    """Test a data-only reconfigure preserves independently owned options."""
-
-    entry = _add_mock_entry(
-        hass,
-        options={
-            CONF_POINT_LOOKBACK_DAYS: 30,
-            CONF_SCAN_INTERVAL_SECONDS: 900,
-            "future_option": {"v": 1},
-        },
-    )
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
-    )
-    external_options = {**dict(entry.options), "future_option": {"v": 2}}
-
-    async def validate(
-        _hass: HomeAssistant,
-        _data: dict[str, Any],
-    ) -> dict[str, Any]:
-        hass.config_entries.async_update_entry(entry, options=external_options)
-        return ACCOUNT_A
-
-    with (
-        _mock_validate_input(side_effect=validate),
-        patch.object(hass.config_entries, "async_schedule_reload") as reload,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                CONF_API_KEY: "flow-key",
-                CONF_API_BASE: API_BASE,
-            },
-        )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert entry.data[CONF_API_KEY] == "flow-key"
-    assert dict(entry.options) == external_options
-    reload.assert_called_once_with(entry.entry_id)
+    if changed_owner == "data":
+        assert result["reason"] == "configuration_changed"
+        assert dict(entry.data) == external_update
+        reload.assert_not_called()
+    else:
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.data[CONF_API_KEY] == "flow-key"
+        assert dict(entry.options) == external_update
+        reload.assert_called_once_with(entry.entry_id)
 
 
 @pytest.mark.parametrize("source", [SOURCE_REAUTH, SOURCE_RECONFIGURE])
@@ -1992,9 +1906,11 @@ async def test_repair_filter_change_boundary_rejects_invalid_identity_without_ef
     [
         ("2026-03-08T02:30:00", datetime(2026, 3, 15, tzinfo=UTC)),
         ("2026-11-01T01:30:00", datetime(2026, 11, 8, tzinfo=UTC)),
+        ("9999-12-31T23:59:59-05:00", datetime(2026, 7, 6, 18, tzinfo=UTC)),
     ],
+    ids=["gap", "fold", "utc-overflow"],
 )
-async def test_repair_filter_change_boundary_rejects_inexact_local_wall_time(
+async def test_repair_filter_change_boundary_rejects_invalid_timestamp(
     hass: HomeAssistant,
     changed_at: str,
     evaluated_at: datetime,
@@ -2115,62 +2031,78 @@ async def test_native_filter_date_exposes_and_updates_click_boundary(
     assert entity.extra_state_attributes is None
 
 
-async def test_options_flow_updates_thermostat_mapping(hass: HomeAssistant) -> None:
-    """Test the options flow stores native thermostat mapping overrides."""
+@pytest.mark.parametrize("kind", ["thermostat", "sensor"])
+async def test_options_flow_updates_mapping(hass: HomeAssistant, kind: str) -> None:
+    """Store the selected entity and its stable registry reference."""
+
+    if kind == "thermostat":
+        resource_id, name = 1001, "Zone A"
+        collection = CONF_THERMOSTATS
+        field, reference_field = CONF_CLIMATE_ENTITY_ID, CONF_CLIMATE_ENTITY_REF
+        domain, unique_id, object_id = "climate", "source-climate", "zone_a"
+        runtime_data = _runtime_data(
+            thermostats=[
+                ConfiguredThermostat(
+                    thermostat_id=resource_id, name=name, slug="zone_a"
+                )
+            ],
+            sensors=[],
+        )
+    else:
+        resource_id, name = 2002, "Room Sensor B"
+        collection = CONF_SENSORS
+        field, reference_field = CONF_TEMPERATURE_ENTITY_ID, CONF_TEMPERATURE_ENTITY_REF
+        domain = "sensor"
+        unique_id, object_id = "room-sensor-b-temperature", "room_sensor_b_temperature"
+        runtime_data = _runtime_data(
+            thermostats=[],
+            sensors=[
+                _configured_sensor(
+                    sensor_id=resource_id, name=name, slug="room_sensor_b"
+                )
+            ],
+        )
 
     source_entry = MockConfigEntry(domain="homekit_controller")
     source_entry.add_to_hass(hass)
     source = er.async_get(hass).async_get_or_create(
-        "climate",
+        domain,
         "homekit_controller",
-        "source-climate",
+        unique_id,
         config_entry=source_entry,
-        suggested_object_id="zone_a",
+        suggested_object_id=object_id,
     )
     entry = _add_mock_entry(hass)
-    entry.runtime_data = _runtime_data(
-        thermostats=[
-            ConfiguredThermostat(
-                thermostat_id=1001,
-                name="Zone A",
-                slug="zone_a",
-            )
-        ],
-        sensors=[],
-    )
+    entry.runtime_data = runtime_data
+    mapping_step = f"{kind}_mapping"
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "thermostat_mapping"},
+        result["flow_id"], {"next_step_id": mapping_step}
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "thermostat_mapping"
+    assert result["step_id"] == mapping_step
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_ID: "1001"},
+        result["flow_id"], {CONF_ID: str(resource_id)}
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "thermostat_mapping_detail"
-    assert result["description_placeholders"] == {
-        "item": "Zone A (1001)",
-    }
+    assert result["step_id"] == f"{mapping_step}_detail"
+    assert result["description_placeholders"] == {"item": f"{name} ({resource_id})"}
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_CLIMATE_ENTITY_ID: source.entity_id},
+        result["flow_id"], {field: source.entity_id}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_THERMOSTATS] == [
+    assert result["data"][collection] == [
         {
-            CONF_ID: 1001,
-            CONF_CLIMATE_ENTITY_ID: source.entity_id,
-            CONF_CLIMATE_ENTITY_REF: {
+            CONF_ID: resource_id,
+            field: source.entity_id,
+            reference_field: {
                 "registry_entry_id": source.id,
-                "domain": "climate",
+                "domain": domain,
                 "platform": "homekit_controller",
-                "unique_id": "source-climate",
+                "unique_id": unique_id,
             },
         }
     ]
@@ -2393,67 +2325,6 @@ async def test_options_flow_preserves_rejected_mapping_input(
         assert entity_reference_field(CONF_MOTION_ENTITY_ID) not in saved
 
 
-async def test_options_flow_updates_room_sensor_mapping(hass: HomeAssistant) -> None:
-    """Test the options flow identifies the selected room-sensor override."""
-
-    source_entry = MockConfigEntry(domain="homekit_controller")
-    source_entry.add_to_hass(hass)
-    source = er.async_get(hass).async_get_or_create(
-        "sensor",
-        "homekit_controller",
-        "room-sensor-b-temperature",
-        config_entry=source_entry,
-        suggested_object_id="room_sensor_b_temperature",
-    )
-    entry = _add_mock_entry(hass)
-    entry.runtime_data = _runtime_data(
-        thermostats=[],
-        sensors=[
-            _configured_sensor(
-                sensor_id=2002,
-                name="Room Sensor B",
-                slug="room_sensor_b",
-            )
-        ],
-    )
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "sensor_mapping"},
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "sensor_mapping"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_ID: "2002"},
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "sensor_mapping_detail"
-    assert result["description_placeholders"] == {
-        "item": "Room Sensor B (2002)",
-    }
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_TEMPERATURE_ENTITY_ID: source.entity_id},
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_SENSORS] == [
-        {
-            CONF_ID: 2002,
-            CONF_TEMPERATURE_ENTITY_ID: source.entity_id,
-            CONF_TEMPERATURE_ENTITY_REF: {
-                "registry_entry_id": source.id,
-                "domain": "sensor",
-                "platform": "homekit_controller",
-                "unique_id": "room-sensor-b-temperature",
-            },
-        }
-    ]
-
-
 async def test_options_flow_resolves_renamed_thermostat_mapping_default(
     hass: HomeAssistant,
 ) -> None:
@@ -2487,6 +2358,7 @@ async def test_options_flow_resolves_renamed_thermostat_mapping_default(
                     CONF_ID: 1001,
                     CONF_CLIMATE_ENTITY_ID: original_entity_id,
                     CONF_CLIMATE_ENTITY_REF: source_reference,
+                    CONF_FILTER_NOTICE_DAYS: 14,
                 }
             ],
         },
@@ -2517,7 +2389,9 @@ async def test_options_flow_resolves_renamed_thermostat_mapping_default(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert _suggested_values(result)[CONF_CLIMATE_ENTITY_ID] == renamed_entity_id
+    defaults = _suggested_values(result)
+    assert defaults[CONF_CLIMATE_ENTITY_ID] == renamed_entity_id
+    assert defaults[CONF_FILTER_NOTICE_DAYS] == 14
     assert entry.options[CONF_THERMOSTATS][0][CONF_CLIMATE_ENTITY_ID] == (
         original_entity_id
     )

@@ -71,12 +71,8 @@ class BinarySensorHelpersTest(unittest.TestCase):
             summary_window_end=None,
             thermostat_rows=(),
             sensor_rows=(),
-            summary_row_count=0,
             thermostats={
                 1: self.coordinator.ThermostatRuntimeSummary(
-                    thermostat_id=1,
-                    slug="main",
-                    label="Main",
                     latest_date=date(2026, 7, 3),
                     lag_days=2,
                     filter_changed_date=date(2026, 6, 18),
@@ -87,9 +83,6 @@ class BinarySensorHelpersTest(unittest.TestCase):
             },
             thermostat_metadata={
                 1: self.coordinator.ThermostatMetadata(
-                    thermostat_id=1,
-                    slug="main",
-                    label="Main",
                     data_begin=None,
                     data_end=datetime(2026, 7, 5, 11, tzinfo=UTC),
                     data_lag_minutes=480,
@@ -128,7 +121,6 @@ class BinarySensorHelpersTest(unittest.TestCase):
             },
             thermostat_settings={
                 1: self.coordinator.ThermostatSettingsSnapshot(
-                    thermostat_id=1,
                     source_details={},
                     settings={
                         "autoAway": True,
@@ -194,17 +186,13 @@ class BinarySensorHelpersTest(unittest.TestCase):
             cloud_stale.extra_state_attributes,
             {"lag_minutes": 480, "threshold_minutes": 420},
         )
-        metadata = data.thermostat_metadata[1]
-        fake_coordinator.data = replace(
-            data,
-            thermostat_metadata={1: replace(metadata, data_lag_minutes=420)},
-        )
-        self.assertFalse(cloud_stale.is_on)
-        fake_coordinator.data = replace(
-            data,
-            thermostat_metadata={1: replace(metadata, data_lag_minutes=421)},
-        )
-        self.assertTrue(cloud_stale.is_on)
+        for lag, stale in ((420, False), (421, True)):
+            with self.subTest(lag=lag):
+                fake_coordinator.data = replace(
+                    data,
+                    thermostat_metadata={1: replace(metadata, data_lag_minutes=lag)},
+                )
+                self.assertEqual(cloud_stale.is_on, stale)
         self.assertFalse(by_key["homekit_mapping_incomplete"].is_on)
         self.assertTrue(by_key["auto_away_enabled"].is_on)
         self.assertFalse(by_key["follow_me_enabled"].is_on)
@@ -227,22 +215,15 @@ class BinarySensorHelpersTest(unittest.TestCase):
         )
         self.assertTrue(sensor_in_use.available)
         self.assertIsNone(sensor_in_use.is_on)
-        fake_coordinator.data = replace(data, sensor_metadata={})
-        self.assertFalse(sensor_in_use.available)
-        fake_coordinator.data = replace(
-            data,
-            sensor_metadata={
-                10: replace(data.sensor_metadata[10], inactive=True),
-            },
-        )
-        self.assertFalse(sensor_in_use.available)
-        fake_coordinator.data = replace(
-            data,
-            sensor_metadata={
-                10: replace(data.sensor_metadata[10], deleted=True),
-            },
-        )
-        self.assertFalse(sensor_in_use.available)
+        sensor_metadata = data.sensor_metadata[10]
+        for rows in (
+            {},
+            {10: replace(sensor_metadata, inactive=True)},
+            {10: replace(sensor_metadata, deleted=True)},
+        ):
+            with self.subTest(rows=rows):
+                fake_coordinator.data = replace(data, sensor_metadata=rows)
+                self.assertFalse(sensor_in_use.available)
         fake_coordinator.data = data
         self.assertEqual(
             by_key["statistics_import_partial"].extra_state_attributes[
@@ -280,9 +261,6 @@ class BinarySensorHelpersTest(unittest.TestCase):
             filter_max_age_days=1,
         )
         summary = self.coordinator.ThermostatRuntimeSummary(
-            thermostat_id=1,
-            slug="main",
-            label="Main",
             latest_date=date(2026, 7, 5),
             lag_days=0,
             filter_changed_date=date(2026, 7, 3),
@@ -290,33 +268,18 @@ class BinarySensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=10,
             recent_runtime_hours_per_day=1,
         )
-        data = self.coordinator.BeestatRuntimeData(
-            config=self.config_model.BeestatConfig(thermostats=(old,), sensors=()),
-            fetched_at=datetime(2026, 7, 5, tzinfo=UTC),
-            projected_at=datetime(2026, 7, 5, tzinfo=UTC),
-            sync_success_at=None,
-            metadata_sync_success_at=None,
-            summary_rows=(),
-            summary_rows_full=True,
-            summary_window_start=None,
-            summary_window_end=None,
-            thermostat_rows=(),
-            sensor_rows=(),
-            summary_row_count=0,
-            thermostats={1: summary},
-            thermostat_metadata={},
-            sensor_metadata={},
-        )
-        fake_coordinator = _FakeCoordinator(data)
-        entity = self.binary_sensor.BeestatFilterDueProblemBinarySensor(
-            fake_coordinator,
+        now = datetime(2026, 7, 5, tzinfo=UTC)
+        fake_coordinator, entity = self._filter_due_entity(
             old,
+            summary,
+            fetched_at=now,
+            projected_at=now,
         )
         self.assertTrue(entity.is_on)
 
         current = replace(old, filter_max_age_days=90)
         fake_coordinator.data = replace(
-            data,
+            fake_coordinator.data,
             config=self.config_model.BeestatConfig(
                 thermostats=(current,),
                 sensors=(),
@@ -333,9 +296,6 @@ class BinarySensorHelpersTest(unittest.TestCase):
             filter_max_age_days=1,
         )
         summary = self.coordinator.ThermostatRuntimeSummary(
-            thermostat_id=1,
-            slug="zone_a",
-            label="Zone A",
             latest_date=date(2026, 7, 5),
             lag_days=1,
             filter_changed_date=date(2026, 7, 5),
@@ -343,13 +303,29 @@ class BinarySensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=0,
             recent_runtime_hours_per_day=1,
         )
+        fake_coordinator, entity = self._filter_due_entity(
+            thermostat,
+            summary,
+            fetched_at=datetime(2026, 7, 5, 12, tzinfo=UTC),
+            projected_at=datetime(2026, 7, 6, 3, tzinfo=UTC),
+        )
+
+        self.assertFalse(entity.is_on)
+        fake_coordinator.data = replace(
+            fake_coordinator.data, projected_at=datetime(2026, 7, 6, 4, tzinfo=UTC)
+        )
+        self.assertTrue(entity.is_on)
+
+    def _filter_due_entity(
+        self, thermostat, summary, *, fetched_at: datetime, projected_at: datetime
+    ):
         data = self.coordinator.BeestatRuntimeData(
             config=self.config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=(),
             ),
-            fetched_at=datetime(2026, 7, 5, 12, tzinfo=UTC),
-            projected_at=datetime(2026, 7, 6, 3, tzinfo=UTC),
+            fetched_at=fetched_at,
+            projected_at=projected_at,
             sync_success_at=None,
             metadata_sync_success_at=None,
             summary_rows=(),
@@ -358,22 +334,16 @@ class BinarySensorHelpersTest(unittest.TestCase):
             summary_window_end=None,
             thermostat_rows=(),
             sensor_rows=(),
-            summary_row_count=0,
             thermostats={1: summary},
             thermostat_metadata={},
             sensor_metadata={},
         )
-        coordinator = _FakeCoordinator(data)
+        fake_coordinator = _FakeCoordinator(data)
         entity = self.binary_sensor.BeestatFilterDueProblemBinarySensor(
-            coordinator,
+            fake_coordinator,
             thermostat,
         )
-
-        self.assertFalse(entity.is_on)
-        coordinator.data = replace(
-            data, projected_at=datetime(2026, 7, 6, 4, tzinfo=UTC)
-        )
-        self.assertTrue(entity.is_on)
+        return fake_coordinator, entity
 
 
 class _FakeCoordinator:

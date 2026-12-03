@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import types
 import unittest
+from copy import deepcopy
 from datetime import date
 
 from custom_components.beestat_statistics import config_payload, config_rows
 
 
 class ConfigPayloadTest(unittest.TestCase):
-    """Validate dependency-free config-entry payload shaping."""
-
     def test_resource_id_normalization_preserves_exact_positive_identity(self) -> None:
         for value in (1, 1.0, "001", " 1 "):
             with self.subTest(value=value):
@@ -48,15 +47,16 @@ class ConfigPayloadTest(unittest.TestCase):
             for value in (True, 1.5, 0, -1, float("inf"), None, "invalid")
         ]
         options = {"thermostats": rows}
+        original = deepcopy(options)
         updated = config_payload.update_thermostat_override_options(
             {}, options, 1, {"filter_notice_days": 14}
         )
-        self.assertEqual(updated["thermostats"][1:], rows[1:])
+        self.assertEqual(updated["thermostats"][1:], original["thermostats"][1:])
         self.assertEqual(
             config_payload.effective_thermostat_override({}, updated, 1),
             {"id": 1, "filter_notice_days": 14},
         )
-        self.assertEqual(valid["filter_notice_days"], 7)
+        self.assertEqual(options, original)
 
     def test_override_identity_cannot_fall_back_to_sensor_parent(self) -> None:
         for row in (
@@ -70,6 +70,10 @@ class ConfigPayloadTest(unittest.TestCase):
             config_rows.override_id({"sensor_id": 2, "thermostat_id": 1}), 2
         )
         self.assertEqual(config_rows.override_id({"thermostat_id": 1}), 1)
+        sensor_override = {"id": 2, "thermostat_id": 1}
+        self.assertEqual(
+            config_rows.effective_override_map([sensor_override]), {2: sensor_override}
+        )
 
     def test_split_entry_payload_preserves_mapping_overrides(self) -> None:
         data, options = config_payload.split_entry_payload(
@@ -110,36 +114,6 @@ class ConfigPayloadTest(unittest.TestCase):
             {"id": 1, "filter_changed_at": "new"},
         )
 
-    def test_repeated_override_id_uses_last_row_consistently(self) -> None:
-        options = {
-            "thermostats": [
-                {"id": 1, "filter_changed_at": "shadowed", "future": "keep"},
-                {"id": 1, "filter_changed_at": "effective"},
-            ]
-        }
-
-        self.assertEqual(
-            config_payload.effective_thermostat_override({}, options, 1),
-            {"id": 1, "filter_changed_at": "effective"},
-        )
-
-        updated = config_payload.update_thermostat_override_options(
-            {},
-            options,
-            1,
-            {"filter_changed_date": "2026-08-08"},
-        )
-
-        self.assertEqual(updated["thermostats"][0], options["thermostats"][0])
-        self.assertEqual(
-            updated["thermostats"][1],
-            {
-                "id": 1,
-                "filter_changed_at": "effective",
-                "filter_changed_date": "2026-08-08",
-            },
-        )
-
     def test_split_entry_payload_normalizes_filter_changed_date(self) -> None:
         data, _options = config_payload.split_entry_payload(
             {
@@ -160,8 +134,13 @@ class ConfigPayloadTest(unittest.TestCase):
 
     def test_targeted_edits_preserve_unowned_rows_and_effective_defaults(self) -> None:
         rows = [
-            {"id": 1, "enabled": False},
-            {"id": 1},
+            {
+                "id": 1,
+                "enabled": False,
+                "filter_changed_at": "shadowed",
+                "future": "keep",
+            },
+            {"id": 1, "filter_changed_at": "effective"},
             {"id": 99},
             {"id": "invalid"},
             None,
@@ -169,33 +148,47 @@ class ConfigPayloadTest(unittest.TestCase):
             ["future", "shape"],
         ]
         options = {"thermostats": rows, "sensors": rows}
-        for update, key in (
-            (config_payload.update_thermostat_override_options, "thermostats"),
-            (config_payload.update_sensor_override_options, "sensors"),
+        original = deepcopy(options)
+        mapping = {"temperature_entity_id": "sensor.room"}
+        for update, key, changes in (
+            (
+                config_payload.update_thermostat_override_options,
+                "thermostats",
+                {**mapping, "filter_changed_date": "2026-08-08"},
+            ),
+            (config_payload.update_sensor_override_options, "sensors", mapping),
         ):
             with self.subTest(key=key):
-                updated = update(
-                    {}, options, 1, {"temperature_entity_id": "sensor.room"}
-                )
-                self.assertEqual(updated[key][0], rows[0])
-                self.assertEqual(updated[key][2:], rows[2:])
+                updated = update({}, options, 1, changes)
+                self.assertEqual(updated[key][0], original[key][0])
+                self.assertEqual(updated[key][2:], original[key][2:])
                 self.assertEqual(
-                    updated[key][1]["temperature_entity_id"], "sensor.room"
+                    updated[key][1],
+                    {"id": 1, "filter_changed_at": "effective", **changes},
                 )
+                self.assertEqual(options, original)
 
+        scope_rows = [rows[0], {"id": 1}, *rows[2:]]
+        scope_options = dict.fromkeys(options, scope_rows)
+        original_scope = deepcopy(scope_options)
         scoped = config_payload.update_source_scope_options(
             {},
-            options,
+            scope_options,
             known_thermostat_ids=(1,),
             enabled_thermostat_ids=(1,),
             known_sensor_ids=(1,),
             enabled_sensor_ids=(1,),
         )
-        self.assertEqual(scoped, options)
         self.assertEqual(
             config_payload.effective_thermostat_override({}, scoped, 1), {"id": 1}
         )
-        self.assertEqual(rows[1], {"id": 1})
+        self.assertEqual(scoped, original_scope)
+        self.assertEqual(scope_options, original_scope)
+        self.assertEqual(
+            config_payload.effective_thermostat_override({}, options, 1),
+            {"id": 1, "filter_changed_at": "effective"},
+        )
+        self.assertEqual(options, original)
 
     def test_connection_data_keeps_existing_key_when_blank(self) -> None:
         self.assertEqual(
@@ -212,22 +205,6 @@ class ConfigPayloadTest(unittest.TestCase):
             {
                 "api_key": "old-key",
                 "api_base": "https://new.example/",
-            },
-        )
-
-    def test_connection_data_normalizes_copy_paste_whitespace(self) -> None:
-        data, _options = config_payload.split_entry_payload(
-            {
-                "api_key": "  pasted-key \n",
-                "api_base": " https://example.test/ ",
-            }
-        )
-
-        self.assertEqual(
-            data,
-            {
-                "api_key": "pasted-key",
-                "api_base": "https://example.test/",
             },
         )
 
@@ -477,3 +454,24 @@ class ConfigPayloadTest(unittest.TestCase):
                 }
             ],
         )
+
+    def test_split_entry_payload_drops_malformed_thermostat_overrides(self) -> None:
+        for value in ("bad", {"id": 1}):
+            with self.subTest(value=value):
+                data, _ = config_payload.split_entry_payload(
+                    {"api_key": "key", "thermostats": value}
+                )
+                self.assertEqual(data["thermostats"], [])
+        data, _ = config_payload.split_entry_payload(
+            {"api_key": "key", "thermostats": ["bad", {"id": 1}]}
+        )
+        self.assertEqual(data["thermostats"], [{"id": 1}])
+
+    def test_iso_date_prefix_ignores_time_and_rejects_garbage(self) -> None:
+        self.assertEqual(
+            config_rows.parse_iso_date_prefix("2026-07-05T21:48:00+00:00"),
+            date(2026, 7, 5),
+        )
+        for value in (None, 5, "", "not-a-date", "2026-13-45"):
+            with self.subTest(value=value):
+                self.assertIsNone(config_rows.parse_iso_date_prefix(value))

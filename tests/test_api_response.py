@@ -22,26 +22,21 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.api = api
 
-    def test_error_true_with_auth_message_starts_reauth_path(self) -> None:
-        with self.assertRaises(self.api.BeestatAuthError):
-            self.api._unwrap_response(
-                {"success": False, "error": True, "message": "Invalid API key"},
-                "thermostat",
-                "read_id",
-            )
-
-    def test_error_dict_with_auth_detail_starts_reauth_path(self) -> None:
-        with self.assertRaises(self.api.BeestatAuthError):
-            self.api._unwrap_response(
-                {
-                    "error": {
-                        "code": "forbidden",
-                        "detail": "API key does not have permission",
-                    }
-                },
-                "thermostat",
-                "read_id",
-            )
+    def test_auth_errors_start_reauth_path(self) -> None:
+        for payload in (
+            {"success": False, "error": True, "message": "Invalid API key"},
+            {
+                "error": {
+                    "code": "forbidden",
+                    "detail": "API key does not have permission",
+                }
+            },
+        ):
+            with (
+                self.subTest(payload=payload),
+                self.assertRaises(self.api.BeestatAuthError),
+            ):
+                self.api._unwrap_response(payload, "thermostat", "read_id")
 
     def test_non_auth_api_errors_do_not_expose_remote_payloads(self) -> None:
         secret = "remote-response-secret"
@@ -124,20 +119,6 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("!", fingerprint)
         self.assertNotIn("private-response-secret", fingerprint)
 
-    async def test_sync_false_response_is_retried_before_success(self) -> None:
-        session = _FakeSession([False, True])
-        client = self.api.BeestatClient(
-            session,
-            "secret-token",
-            "https://api.test/",
-            retries=2,
-        )
-
-        with patch.object(self.api.asyncio, "sleep", new=AsyncMock()):
-            self.assertEqual(await client.async_sync_resource("runtime"), [])
-
-        self.assertEqual(session.call_count, 2)
-
     async def test_failed_sync_distinguishes_envelope_and_boolean_false(self) -> None:
         cases = (
             ({"success": False, "data": False}, "unsuccessful_envelope"),
@@ -176,52 +157,35 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_envelope_reports_only_allowlisted_integer_codes(self) -> None:
         secret = "remote-response-secret"
-        for success, code in ((False, 1000), (0, 1003), (False, 1005), (0, 1505)):
-            with self.subTest(success=success, code=code):
-                session = _FakeSession(
-                    [
-                        {
-                            "success": success,
-                            "data": {
-                                "error_code": code,
-                                "error_message": f"Invalid API key {secret}",
-                                "error_detail": f"https://private.test/{secret}",
-                            },
-                        }
-                    ]
-                )
-                client = self.api.BeestatClient(
-                    session, "secret-token", "https://api.test/", retries=1
-                )
-                with self.assertRaises(self.api.BeestatApiError) as raised:
-                    await client.async_sync_runtime()
-                self.assertEqual(type(raised.exception), self.api.BeestatApiError)
-                self.assertEqual(
-                    client.redact_error(raised.exception),
-                    "Failed Beestat call runtime.sync: "
-                    "runtime.sync returned an unsuccessful response "
-                    "[failure=unsuccessful_envelope; "
-                    f"provider_error_code={code}] "
-                    "[attempts=1; final_http_status=200]",
-                )
-                self.assertNotIn(secret, client.redact_error(raised.exception))
-
-    async def test_failed_envelope_omits_unknown_or_malformed_code_fields(self) -> None:
-        secret = "remote-response-secret"
-        codes = (9999, True, False, 1000.0, "1000", secret, None, [], {"code": 1000})
-        payloads = [
-            {
-                "success": False,
-                "data": {
-                    "error_code": code,
-                    "error_message": secret,
-                    "error_detail": f"https://private.test/{secret}",
-                },
-            }
-            for code in codes
-        ]
-        payloads.extend(
+        invalid = (9999, True, False, 1000.0, "1000", secret, None, [], {"code": 1000})
+        nested_codes = (
+            (False, 1000, 1000),
+            (0, 1003, 1003),
+            (False, 1005, 1005),
+            (0, 1505, 1505),
+            *((False, code, None) for code in invalid),
+        )
+        cases = [
             (
+                {
+                    "success": success,
+                    "data": {
+                        "error_code": code,
+                        "error_message": (
+                            f"Invalid API key {secret}"
+                            if expected_code is not None
+                            else secret
+                        ),
+                        "error_detail": f"https://private.test/{secret}",
+                    },
+                },
+                expected_code,
+            )
+            for success, code, expected_code in nested_codes
+        ]
+        cases.extend(
+            (payload, None)
+            for payload in (
                 {"success": False, "data": {"code": 1000, "error_detail": secret}},
                 {"success": False, "error_code": 1000, "message": secret},
                 {"success": False, "data": [{"error_code": 1000, "value": secret}]},
@@ -229,7 +193,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                 {"success": False, "data": None},
             )
         )
-        for payload in payloads:
+        for payload, expected_code in cases:
             with self.subTest(payload=payload):
                 client = self.api.BeestatClient(
                     _FakeSession([payload]),
@@ -239,14 +203,19 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                 )
                 with self.assertRaises(self.api.BeestatApiError) as raised:
                     await client.async_sync_runtime()
+                self.assertIs(type(raised.exception), self.api.BeestatApiError)
+                code_detail = (
+                    f"; provider_error_code={expected_code}"
+                    if expected_code is not None
+                    else ""
+                )
                 self.assertEqual(
                     client.redact_error(raised.exception),
                     "Failed Beestat call runtime.sync: "
                     "runtime.sync returned an unsuccessful response "
-                    "[failure=unsuccessful_envelope] "
+                    f"[failure=unsuccessful_envelope{code_detail}] "
                     "[attempts=1; final_http_status=200]",
                 )
-                self.assertNotIn(secret, client.redact_error(raised.exception))
 
     async def test_sync_success_null_and_true_remain_successful(self) -> None:
         for payload in (None, True, {"success": True, "data": None}, {"data": True}):
@@ -269,23 +238,25 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await client.async_read_id("thermostat"), [data])
         self.assertEqual(session.call_count, 2)
 
-    async def test_failed_envelope_can_recover_without_changing_retry_policy(
-        self,
-    ) -> None:
-        session = _FakeSession(
-            [
+    async def test_sync_failure_can_recover_without_changing_retry_policy(self) -> None:
+        for failure, success, retries in (
+            (False, True, 2),
+            (
                 {"success": False, "data": {"error_code": 1003}},
                 {"success": True, "data": None},
-            ]
-        )
-        client = self.api.BeestatClient(
-            session, "secret-token", "https://api.test/", retries=4
-        )
-        sleep = AsyncMock()
-        with patch.object(self.api.asyncio, "sleep", new=sleep):
-            self.assertEqual(await client.async_sync_runtime(), [])
-        self.assertEqual(session.call_count, 2)
-        sleep.assert_awaited_once_with(2)
+                4,
+            ),
+        ):
+            with self.subTest(failure=failure):
+                session = _FakeSession([failure, success])
+                client = self.api.BeestatClient(
+                    session, "secret-token", "https://api.test/", retries=retries
+                )
+                sleep = AsyncMock()
+                with patch.object(self.api.asyncio, "sleep", new=sleep):
+                    self.assertEqual(await client.async_sync_runtime(), [])
+                self.assertEqual(session.call_count, 2)
+                sleep.assert_awaited_once_with(2)
 
     async def test_exhaustion_reports_final_http_status_after_mixed_responses(
         self,
@@ -374,69 +345,74 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.call_count, 1)
         sleep.assert_not_awaited()
 
-    async def test_http_error_does_not_expose_response_body(self) -> None:
-        secret = "http-response-secret"
-        session = _FakeSession([_FakeResponse({"error": secret}, status=500)])
-        client = self.api.BeestatClient(
-            session,
-            "secret-token",
-            "https://api.test/",
-            retries=1,
-        )
-
-        with self.assertRaisesRegex(
-            self.api.BeestatApiError,
-            r"Failed Beestat call thermostat\.read_id: "
-            r"thermostat\.read_id returned HTTP 500",
-        ) as raised:
-            await client.async_read_id("thermostat")
-
-        self.assertNotIn(secret, str(raised.exception))
-
-    async def test_deterministic_http_error_is_not_retried(self) -> None:
-        session = _FakeSession([_FakeResponse({}, status=400)])
-        client = self.api.BeestatClient(
-            session,
-            "secret-token",
-            "https://api.test/",
-            retries=3,
-        )
-        sleep = AsyncMock()
-
-        with (
-            patch.object(self.api.asyncio, "sleep", new=sleep),
-            self.assertRaisesRegex(
+    async def test_terminal_transport_failures_are_not_retried(self) -> None:
+        cases = (
+            (
+                "http-400",
+                _FakeResponse({}, status=400),
                 self.api.BeestatPermanentError,
                 r"thermostat\.read_id returned HTTP 400",
             ),
-        ):
-            await client.async_read_id("thermostat")
-
-        self.assertEqual(session.call_count, 1)
-        sleep.assert_not_awaited()
-
-    async def test_redirect_is_rejected_without_forwarding_credentials(self) -> None:
-        session = _FakeSession([_FakeResponse({}, status=302)])
-        client = self.api.BeestatClient(
-            session,
-            "secret-token",
-            "https://api.test/",
-            retries=3,
-        )
-        sleep = AsyncMock()
-
-        with (
-            patch.object(self.api.asyncio, "sleep", new=sleep),
-            self.assertRaisesRegex(
+            (
+                "redirect-302",
+                _FakeResponse({}, status=302),
                 self.api.BeestatPermanentError,
                 r"thermostat\.read_id refused HTTP redirect 302",
             ),
-        ):
-            await client.async_read_id("thermostat")
-
-        self.assertEqual(session.call_count, 1)
-        self.assertEqual(session.allow_redirects, [False])
-        sleep.assert_not_awaited()
+            (
+                "auth-401",
+                _FakeResponse({}, status=401),
+                self.api.BeestatAuthError,
+                None,
+            ),
+            (
+                "cancelled",
+                _FakeResponse({}, json_error=asyncio.CancelledError()),
+                asyncio.CancelledError,
+                None,
+            ),
+            *(
+                (
+                    name,
+                    _FakeResponse(
+                        {"data": [{"value": "x" * 64}]},
+                        json_error=(
+                            AssertionError("oversized declared body was read")
+                            if include_content_length
+                            else None
+                        ),
+                        include_content_length=include_content_length,
+                    ),
+                    self.api.BeestatApiError,
+                    "response exceeded the size limit",
+                )
+                for name, include_content_length in (
+                    ("oversize-declared", True),
+                    ("oversize-streamed", False),
+                )
+            ),
+        )
+        for name, response, error, message in cases:
+            with self.subTest(case=name):
+                session = _FakeSession([response])
+                client = self.api.BeestatClient(
+                    session,
+                    "secret-token",
+                    "https://api.test/",
+                    retries=3,
+                    max_response_bytes=32,
+                )
+                sleep = AsyncMock()
+                with (
+                    patch.object(self.api.asyncio, "sleep", new=sleep),
+                    self.assertRaises(error) as raised,
+                ):
+                    await client.async_read_id("thermostat")
+                if message is not None:
+                    self.assertRegex(str(raised.exception), message)
+                self.assertEqual(session.call_count, 1)
+                self.assertEqual(session.allow_redirects, [False])
+                sleep.assert_not_awaited()
 
     async def test_transient_http_error_is_retried(self) -> None:
         session = _FakeSession(
@@ -459,34 +435,6 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, [{"id": 1001}])
         self.assertEqual(session.call_count, 2)
         sleep.assert_awaited_once_with(2)
-
-    async def test_http_auth_failure_is_not_retried(self) -> None:
-        session = _FakeSession([_FakeResponse({}, status=401)])
-        client = self.api.BeestatClient(
-            session, "secret-token", "https://api.test/", retries=3
-        )
-        sleep = AsyncMock()
-        with (
-            patch.object(self.api.asyncio, "sleep", new=sleep),
-            self.assertRaises(self.api.BeestatAuthError),
-        ):
-            await client.async_read_id("thermostat")
-        self.assertEqual(session.call_count, 1)
-        sleep.assert_not_awaited()
-
-    async def test_cancelled_transport_propagates_without_retry(self) -> None:
-        session = _FakeSession([_FakeResponse({}, json_error=asyncio.CancelledError())])
-        client = self.api.BeestatClient(
-            session, "secret-token", "https://api.test/", retries=3
-        )
-        sleep = AsyncMock()
-        with (
-            patch.object(self.api.asyncio, "sleep", new=sleep),
-            self.assertRaises(asyncio.CancelledError),
-        ):
-            await client.async_read_id("thermostat")
-        self.assertEqual(session.call_count, 1)
-        sleep.assert_not_awaited()
 
     async def test_decode_runs_off_loop_and_cancelled_result_cannot_publish(
         self,
@@ -531,70 +479,33 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.call_count, 1)
         sleep.assert_not_awaited()
 
-    async def test_invalid_json_error_does_not_expose_parser_detail(self) -> None:
-        secret = "parser-response-secret"
-        session = _FakeSession([_FakeResponse({}, json_error=ValueError(secret))])
-        client = self.api.BeestatClient(
-            session,
-            "secret-token",
-            "https://api.test/",
-            retries=1,
-        )
-
-        with self.assertRaisesRegex(
-            self.api.BeestatApiError,
-            r"Failed Beestat call thermostat\.read_id: "
-            r"Beestat returned invalid response data",
-        ) as raised:
-            await client.async_read_id("thermostat")
-
-        self.assertNotIn(secret, str(raised.exception))
-
-    async def test_response_size_limit_is_not_retried(self) -> None:
-        session = _FakeSession([{"data": [{"value": "x" * 64}]}])
-        client = self.api.BeestatClient(
-            session,
-            "secret-token",
-            "https://api.test/",
-            retries=3,
-            max_response_bytes=32,
-        )
-        sleep = AsyncMock()
-
-        with (
-            patch.object(self.api.asyncio, "sleep", new=sleep),
-            self.assertRaisesRegex(
-                self.api.BeestatApiError,
-                "response exceeded the size limit",
+    async def test_transport_errors_do_not_expose_response_details(self) -> None:
+        secret = "private-response-detail"
+        cases = (
+            (
+                _FakeResponse({"error": secret}, status=500),
+                r"thermostat\.read_id returned HTTP 500",
             ),
-        ):
-            await client.async_read_id("thermostat")
-
-        self.assertEqual(session.call_count, 1)
-        sleep.assert_not_awaited()
-
-    async def test_streamed_body_limit_does_not_require_content_length(self) -> None:
-        session = _FakeSession(
-            [
-                _FakeResponse(
-                    {"data": [{"value": "x" * 64}]},
-                    include_content_length=False,
+            (
+                _FakeResponse({}, json_error=ValueError(secret)),
+                "Beestat returned invalid response data",
+            ),
+        )
+        for response, message in cases:
+            with self.subTest(message=message):
+                client = self.api.BeestatClient(
+                    _FakeSession([response]),
+                    "secret-token",
+                    "https://api.test/",
+                    retries=1,
                 )
-            ]
-        )
-        client = self.api.BeestatClient(
-            session,
-            "secret-token",
-            "https://api.test/",
-            retries=1,
-            max_response_bytes=32,
-        )
+                with self.assertRaisesRegex(
+                    self.api.BeestatApiError,
+                    rf"Failed Beestat call thermostat\.read_id: {message}",
+                ) as raised:
+                    await client.async_read_id("thermostat")
 
-        with self.assertRaisesRegex(
-            self.api.BeestatApiError,
-            "response exceeded the size limit",
-        ):
-            await client.async_read_id("thermostat")
+                self.assertNotIn(secret, str(raised.exception))
 
     def test_read_boolean_response_is_not_silently_empty(self) -> None:
         with self.assertRaisesRegex(

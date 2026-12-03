@@ -120,36 +120,6 @@ class EntityReferenceTest(unittest.TestCase):
             "climate.zone_a",
         )
 
-    def test_mapping_form_defaults_resolve_without_rewriting_storage(self) -> None:
-        source = FakeEntityEntry(
-            "registry-a",
-            "climate.zone_a_renamed",
-            "climate",
-            "homekit_controller",
-            "source-climate",
-        )
-        registry = FakeEntityRegistry([source])
-        reference = entity_reference.entity_reference_from_registry(
-            registry,
-            source.entity_id,
-        )
-        stored = {
-            "id": 1001,
-            "climate_entity_id": "climate.zone_a",
-            "climate_entity_ref": reference,
-            "filter_notice_days": 14,
-        }
-
-        defaults = entity_reference.mapping_form_defaults(
-            registry,
-            stored,
-            entity_reference.THERMOSTAT_STABLE_ENTITY_FIELDS,
-        )
-
-        self.assertEqual(defaults["climate_entity_id"], source.entity_id)
-        self.assertEqual(defaults["filter_notice_days"], 14)
-        self.assertEqual(stored["climate_entity_id"], "climate.zone_a")
-
     def test_mapping_form_defaults_hide_missing_source_and_recover(self) -> None:
         reference = {
             "registry_entry_id": "registry-a",
@@ -164,7 +134,7 @@ class EntityReferenceTest(unittest.TestCase):
         }
         registry = FakeEntityRegistry([])
 
-        missing_defaults = entity_reference.mapping_form_defaults(
+        missing_defaults = entity_reference.resolve_mapping_fields(
             registry,
             stored,
             entity_reference.SENSOR_STABLE_ENTITY_FIELDS,
@@ -180,7 +150,7 @@ class EntityReferenceTest(unittest.TestCase):
                 "room-sensor-a-temperature",
             )
         ]
-        restored_defaults = entity_reference.mapping_form_defaults(
+        restored_defaults = entity_reference.resolve_mapping_fields(
             registry,
             stored,
             entity_reference.SENSOR_STABLE_ENTITY_FIELDS,

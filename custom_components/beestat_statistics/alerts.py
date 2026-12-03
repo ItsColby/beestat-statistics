@@ -7,8 +7,7 @@ from typing import Any
 MAX_STATE_ALERT_EXAMPLES = 3
 MAX_STATE_ALERT_VALUE_LENGTH = 96
 _STATE_ALERT_FIELDS = ("code", "type", "severity", "timestamp")
-# Ecobee Alert Object: the documented maintenance/reminder identifiers.
-# See the Ecobee API v1 Alert Object documentation, Alert Numbers table.
+# Ecobee API v1 Alert Object, Alert Numbers table.
 _MAINTENANCE_ALERT_CODES = frozenset(
     {"3130", "3131", "3132", "3133", "3134", "3135", "3136", "3137", "3138", "3140"}
 )
@@ -68,17 +67,27 @@ def classify_active_alerts(alerts: tuple[dict[str, Any], ...]) -> str:
 
     if not alerts:
         return "none"
-    categories = {_classify_alert(alert) for alert in alerts}
+    categories = {_classify_alert(normalize_alert(alert)) for alert in alerts}
     for category in _CATEGORY_PRIORITY:
         if category in categories:
             return category
     return "unknown"
 
 
-def _classify_alert(alert: dict[str, Any]) -> str:
-    """Classify one alert so a routine reminder cannot hide an unknown problem."""
+def is_filter_alert(alert: dict[str, Any]) -> bool:
+    """Identify source alerts eligible for filter-change dismissal."""
 
     alert = normalize_alert(alert)
+    code = str(alert.get("code") or "").strip().lower()
+    if code in {"3137", "3138", "filter"}:
+        return True
+    text = " ".join(str(alert.get(field) or "").lower() for field in ("type", "text"))
+    return "filter" in text and _classify_alert(alert) == "maintenance"
+
+
+def _classify_alert(alert: dict[str, Any]) -> str:
+    """Classify one normalized alert so a reminder cannot hide an unknown problem."""
+
     code = _bounded_scalar(alert.get("code"))
     if code in _MAINTENANCE_ALERT_CODES:
         return "maintenance"
@@ -97,18 +106,13 @@ def _classify_alert(alert: dict[str, Any]) -> str:
         "furnace",
         "heating",
         "high temp",
-        "high temperature",
         "low temp",
-        "low temperature",
-        "not cooling",
-        "not heating",
         "system fault",
         "temperature alert",
     )
     maintenance_terms = (
         "clean",
         "filter",
-        "inspection",
         "inspect",
         "maintenance",
         "replace",

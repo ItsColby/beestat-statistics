@@ -1,10 +1,4 @@
-"""Object collection for independent-hour history at rest.
-
-Only a completed operation whose durable root equals the adopted cache is
-collected. Proof and operation generations outside the root are swept, fences
-are kept, and of sources only unreachable integration deltas built on a
-superseded baseline are deleted.
-"""
+"""Object collection for independent-hour history at rest."""
 
 from __future__ import annotations
 

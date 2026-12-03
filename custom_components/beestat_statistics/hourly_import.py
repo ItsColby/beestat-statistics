@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from datetime import timedelta
 from hashlib import sha256
 from typing import Any
 
@@ -24,7 +23,6 @@ from .hourly_import_core import (
     _partition_resources,
 )
 
-_HOUR = timedelta(hours=1)
 _SAVES = "beestat_hourly_storage_tasks"
 
 

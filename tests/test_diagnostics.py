@@ -115,9 +115,6 @@ class DiagnosticsTest(unittest.TestCase):
             motion_entity_id="binary_sensor.room_sensor_a_motion",
         )
         summary = self.coordinator.ThermostatRuntimeSummary(
-            thermostat_id=1001,
-            slug="zone_a",
-            label="Zone A",
             latest_date=None,
             lag_days=None,
             filter_changed_date=None,
@@ -134,9 +131,6 @@ class DiagnosticsTest(unittest.TestCase):
             ),
         )
         metadata = self.coordinator.ThermostatMetadata(
-            thermostat_id=1001,
-            slug="zone_a",
-            label="Zone A",
             data_begin=None,
             data_end=None,
             data_lag_minutes=None,
@@ -168,7 +162,6 @@ class DiagnosticsTest(unittest.TestCase):
             summary_window_end=None,
             thermostat_rows=(),
             sensor_rows=(),
-            summary_row_count=0,
             thermostats={1001: summary},
             thermostat_metadata={1001: metadata},
             sensor_metadata={},
