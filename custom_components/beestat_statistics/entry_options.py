@@ -15,7 +15,7 @@ from .config_payload import (
     effective_thermostat_override,
     update_thermostat_override_options,
 )
-from .config_rows import isoformat_or_none
+from .config_rows import isoformat_or_none, parse_iso_date_prefix
 from .const import (
     CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
     CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
@@ -168,7 +168,7 @@ def saved_filter_boundary(
         datetime.fromisoformat(changed_at).astimezone(UTC)
         if changed_at is not None
         else None,
-        date.fromisoformat(changed_date) if changed_date is not None else None,
+        parse_iso_date_prefix(changed_date),
         event.request_id if event is not None else None,
     )
 

@@ -220,6 +220,7 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
             return found
 
         docs = (ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")))
+        checked = 0
         for doc in docs:
             text = re.sub(
                 r"```.*?```", "", doc.read_text(encoding="utf-8"), flags=re.DOTALL
@@ -227,6 +228,7 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
             for target, anchor in re.findall(r"\]\(([^)#\s]*)#([^)\s]+)\)", text):
                 if "://" in target:
                     continue
+                checked += 1
                 linked = (doc.parent / target).resolve() if target else doc
                 self.assertTrue(linked.is_file(), f"{doc.name}: {target} is missing")
                 self.assertIn(
@@ -234,6 +236,7 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
                     anchors(linked),
                     f"{doc.name} links a missing anchor {target}#{anchor}",
                 )
+        self.assertGreater(checked, 0, "no anchor links were checked")
 
     def test_translations_do_not_use_core_references(self) -> None:
         # Hassfest does not resolve key references in a custom integration's
