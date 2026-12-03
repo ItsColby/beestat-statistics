@@ -1,10 +1,6 @@
 # Using Beestat Statistics
 
-After [installation and connection](../README.md), use this guide to choose
-sources, interpret their data, and maintain filter records. Thermostat control
-continues through the integration that already provides it. Beestat Statistics
-adds historical statistics, cloud context, and locally calculated filter
-estimates.
+[Installation and connection](../README.md#get-connected)
 
 ## Choose what to include
 
@@ -18,8 +14,8 @@ open its options.
   After hourly adoption, additional hourly quantities still need an explicit
   statistics selection; source discovery alone does not adopt them.
 - **Confirm automatic mappings** previews available HomeKit matches and saves
-  them as explicit entity-registry references. Unresolved or conflicting
-  matches remain unresolved. Review again if the preview changes before save.
+  them as explicit entity-registry references. Review again if the preview
+  changes before save.
 - **Map a thermostat** selects its climate, temperature, occupancy, and motion
   entities and configures its filter policy.
 - **Map a room sensor** selects its local entities, optional owning-thermostat
@@ -30,9 +26,9 @@ mappings of the same type; a thermostat probe from another integration needs a
 matching hardware serial. Saved registry references follow entity renames.
 Clearing an entity override permits automatic matching again. Conflicts disable
 affected device linking and temperature projections and create a Repair.
-Unmatched sources can still supply Beestat data on integration-owned devices.
+Beestat entities appear on matched devices or integration-owned fallback devices.
 An explicitly selected Ecobee built-in probe remains distinct from the displayed
-thermostat temperature, which may combine rooms. If that cloud probe becomes
+thermostat temperature, which may combine rooms. If the selected probe becomes
 unavailable, the displayed temperature does not replace it.
 
 **Import timing** controls scheduled syncs and Recorder imports:
@@ -60,34 +56,36 @@ manufacturer recommendations:
 
 Only one Beestat Statistics entry is supported. **Reconfigure** validates a
 replacement API key or endpoint; a blank key keeps the saved key.
-**Reauthenticate** requires a valid replacement key. The endpoint must use HTTPS
-and contain no embedded credentials, query string, or fragment. The saved key
-is sent to that endpoint, so change it only for an intended compatible service.
+**Reauthenticate** requires a valid replacement key. The integration sends the
+key to the configured endpoint after verifying it uses HTTPS and contains no
+embedded credentials, query string, or fragment. Change the endpoint only for an
+intended compatible service.
 
-Connection validation also checks account continuity using thermostat identity.
-A connection without identifiable thermostats cannot establish continuity.
-If the account cannot be matched, explicit confirmation is required. Continuing
-clears source selections and per-source overrides, including mappings, filter
-policy, and saved filter changes. Recorder history remains. Sources missing
+Setup, reauthentication, and reconfiguration require an identifiable thermostat.
+A validated account that cannot be matched to the saved account requires
+confirmation before replacement. An unchanged legacy connection can save its
+first account identity directly. Confirming a replacement clears source
+selections and per-source overrides, including mappings, filter policy, and
+saved filter changes. Recorder history remains. Sources missing
 from the new account stop updating; a new source with the same stable slug may
 continue an existing legacy statistics series. Adopted hourly statistics require
 their saved account/resource identity and block continuation after incompatible
 account changes.
 
 Configuration is managed in the UI; YAML configuration is not supported, so
-remove any `beestat_statistics` entry from `configuration.yaml`. Use `get_configuration` to distinguish saved
-overrides from effective configuration.
+remove any `beestat_statistics` entry from `configuration.yaml`. Use
+[`get_configuration`](#call-actions-and-handle-their-results) to distinguish
+saved overrides from effective configuration. Upgrade config entries older than
+version 1.6 through v2026.10.7 first.
 
 ## Read the data at the right level
 
 ### Historical statistics
 
-Recorder imports use external IDs beginning `beestat:`. These are statistics,
-not ordinary sensor entities. Entries retain daily imports until an explicit
-hourly selection is applied. Legacy daily cumulative series include combined
-cooling, heating, and fan runtime; individual compressor/auxiliary stages and available
-humidifier, dehumidifier, ventilator, and economizer runtime; and heating/cooling
-degree days. Runtime uses hours.
+Recorder imports use external statistic IDs beginning `beestat:`. Daily
+cumulative series include combined cooling, heating, and fan runtime, individual
+compressor and auxiliary stages, available humidifier, dehumidifier, ventilator
+and economizer runtime, and heating/cooling degree days. Runtime uses hours.
 Stage/accessory series appear after nonzero runtime is observed. Once imported,
 they remain eligible for corrections to zero; never-observed hardware stays
 omitted.
@@ -96,43 +94,27 @@ Daily measurement series include indoor/outdoor humidity, outdoor temperature,
 heat/cool setpoints, and selected room-sensor temperature, air quality, CO2, and
 TVOC. Occupancy history is included for a room sensor with an occupancy mapping.
 Temperature statistics use °F; humidity, air quality, and occupancy use percent;
-CO2 uses ppm; TVOC uses ppb with the source value unchanged (multiplier 1).
+CO2 uses ppm; TVOC uses ppb with the source value unchanged.
 [Beestat's runtime export](https://github.com/beestat/app/blob/2460cf2dc63fdbb247325f60c2b213c240dabb2d/api/runtime.php#L1087-L1093)
-define that historical unit. Home Assistant's native Ecobee `actualVOC` path
+defines that historical unit. Home Assistant's native Ecobee `actualVOC` path
 declares µg/m³; it is a separate source contract, not a conversion for this history.
 Negative concentrations and nonnumeric or nonfinite values are omitted.
-Five-minute point history is
-aggregated into daily mean/min/max rows, not imported as five-minute Recorder history. Available source
-fields determine which statistics have values.
-Home Assistant can convert temperature statistics to its preferred display unit.
+Five-minute point fields supply daily mean/min/max values when available.
+Home Assistant can convert temperatures to its preferred display unit.
 
 For a thermostat slug `main`, examples include
 `beestat:main_fan_runtime_hours` and `beestat:main_cool_setpoint`; a room-sensor
-slug `study` produces `beestat:study_temperature`. Keep slugs stable when history
-continuity matters. Entity identity uses numeric source IDs and is separate
-from these statistic IDs. Excluding or removing a source does not delete history.
+slug `study` produces `beestat:study_temperature`. Keep slugs stable to preserve
+daily statistics continuity. Entity identity uses numeric source IDs. Excluding
+or removing a source leaves its history intact.
 
-The daily format is represented as one-hour Recorder rows, so an hourly chart
-cannot recover the day's individual hours from those rows. Explicit hourly
-statistics use actual five-minute observations grouped into complete UTC hours.
-Runtime values are logical hours of observed operation; stable native destinations
-use rate rows so a missing hour cannot break later totals. Discover the exact
-IDs and physical quantities through `get_configuration`; do not construct IDs
-from names. Admission freezes legacy writes for selected quantities while other
-enabled, unselected quantities continue daily imports. Existing daily history
-and charts retain their IDs until you update their consumers.
+Daily imports are the default. Recorder stores each daily aggregate as one
+hourly row. Adopt [hourly history](#qualified-independent-hour-history) for
+qualified individual hours and update existing charts to use the adopted IDs.
+Enabled quantities without an hourly reservation continue daily imports.
 
-An hourly value requires twelve valid five-minute slots and a closed source hour.
-Missing or invalid observations are gaps, never zero activity. VOC is eligible
-for hourly statistics in ppb, without rescaling. New quantities require explicit
-admission. Disabling or renaming a selected quantity does not
-restart its daily writer.
-
-Use `get_hourly_coverage` with `contract_version: 3` alongside hourly charts. It
-returns qualified values, source and native verification, explicit eligible
-intervals and observed/expected counts. Show incomplete coverage beside partial
-amounts; a missing complete total is not zero. Current and trailing unclosed hours
-remain provisional. Pending corrections suppress affected values until verified.
+Show [qualified coverage](hourly-history-v3.md#consumer-display-semantics) beside
+hourly charts and partial amounts.
 
 ### Context and health entities
 
@@ -141,13 +123,13 @@ remain provisional. Pending corrections suppress affected values until verified.
 | Current comfort profile | Beestat's reported current profile context. |
 | Scheduled comfort profile / next scheduled time | Schedule projected from cached program data in the thermostat's timezone when supplied, with Home Assistant's timezone as fallback. |
 | Beestat-reported sensor in use / in-use sensor count | Cloud-reported participation; not a fresh local occupancy reading. |
-| Configured profile room temperature spread | Spread of mapped local temperatures for configured profile membership; inspect coverage attributes before using it. |
+| Configured profile room temperature spread | Spread of mapped local temperatures for configured profile membership, updated as local readings change. Inspect coverage attributes before use. |
 | Active alert / count / category | Upstream alerts. The category is the highest-ranked of `equipment`, `unknown` (an unrecognized alert), `sensor` (a remote sensor not communicating), `maintenance` and `info` (a remote sensor detected or re-established), or `none`. |
 | Equipment alert | On for an `equipment` or `unknown` category; a remote-sensor, maintenance or informational alert alone leaves it off. |
 | Runtime summary latest date / lag / stale | Age of daily summary coverage. |
 | Cloud data end / lag / stale | Age of the source's data horizon, independent of a successful request. |
 | Status / sync timestamps | Acquisition and import health. |
-| Import partial / skipped windows | Whether source windows were omitted or selected hourly coverage is incomplete; skipped-window counts describe acquisition gaps. Import partial's `last_import_hourly_coverage_incomplete` and `last_import_hourly_blocked_reason` attributes identify an hourly cause when no window was skipped. Writer details report the continuing daily import counts, and `hourly_blocked_reason` identifies a held hourly pass. |
+| Import partial / skipped windows | Whether source windows were omitted or selected hourly coverage is incomplete; skipped-window counts describe acquisition gaps. Import partial's `last_import_hourly_coverage_incomplete` and `last_import_hourly_blocked_reason` attributes identify an hourly cause when no window was skipped. Writer details report the continuing daily import counts and the same hourly cause in `hourly_blocked_reason`. |
 
 Profiles do not establish live hold state. Reported sensor use is separate from
 configured membership and Follow Me weighting; missing metadata is unknown.
@@ -174,11 +156,7 @@ alert thresholds, service reminders, comfort features, and available audio
 settings. These details are disabled by default and are read-only. Unsupported
 settings can be unavailable; they are not inferred.
 
-Startup performs an initial runtime refresh, then a background statistics import
-without another sync request. Scheduled imports use the configured interval.
-Cached schedule transitions, local-date changes, and freshness thresholds are
-reevaluated between polls. Mapped local temperature changes update the room
-spread without a cloud request. This does not make cached cloud values live.
+[Startup and updates between polls](architecture.md#clocks-and-source-quality)
 
 ## Maintain a filter record
 
@@ -189,17 +167,15 @@ spread without a cloud request. This does not make cached cloud values live.
 | You replaced the filter now | Press **Mark filter changed**. Saves the press time as a replacement and attempts to acknowledge matching filter alerts. |
 | You are recording a replacement at its actual earlier time | Use `record_filter_change` with the prior boundary and a unique request ID. |
 | The saved replacement date is wrong | Edit **Filter changed date**. Saves a correction and clears the exact-time boundary without acknowledging filter alerts. |
-| The date is right and you now know its exact time | Use `repair_filter_change_boundary`. Saves a correction and refreshes runtime; it does not acknowledge alerts or change Ecobee settings. |
+| The date is right and you now know its exact time | Use `repair_filter_change_boundary`. Saves a correction and refreshes runtime without acknowledging alerts. |
 
-The effective replacement boundary prefers a saved exact timestamp, then a
-Home Assistant date override, then a configured/discovered helper, then Beestat's
-date. A date-only record cannot locate the replacement within that day. A saved
-exact boundary uses five-minute Beestat history to separate earlier fan runtime
-from the new filter's runtime; a partial five-minute interval remains uncertain.
-The latest `filter_change_event` describes the saved action and its source. It is
-neither a full maintenance history nor independent proof of physical work.
-Date-only input omits the ambiguous change day. None of these operations writes
-Ecobee settings or Beestat's sync-owned filter metadata.
+The effective boundary prefers a saved exact timestamp, then a Home Assistant
+date override, then a configured or discovered helper, then Beestat's date.
+An exact boundary counts complete five-minute intervals after the timestamp and
+leaves the crossing interval uncertain. A date-only boundary omits the change day.
+`filter_change_event` holds the latest action. Keep physical-work evidence and
+maintenance history in your own workflow.
+These actions leave Ecobee settings and Beestat's sync-owned filter metadata alone.
 
 New timestamped replacements and repairs must be within the last 31 days and
 not in the future. A new replacement must follow the saved exact timestamp and
@@ -209,20 +185,19 @@ ambiguous or nonexistent offset-free local times are rejected.
 
 ### Interpret the estimate and its uncertainty
 
-Filter runtime counts observed fan operation. Missing or invalid source records
-are gaps, not zero runtime. The recent rate uses complete days in the preceding
-30-day window, excluding today and incomplete days. The runtime due date projects
-remaining hours at that rate; the maximum-age date applies the calendar limit.
+Filter runtime estimates exposure from observed fan operation. Missing or invalid
+records leave gaps. The recent rate uses complete days in the preceding 30-day
+window, excluding today. The runtime due date projects remaining hours at that
+rate. The maximum-age date applies the calendar limit.
 **Filter due date** is the earlier available date. **Filter due soon** follows
 that projected date and the configured notice window, independently of **Filter
 due**. It remains on at and after the projected date; a zero-day notice starts on
 that date. It sends no notification by itself.
 
-**Filter due** is true when the calendar limit has expired or observed runtime
-proves the runtime limit was reached. A projected due date alone is not that
-proof. The binary sensor can be unknown when missing exposure prevents proving
-the filter remains below the limit. Once observed runtime reaches the limit,
-gaps cannot undo that proof; the calendar limit also remains usable.
+**Filter due** is true when the calendar limit expires or observed runtime reaches
+its limit. It can be unknown even with a projected due date when gaps prevent
+proving the filter remains below its limit. These estimates cannot measure filter
+condition.
 
 Read the quality attributes alongside the number: `runtime_coverage`,
 `runtime_is_lower_bound`, `runtime_source_data_end`,
@@ -235,9 +210,9 @@ and excluded day counts describe the rate's evidence.
 maximum-age date and the runtime due date recomputed as if the entire unknown
 interval had been fan runtime. It equals the due date when coverage is complete
 and is unknown when the unknown interval is unbounded or runtime is missing.
-A gap whose earliest date is close to **Filter due date** is immaterial. Like
-`runtime_unknown_interval_minutes`, it can move as unreported time elapses and
-does not change `forecast_revision` by itself.
+As unreported time elapses, it and `runtime_unknown_interval_minutes` can change.
+Changes to these two fields alone leave `forecast_revision` unchanged. A change
+in **Filter due** advances it.
 
 **Filter due date**, **Filter days remaining**, and **Filter changed date** are
 enabled by default. **Filter due**, **Filter due soon**, and the runtime, recent
@@ -249,23 +224,18 @@ For automations, read the complete **Filter due date** attribute snapshot and
 These current-state details, including exact boundaries and receipts, are
 excluded from Recorder history.
 
-A saved replacement can return successfully with `boundary_status: pending_data`.
-The integration retries pending exact boundaries every 15 minutes while the
-replacement timestamp is within its six-hour fast-retry window. An older
-replacement recorded now does not start a new six-hour window. Regular refreshes
-can reconcile it later. `finalized` means the saved change-day baseline was
-reconciled; inspect current runtime quality for later gaps and source corrections.
-`source_gap` means Beestat history has passed the replacement but lacks
-change-day intervals an exact baseline needs, such as a replacement recorded
-during a thermostat outage: no exact baseline is pending, so the 15-minute
-retries stop and none is saved. `boundary_reconciled_at` is then set while
+Successful replacements can have `boundary_status: pending_data`. Pending exact
+boundaries retry every 15 minutes for six hours from the replacement timestamp.
+Regular refreshes can reconcile older boundaries. `finalized` means the
+change-day baseline was reconciled. Check current runtime quality for later gaps
+and corrections. `source_gap` means Beestat history has passed the replacement
+but lacks the intervals an exact baseline needs, for example after a thermostat
+outage. The fast retries stop and `boundary_reconciled_at` is set while
 `change_day_runtime_baseline_seconds` is empty; read `boundary_status` rather
-than inferring it from those fields. Runtime still counts only reported
-intervals after the replacement, so observed runtime remains a lower bound: a
-threshold it reaches is proven (`runtime_threshold_reached`), and missing
-intervals after the replacement remain in `runtime_unknown_interval_minutes`.
-The status can still change if Beestat revises history; a later backfill
-finalizes it.
+than inferring it from those fields. Observed runtime remains a lower bound
+after the replacement. It can still establish `runtime_threshold_reached`.
+Missing post-replacement intervals remain in `runtime_unknown_interval_minutes`.
+A later Beestat backfill can finalize the baseline.
 
 ## Call actions and handle their results
 
@@ -306,12 +276,11 @@ data:
   skip_sync: false
 ```
 
-The **Refresh runtime** button updates current integration data; **Import
-statistics** also writes Recorder statistics. `skip_sync: true` skips Beestat sync
-requests only. Imports and rebuilds still read the network and use the entry's
-per-quantity writer selection. Hourly imports reconcile an existing pending batch
-before acquiring new hourly point history. Unselected enabled quantities continue
-daily imports when hourly work is held and saved ownership remains verifiable.
+On the Beestat service device, **Refresh runtime** updates current data and
+**Import statistics** also writes Recorder statistics. `skip_sync: true` skips
+Beestat sync requests only. Imports and rebuilds still read the network and use
+the entry's per-quantity writer selection. See
+[hourly reconciliation and holds](hourly-history-v3.md#routine-corrections-after-adoption).
 
 To rewrite statistics after an older source correction:
 
@@ -323,9 +292,10 @@ data:
   end_date: "2026-08-31"
 ```
 
-Omit `thermostat_id` to rebuild all configured sources. Daily mode reads earlier
-available summary history to seed cumulative totals. Hourly history uses actual
-point observations and verified per-hour proofs within its 366-elapsed-day bound.
+Omit `thermostat_id` to rebuild all configured sources. Daily mode reads the full
+available summary baseline, including history before the write start, to seed
+cumulative totals. Hourly history uses actual point observations and verified
+per-hour proofs within its 366-elapsed-day bound.
 Measurement writes obey the selected local dates; cumulative writes continue from
 the start through the latest available source interval so later totals remain
 consistent. `end_date` is therefore not a hard write boundary for cumulative
@@ -334,40 +304,22 @@ replace missing hourly observations.
 
 ### Qualified independent-hour history
 
-The v3 contract keeps each physical quantity on a stable identity and
-returns values with explicit point completeness, source qualification and native
-verification. Read its descriptors from `get_configuration`, then pass explicit
-`quantity_ids` and `contract_version: 3` to `get_hourly_coverage`. Both reads
-leave source, journal and Recorder state unchanged. Current or incomplete
-observations remain visibly unqualified; missing observations are never zero.
+Use `get_configuration` to [discover identities](hourly-history-v3.md#discover-identities)
+and `get_hourly_coverage` to [query history](hourly-history-v3.md#read-logical-history).
 
-An active administrator uses `stage_hourly_source` to retain bounded native
-uploads, `plan_hourly_history` to inspect an exact read-only proposal, and
-`apply_hourly_history` to accept that proposal for the entry's background worker.
-For a separately reviewed quantity correction, `stage_hourly_correction` retains
-the sealed document and its original evidence without changing Recorder. Pass
-the returned `correction_id` in the plan's `correction_ids`, inspect replacements
-and explicit holds, then accept that exact plan. Unqualified or changed evidence
-keeps the affected hour held; it never becomes a zero observation. See the
-[correction contract](hourly-history-v3.md#stage-a-reviewed-quantity-correction) before
-preparing a document or recovery set.
-Admission preserves the selected quantity's writer reservation through failures.
-Contract 3 is the supported hourly floor; see
-[Qualified hourly history](hourly-history-v3.md) for the retired routes and the
-older-journal path. Prepare compatible consumers and a consistent recovery set
-before admission.
-
-See [the complete v3 contract](hourly-history-v3.md) for staging manifests,
-original-byte limits, request examples, hourly/daily eligibility, stable paging,
-operation progress and interrupted-work recovery.
+Follow the [hourly history guide](hourly-history-v3.md) for compatibility and
+recovery, [`stage_hourly_source`](hourly-history-v3.md#stage-an-immutable-source-chunk)
+and [`stage_hourly_correction`](hourly-history-v3.md#stage-a-reviewed-quantity-correction)
+for evidence, and [the admission procedure](hourly-history-v3.md#plan-and-apply-one-exact-operation)
+for `plan_hourly_history` and `apply_hourly_history`.
 
 ### Read source points without importing
 
 An active Home Assistant administrator can call `get_raw_points` for one
 configured thermostat or room sensor. It uses the loaded entry's existing client
 and cached resource identity. It reads Beestat history without requesting sync,
-refreshing metadata, importing statistics, reconciling pending effects or saving
-configuration. It cannot admit hourly quantities or repair history.
+refreshing metadata, admitting or repairing hourly history, importing statistics,
+reconciling pending effects, or saving configuration.
 
 ```yaml
 action: beestat_statistics.get_raw_points
@@ -444,9 +396,8 @@ data:
 ## Resolve a problem
 
 - **Connection/authentication:** follow Reauthenticate for rejected keys or
-  Reconfigure for endpoint repairs. Invalid endpoints are blocked before the
-  key is sent. A successful connection check with no identifiable thermostats
-  cannot complete setup.
+  Reconfigure for endpoint repairs. See [connection validation](#connection-and-configuration)
+  if Beestat returns no usable thermostat identity.
 - **Missing or conflicting mappings:** inspect the Repair and effective
   configuration, select registered entities for the correct physical device,
   and reload when instructed. Run Refresh runtime if options have no discovered
@@ -464,25 +415,18 @@ data:
 - **Hourly holds or incomplete charts:** inspect `hourly_statistics` and
   `get_hourly_coverage`. Missing observations, pending reconciliation, changed
   source identity and incompatible metadata need different recovery. Preserve the
-  saved intent when reconciliation is pending. During a source dispute, native
-  charts can still show previously committed values while qualified coverage
-  returns null. See [routine source holds](hourly-history-v3.md#routine-corrections-after-adoption)
-  for recovery. Do not replace missing observations with zero.
+  saved intent when reconciliation is pending. See
+  [what native charts show during a hold and how to recover](hourly-history-v3.md#routine-corrections-after-adoption).
 - **Unexpected filter estimate:** inspect the effective date source, boundary
   status, recent complete-day count, and runtime quality before changing policy.
   Use corrections for erroneous records, not another replacement action.
 
-Download integration diagnostics and retain relevant sanitized log messages for
-an issue. Diagnostics provide redacted aggregate evidence, excluding private
-source identities, exact filter records, credentials, and raw history. Review
-files before sharing them. Implementation contracts and source
-limits are in [architecture](architecture.md); reproducible checks and
-contribution guidance are in [development](development.md).
+For an issue, download [integration diagnostics](architecture.md#transport-privacy-and-verification-boundaries)
+and retain relevant sanitized log messages. Review files before sharing them.
 
-For optional notifications, the [stale-runtime blueprint](../blueprints/automation/beestat_statistics/stale_runtime_notification.yaml)
-uses your chosen lag sensor, threshold, duration, and notification actions.
-Use its [raw blueprint URL](https://raw.githubusercontent.com/ItsColby/beestat-statistics/main/blueprints/automation/beestat_statistics/stale_runtime_notification.yaml)
-when importing it into Home Assistant.
+For optional stale-runtime notifications, use the
+[raw blueprint URL](https://raw.githubusercontent.com/ItsColby/beestat-statistics/main/blueprints/automation/beestat_statistics/stale_runtime_notification.yaml)
+to import the [blueprint](../blueprints/automation/beestat_statistics/stale_runtime_notification.yaml).
 Normal operation needs no automation; there are no custom device triggers or
 conditions.
 
@@ -490,6 +434,5 @@ To uninstall, remove the integration entry, remove its Marketplace download if
 present, and restart Home Assistant after removing the integration files.
 Native integration entities are removed and future imports stop; imported
 external statistics may remain. Shared HomeKit/Ecobee devices are preserved.
-The hourly-history journal (`.storage/beestat_statistics.<entry_id>.hourly_import`)
-and its object store (the same path plus `.objects`) also stay after removal as
-a recovery set; delete them yourself only if you no longer need it.
+The hourly journal and its object store stay after removal. Delete them only
+when you no longer need the [recovery set](hourly-history-v3.md#recovery-set).

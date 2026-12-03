@@ -1,12 +1,9 @@
 # Qualified hourly history, contract 3
 
-This contract separates logical history from Recorder storage. Coverage reads
-require `contract_version: 3`; earlier cumulative hourly selection and cached
-coverage routes are retired. Use v2026.10.11 for an older cumulative-hourly
-journal; this release does not migrate it. Existing Recorder history remains
-retained. A v3 capability declaration does not establish installation, admission
-of any quantity, or completion of a historical repair. Installation, explicit
-adoption, and verified history remain separate operational outcomes.
+Coverage reads require `contract_version: 3`. Use v2026.10.11 for older
+cumulative-hourly journals and their selection, segment recovery and cached
+coverage actions. V3 blocks those writers and retains their Recorder rows and
+IDs.
 
 ## Discover identities
 
@@ -14,8 +11,6 @@ Call `beestat_statistics.get_configuration` with `config_entry_id`.
 `hourly_statistics.history_v3` contains `contract_version`, `method_version`,
 `daily_policy`, `services`, `limits`, `identity`, `root_revision`, `source_revision`,
 `coverage_revision`, `operation`, and `quantities`.
-
-Each quantity descriptor contains:
 
 | Field | Meaning |
 |---|---|
@@ -36,7 +31,8 @@ explicit re-admission; a matching display name is insufficient.
 
 An unselected sensor without a thermostat parent retains its daily imports and
 is omitted from hourly inventory until its parent is known. Unbinding an adopted
-sensor or reusing a reserved legacy alias still blocks continuation.
+sensor, changing its owning thermostat, or reusing a reserved legacy alias
+blocks continuation.
 
 Runtime stores a component-runtime rate in `%`; logical hourly amount is mean /
 100. Aggregate heat can exceed 100% or one hour because compressor and auxiliary
@@ -44,11 +40,9 @@ components both contribute. Degree days store positive departures from 65°F in
 `temperature_delta`, `°F`; logical amount is mean / 24, including DST days.
 Measurement rows retain genuine sample mean/min/max. Rate rows have no invented
 extrema. All v3 metadata uses arithmetic mean and `has_sum: false`. VOC is
-eligible in ppb with multiplier 1, matching
-[Beestat's historical export](https://github.com/beestat/app/blob/2460cf2dc63fdbb247325f60c2b213c240dabb2d/api/runtime.php#L1087-L1093).
-Admission is explicit; eligibility does not select a quantity or change its
-existing daily history. Both concentration paths reject negative values,
-preserve valid zeroes and apply no upper cap.
+eligible with multiplier 1 in the [historical source's ppb unit](usage.md#historical-statistics).
+Both concentration paths reject negative values, preserve valid zeroes and
+apply no upper cap.
 
 ## Read logical history
 
@@ -73,7 +67,8 @@ or `day`; day boundaries follow the response timezone and must not split stored
 UTC hours. No prorating occurs. The response returns at most `page_size` buckets
 across all quantities (1–4096), with no silent truncation.
 
-The response contains `contract_version: 3`, `identity`, `method_version`,
+[`history_response`](../custom_components/beestat_statistics/hourly_history_query.py)
+returns `contract_version: 3`, `identity`, `method_version`,
 `daily_policy`, `start`, `end`, `period`, `timezone`,
 `evaluated_at`, `config_revision`, `root_revision`, `source_revision`, `coverage_revision`, `view_token`,
 `native_verification: bounded_readback`, `pagination`, `operation`, and `series`. Each series contains `descriptor`,
@@ -83,22 +78,6 @@ the returned `view_token`, `evaluated_at`, and `next_offset` as `offset`.
 The producer rejects changed views rather than combining revisions. Page size
 can change; quantity order, bounds, method, policy and evaluation cannot.
 
-Each bucket contains `start`, `end`, nullable `value`, `min`, `max`, `reason`,
-`failure_reason`, `valid_slots`, `expected_slots`, `verified_hours`, `expected_hours`, `closed_hours`,
-nullable `observed_amount`, nullable `complete_total`, `source_basis`, `confidence`,
-`source_ids`, `method_basis`, and `eligible_intervals` (arrays of exact inclusive-start /
-exclusive-end UTC pairs). These intervals are the comparison/averaging basis;
-equal counts do not establish equal observations. Verified hourly values require
-both committed proof and matching bounded native readback. Native rows alone
-are unverified. Missing, provisional, invalid, pending, conflict, unassessed and
-unverified native evidence remain distinct and never become zeros.
-
-Amount summaries expose observed amount, verified/expected/closed hours and a
-nullable complete total. Measurement summaries expose observed mean/extrema and
-their coverage. Zero is an observation only when all twelve valid samples yield
-zero; no observations means null. Elapsed time does not establish provider
-settlement or complete an import.
-
 For `period: day`, `complete_points_else_legacy_day` chooses exactly one basis:
 a complete qualified point day; otherwise a valid closed legacy day with its
 actual predecessor and compatible historical calendar; otherwise the partial
@@ -106,20 +85,14 @@ point subtotal; otherwise null. It never adds legacy and points or fills missing
 hours. Current/adoption partial legacy days and unproven calendars cannot be
 complete fallbacks. Local days may contain 23 or 25 hours.
 
-The query is read-only: no source fetch, refresh, adoption, reconciliation,
-Recorder submission, journal save or marker update. Pending work suppresses its
-affected intervals. Consumers may preserve an explicitly stale last committed
-view, but cannot silently substitute guessed/native-only values.
+The query reads retained evidence and bounded Recorder rows without mutation
+or provider requests.
 
 ### Exact response types and eligibility
 
-The response is built by
-[`history_response`](../custom_components/beestat_statistics/hourly_history_query.py)
-and its page builders, which are authoritative for its keys.
 Optional keys are absent when inapplicable; nullable keys are present with
-JSON null. Timestamps are offset-qualified ISO strings; counters/revisions are
-integers; numeric observations are finite numbers. No numeric string or boolean
-is an observation. One `ready` hourly runtime bucket (fan ran 30 of 60 minutes):
+JSON null. Timestamps are offset-qualified ISO strings. Counters and revisions
+are integers. Observations are finite JSON numbers.
 
 ```yaml
 start: '2026-09-10T04:00:00+00:00'
@@ -144,6 +117,13 @@ eligible_intervals:
   - ['2026-09-10T04:00:00+00:00', '2026-09-10T05:00:00+00:00']
 ```
 
+`value`, `min`, `max`, `observed_amount` and `complete_total` are nullable.
+`eligible_intervals` contains UTC pairs with inclusive starts and exclusive ends.
+Every qualified point hour requires a valid sample in each of its twelve
+distinct five-minute slots and a source horizon that covers the closed hour.
+The horizon must reach the start of the last slot. An hourly zero requires those
+samples to yield zero. Elapsed time alone cannot establish provider settlement.
+
 `identity` contains exactly `entry_id: string`, `api_base: string` and
 `account_anchors: string[]`. The representation contains exactly
 `kind: arithmetic_mean`, `native_field: mean`, `unit_of_measurement: string`,
@@ -161,7 +141,7 @@ means a saved owner exists, not that every requested bucket is verified.
 |---|---|
 | `ready` | Complete committed point evidence matches current native readback; value is usable and eligible intervals are explicit |
 | `legacy_day` | One qualified complete closed legacy day was selected; usable only with its declared legacy method basis |
-| `partial` | Day value is the observed point subtotal or observed point mean; complete total is null and eligible intervals are empty |
+| `partial` | Day value is the observed point subtotal or observed point mean; `complete_total` is null and `eligible_intervals` is empty |
 | `missing` | Required five-minute slots are missing; value null |
 | `invalid` | Present source slots fail quantity validity; value null |
 | `provisional` | Hour has not closed or source horizon does not cover it; value null |
@@ -190,11 +170,10 @@ Day buckets add `calendar_start`, `calendar_end`, `calendar_hours`,
 `point_observed_amount`, `observed_intervals`, and `coverage_reasons` (hour-state
 counts). `start/end` describe only the requested part of that day;
 `calendar_start/end` describe the whole local day. `observed_intervals` identify
-the actually verified point hours even on a partial day. `eligible_intervals`
-is empty on partial days, while a qualified legacy day enumerates its actual
-UTC hour set with a legacy method basis. That enumeration is a daily comparison
-basis, not reconstructed hourly values. `verified_hours` and slot counts always
-describe point proof, including when a legacy day is chosen. Rejected available
+the verified point hours even on a partial day. A qualified legacy day's
+`eligible_intervals` lists its actual UTC hours under the legacy method basis
+for daily comparisons, without reconstructing hourly values. `verified_hours`
+and slot counts always describe point proof. Rejected available
 legacy evidence adds `legacy_reason: legacy_calendar_mismatch` or
 `legacy_day_not_eligible`.
 
@@ -231,40 +210,32 @@ is a paging token. The status entity's `hourly_history_revision` and
 `hourly_history_status` attributes use the existing entity refresh lifecycle to
 invalidate consumer views after closed-history corrections.
 
-A sealed operation binds identity, timezone, method version and `config_digest`:
-a digest derived from the statistic owners, not a field list. It covers the
-thermostat quantities built from each thermostat id/slug/name and the specs
-`build_sensor_statistics` returns, with each sensor's owning thermostat, so a
-new spec condition enters the binding by itself (clearing a sensor's occupancy
-entity or flipping an `include_*` flag changes it). Entity mappings no spec
-reads, filter state, saved overrides, timing and source details are not bound,
-so an unrelated configuration change does not block `accept()` replay of a
-blocked operation. Records sealed with the older
-`config_revision` binding (detected by that key in the sealed binding) keep
-comparing the whole configuration response and are never rewritten.
+A sealed operation binds identity, timezone, method version and a
+[`config_digest`](../custom_components/beestat_statistics/hourly_history_io.py)
+derived from the effective statistic specifications and their owners. Unrelated
+configuration changes leave that replay binding valid. Records sealed with
+`config_revision` still compare the whole configuration response and retain
+their original binding.
 
 `operation` always contains `status`, `root_revision` and `has_pending`.
 An unselected entry has `status: unselected` and no operation identity. Accepted
 operations also contain `contract_version`, `operation_id`, `plan_digest`,
 `cursor`, `batch_count`, `verified_batches`, `remaining_batches`, and nullable
 `error`. Status is `accepted`, `in_progress`, `completed` or `blocked`.
-Only `completed` with zero remaining batches completes that operation; verified
-batches during a blocked operation do not complete the full repair.
+An operation completes only when its status is `completed` and zero batches remain.
 
 If native reads, source objects, ownership or view consistency cannot be proved,
 the response-producing action fails with the sanitized Home Assistant
-`hourly_statistics_failed` error instead of returning fabricated empty history.
-The caller marks its previous snapshot stale/unavailable. There is no successful
-`failure` payload whose null values can be treated as zeros, and no implicit
-query-side recovery or provider reacquisition.
+`hourly_statistics_failed` error. See
+[consumer display semantics](#consumer-display-semantics) for retained views.
 
 ## Stage an immutable source chunk
 
-Upload through Home Assistant's authenticated `/api/file_upload` route, then call
-`beestat_statistics.stage_hourly_source`. The call requires an active admin,
-explicit loaded entry, opaque native `file_id`, exact original-byte `sha256`,
-and `manifest`. It accepts no path or URL. The upload handle alone supplies no
-producer identity or completeness proof.
+Both staging actions require an active admin. Upload through Home Assistant's
+authenticated `/api/file_upload` route, then supply the loaded `config_entry_id`,
+opaque `file_id` (never a path or URL), and exact uploaded-byte `sha256`.
+`beestat_statistics.stage_hourly_source` also requires `manifest`. The upload
+handle alone establishes neither producer identity nor completeness.
 
 `manifest` fields are: `contract_version: 3`, `config_entry_id`, `api_base`,
 `account_anchors`, `resource` (`runtime_thermostat` or `runtime_sensor`), positive
@@ -294,9 +265,8 @@ numbers. All chunks of an original bind its exact digest and byte count; complet
 bundle admission verifies contiguous offsets, no overlaps/gaps, full length and
 the hash of the byte-for-byte concatenation before using any rows. Acquisition
 chunk order can cover multiple originals and is independent of each original's
-byte offset. Reserializing rows does not reproduce an original and cannot pass
-its original digest. Arbitrary partial JSON/UTF-8 fragments and compressed archives
-are unsupported. Original bytes are retained before the native upload context
+byte offset. Arbitrary partial JSON/UTF-8 fragments and compressed archives are
+unsupported. Original bytes are retained before the native upload context
 closes, including its cleanup. Duplicate identical content is idempotent.
 
 The response contains `contract_version: 3`, `source_id` (sealed manifest digest),
@@ -307,19 +277,16 @@ the active root journal, marker, writer reservations, selection or Recorder.
 Provider chunk order within one acquisition preserves last-row-wins, including
 invalid rows/tombstones. Equal cross-source points coalesce with provenance.
 Separate acquisitions gain no precedence from the order of `source_ids`.
-Archive-only points before the first provider point require the explicit archive
-policy below and remain qualified: original ordering, overwrites and settlement
-are not proven. Conflicting evidence quarantines the affected hour. A shorter or
-empty successful response does not delete previously admitted observations;
-explicit ordered corrections/tombstones do not resurrect older archive values.
+[Archive policy](#plan-and-apply-one-exact-operation) governs admission.
+Conflicting evidence quarantines the affected hour. A shorter or empty successful
+response does not delete previously admitted observations. Explicit ordered
+corrections and tombstones do not resurrect older archive values.
 
 ## Stage a reviewed quantity correction
 
-Upload a JSON bundle through Home Assistant's authenticated `/api/file_upload`
-route and call `beestat_statistics.stage_hourly_correction` with the loaded
-`config_entry_id`, native `file_id` and exact uploaded-byte `sha256`. An active
-administrator is required. The bundle is at most 8 MiB and has exactly
-`document` and `originals`; each original contains `sha256` and `content_base64`.
+For `beestat_statistics.stage_hourly_correction`, [upload](#stage-an-immutable-source-chunk)
+a JSON bundle of at most 8 MiB with exactly `document` and `originals`.
+Each original contains `sha256` and `content_base64`.
 The document has exactly `format: reviewed_quantity_correction_v1`, `binding`
 (the writer's binding for the entry), a nonempty `converter_version`,
 `originals` (each `sha256` and `locator`) and `entries`. Each entry contains
@@ -334,24 +301,25 @@ the second; null only when the local hour is unambiguous), and `unit_conversion`
 describes how the evidence's units become the normalized point fields. The UTC
 `start` must agree with that timezone and fold. The ordinary sample builder
 validates the twelve replacement points; aggregates are never supplied directly.
-Staging retains immutable originals in a separate evidence namespace and the document; it
-does not change the active root. Explicit holds remain visible in coverage.
-Raw delta evidence remains unchanged.
+Staging retains the sealed document and its immutable originals in separate
+object namespaces. It leaves the active root, raw delta evidence, and Recorder
+unchanged. Pass the returned `correction_id` in `correction_ids` when
+[planning](#plan-and-apply-one-exact-operation).
 
 Staging and explicitly selecting a correction require the current entry binding.
 After activation, the sealed configuration digest records admission. Routine
 reuse keeps the original document and validates its entry identity, timezone,
 method, and corrected quantity descriptors, so a configuration change outside
-those quantities does not invalidate their reviewed evidence.
+those quantities does not invalidate their reviewed evidence. An explicit hold
+or a replacement whose raw or resolution witness no longer matches suppresses
+the affected hour in coverage.
 
-After activation, persisted root version 4 is required. Rollback requires a
-full consistent backup of the root, its object namespace, Recorder data,
-entry and marker, configuration and matching component versions; changing code
-alone is insufficient.
+An active correction requires root version 4.
 
 ## Plan and apply one exact operation
 
-`beestat_statistics.plan_hourly_history` requires an active admin and:
+Prepare compatible consumers and a [recovery set](#recovery-set). Call
+`beestat_statistics.plan_hourly_history` as an active administrator.
 
 ```yaml
 config_entry_id: example_entry
@@ -376,113 +344,97 @@ detail_offset: 0
 detail_limit: 100
 ```
 
-`correction_ids` is optional and accepts at most 2,048 distinct digests.
+Pass 1–2,048 distinct `source_id` values returned by `stage_hourly_source` in
+`source_ids`. Optional `correction_ids` accepts up to 2,048 distinct IDs.
 `archive_policy` is `reject`, `before_first_provider`, or `provider_gaps`.
-The last admits qualified archive points wherever a provider point is absent,
-including gaps after the first provider point. Provider nulls and deletions are
-present points, not gaps; conflicting observations remain blocked. The accepted
-policy persists into routine refreshes and applies to all retained archive sources.
-The consumer and recovery bindings are explicit operator declarations retained in the plan, not proof
-that this service has validated another product or created a backup. Planning
-reads immutable sources, detached current configuration/journal and fenced
-bounded native rows. It performs no writes or reconciliation. Pending or
-unsupported ownership returns a blocked result. It returns the exact normalized
-`request` (including fixed `evaluated_at`), `operation_id`, `plan_digest`,
-`expected_revision`, `status`, `blocking_reasons`, counts and paged `batches`.
+`before_first_provider` allows qualified archive points before a known first
+provider point. `provider_gaps` allows them wherever a provider point is absent.
+Provider nulls and deletions are present points. Archive ordering, overwrites and
+settlement remain unproven. The accepted policy applies to all retained archive
+sources and persists into routine refreshes.
+The plan retains the operator's consumer and recovery declarations without
+validating consumers or creating backups. Planning reads immutable sources,
+detached configuration and journal state, and fenced bounded native rows
+without writing or reconciling. Pending or unsupported ownership blocks it.
+The response includes the exact normalized `request` (with fixed `evaluated_at`),
+`operation_id`, `plan_digest`, `expected_revision`, `status`, `blocking_reasons`,
+counts and paged `batches`.
 Each batch identifies a quantity/UTC month, bounds, before/intended digests and
 counts. Page detail limits are 1–100; changing detail offset does not change the
-plan's semantic digest. No giant row response is required.
+plan's semantic digest.
 
-To adopt/repair, call `beestat_statistics.apply_hourly_history` with the explicit
-`config_entry_id`, returned `plan_digest`, and returned `request` as `plan`.
-The active admin requirement is checked again. Apply regenerates the intent
-from the sealed evidence and verifies the exact digest/current revisions before
-durably accepting it. A different plan is never substituted. It returns promptly
-with `contract_version`, `operation_id`, `plan_digest`, `status`
-(`accepted`, `in_progress`, `completed` or `blocked`), progress and `root_revision`.
-Repeating the same ID/digest observes/resumes the original intent; a conflicting
-reuse fails. Query/configuration expose progress without effectful polling.
+Review the proposal, including any replacements and holds. Call
+`beestat_statistics.apply_hourly_history` as an active administrator with the
+explicit `config_entry_id`, returned `plan_digest`, and returned `request` as
+`plan`. Apply regenerates the intent from sealed evidence and verifies the exact
+digest and current revisions before durably accepting it. It returns the
+[operation record](#exact-response-types-and-eligibility)
+without waiting for the worker. Repeating the same ID and digest observes or
+resumes the original intent. Conflicting reuse fails. Query and configuration
+expose progress without effectful polling.
 
-The existing entry worker (or, for a routine correction, the import pass that
-accepted it) executes one quantity/month batch at a time, at most
-744 hour slots. Sealing a plan stores each batch's month proof once, as its own
-content-addressed proof object, before the batch object that names it by digest
-in `proof_object`. Before submission the worker durably names the sealed batch,
-whose content-addressed object holds the exact before/intended rows, then
-fences and compares native readback, reads back the named proof, then publishes
-it, advances the root revision and clears pending in one root save. Batches
-sealed by v2026.10.10 and v2026.10.11 embed the proof as `proof` instead;
-verifying one writes that proof object, so an operation interrupted across an
-upgrade resumes unchanged. A plan returned by an earlier release has a
-different digest and is refused; plan again.
-Cancellation cannot turn uncertain effects into
-success or a new plan. Recovery uses that same immutable intent; a third native
-state or metadata mismatch holds the operation. Partially verified batches do
-not mean the full operation is complete. Reservations persist through failures,
-disablement and reload; unselected legacy quantities keep their
-existing writer.
+The entry worker journals at most one pending quantity/month write at a time,
+covering up to 744 hour slots. Each sealed batch names an already saved
+`proof_object` and the exact before/intended rows. The worker saves pending
+intent, then fences and compares native state before submitting. It verifies
+native readback and proof, then publishes the proof, advances the revision, and
+clears pending in one root save. A third native state or metadata mismatch holds
+the operation.
+Reservations persist through failures, disablement, renames, removal and reload.
 
-V3 adoption changes the journal contract so older releases fail closed.
-Older v2 journals remain supported by v2026.10.11, which must be retained for
-their continued operation. Recovery includes the entry/marker,
-root, its source/proof/operation objects, Recorder rows and metadata, consumer
-configuration/assets, timezone/method and exact component versions. Replacing
-code alone is not a rollback. Restore the root and its object namespace from the
-same backup: superseded proofs, operations and retired deltas are not retained, so an
-older root needs the objects saved with it.
+Recovery resumes the same intent after cancellation or upgrade. Verification
+writes embedded proofs from v2026.10.10 and v2026.10.11 to the object store.
+Replan an earlier release's unaccepted plan if apply rejects its digest.
+
+### Recovery set
+
+Older releases fail closed after v3 adoption. Recovery requires the root journal
+`.storage/beestat_statistics.<entry_id>.hourly_import` and its complete object
+namespace at the same path plus `.objects`, including correction documents and
+their original evidence. The recovery set also includes the entry and marker,
+Recorder rows and metadata, consumer configuration/assets, timezone/method and
+exact component versions. Replacing code alone is not a rollback.
+Restore the root and its objects from the same backup. Later generations collect
+superseded proofs, operations and retired deltas the older root may require.
 
 ## Routine corrections after adoption
 
-The existing entry import cadence also refreshes enabled adopted quantities
-within the accepted 45-day policy. A pending operation resumes its sealed
-intent before a different acquisition can be accepted. The import pass advances
-the routine operation it accepts to completion or a hold under its own lock
-before recording its result, so Import partial reports only held or unverified
-work. A routine source conflict, or a timestamp that the acquisition cannot
-place over an hour with a committed value, blocks the pass and records a
-durable hold without creating a pending Recorder write. Existing
-Recorder rows stay in place and may still appear in native charts. Qualified
-coverage returns null for the affected hours until an explicit reviewed plan
-resolves the hold. Historical rebuilds outside the routine path also require
-a new explicit plan.
+Routine imports refresh enabled adopted quantities under the accepted 45-day
+policy. The entry worker resumes pending intent before another hourly
+acquisition is admitted. The import pass advances any routine operation it
+accepts to completion or a hold under its lock. Import partial reports pending,
+held, or unverified hourly work. Enabled quantities outside hourly reservations
+continue daily imports during a hold while saved ownership remains verifiable.
+A source conflict or a timestamp the acquisition cannot place over an hour with
+a committed value records a durable hold without a pending Recorder write.
+Native charts can still show the retained rows.
+Qualified coverage returns null for affected hours until a reviewed plan resolves
+the hold. Historical rebuilds outside routine refresh also require an explicit
+plan.
 
-One acquisition resolves all ordered resource chunks, including invalid rows
-and tombstones, before comparison with a named committed source revision and
-baseline digest. An empty or shortened response never deletes old observations.
-If no observation changes, the pass adds no source object and earns no automatic
-coverage or settlement credit. The existing writer may reevaluate retained
-observations at a fixed evaluation and import newly closed, qualified hours.
-Each pass still reassesses and validates every owned native row in the policy
-window, but commits only what changes. A quantity/month whose proof, rows and
-holds are unchanged gets no batch, and its proof object stays byte-identical,
-since a proof binds each hour's own source lineage rather than the whole-window
-source revision. A changed month's batch covers only the span from its first to
-its last touched hour (changed proof hour, changed row, held or conflicted
-hour); its proof still covers the whole month. Because hours are independent, a
-past-hour correction re-proves only that hour's month. A pass with no new
-observation and no newly closed hour writes nothing. If a routine pass finds a
-native row changed or missing relative to its committed proof, it reports
-unverified history and preserves that external edit; reconciliation requires an
-explicit reviewed plan. A changed source that
-alters no proof or row is admitted without a native batch. Proofs written by
-earlier releases also carry the whole-window revision; readers ignore it, and
-the first accepted routine pass after an upgrade re-proves each window month
-once in the current form.
-Retention below removes the generations a pass replaces.
-Twelve samples and elapsed time do not replace the required source horizon:
-insufficient evidence remains provisional. Exact durable intent, native
-readback and durable proof are required before coverage advances, including
-after interruption. Every unfinished accepted batch's window remains suppressed,
-including before its pending intent is saved, between batches and while blocked;
-completed batches expose their newly verified proof. Queries perform
-none of these effects.
+When a pass acquires hourly history, it
+[resolves the acquisition's ordered rows](#stage-an-immutable-source-chunk) before
+comparison with the committed revision and baseline digest, and validates owned
+native rows in the policy window. A pass without a delta writes only if it
+qualifies new hours or detects a source dispute.
+A changed month's batch spans its first through last touched hour (changed
+proof or row, hold or conflict), while its proof covers the whole month.
+Unchanged quantity/month pairs keep byte-identical proofs and need no batch,
+even when a source changes, because each hour binds its own lineage.
+Native edits or deletions that disagree with committed proof remain in place,
+are reported as unverified, and require a reviewed plan to reconcile.
+Readers ignore the whole-window revision in older proofs. The first accepted
+routine pass after an upgrade re-proves each window month once in the current
+format.
+Every unfinished accepted batch's window remains suppressed, including before its
+pending intent is saved, between batches and while blocked. Completed batches
+expose their newly verified proof.
 
 Changed observations use `integration_delta_v1` with evaluation version
 `beestat_points_delta_v1`. The sealed envelope binds acquisition identity and
 actual source bounds, incoming integration-export byte hashes/counts, baseline
 revision/digest and changed original row objects. These hashes commit to incoming
 bytes; the delta does not retain or reconstruct the full incoming response.
-Externally staged originals retain the exact byte-reassembly contract above.
 The manager rechecks the baseline before acceptance; stale input requires a new
 comparison, never substitution under an existing operation identity. Each
 accepted acquisition supersedes the provider acquisitions in its baseline. The
@@ -490,13 +442,11 @@ root records only its nearest predecessors, since precedence uses the
 transitive closure; lists saved in full by earlier releases are reduced on the
 next accepted delta.
 
-A routine pass requests every adopted quantity whose resource is still enabled
-in one request, so that set may not exceed the per-request quantity limit (`MAX_QUANTITIES`). Planning
-refuses an adoption that would exceed it with
-`history_routine_quantities_exceeded`; disabling quantities (their selections
-stay stored but stop counting) lets planning succeed again. The plan response
-carries that code as a blocking reason; applying a plan that now exceeds the
-limit fails with the translated `hourly_routine_quantities_exceeded` message.
+Routine planning includes every adopted quantity whose resource is still enabled
+in one request. An adoption exceeding `MAX_QUANTITIES` produces the blocking reason
+`history_routine_quantities_exceeded` in planning or the translated
+`hourly_routine_quantities_exceeded` error on apply. Disabling quantities keeps
+their selections but removes them from that count.
 
 Selection stays bounded by the routine window: about one delta per resource and
 window day plus the current day's passes, however long history runs. A
@@ -505,51 +455,49 @@ two or more acquisitions win, when its capture covers every baseline stamp of
 that day, so each closed day converges to one winning delta. A routine pass
 then retires integration deltas in its window that win no slot, removing them
 from the selection, monthly index and supersession relation while keeping the
-precedence closure among the rest; it retires nothing when the remaining
-acquisitions would not resolve to the same rows, and logs a warning. Retired
-sources' hours are
-re-proved in the same operation.
+precedence closure among the rest. The resolution digest must verify that the
+remaining acquisitions preserve observations, conflicts, blocked windows and
+the horizon. Otherwise nothing retires and a warning is logged. Each thermostat
+retains a deterministic horizon witness, preferring an acquisition already
+needed for its observations. Retirement protects reviewed orders and
+out-of-window observations and conflicts. It also retains sources being
+admitted, sources under a hold, and acquisitions that overlap an active
+correction's dependency window for the same resource. Retired sources' hours
+are re-proved in the same operation.
 
-Admitted initial originals and externally staged sources remain retained.
-Collection deletes an integration delta's manifest, and its original unless
-another retained manifest names it, once the committed root no longer reaches it
-and its baseline revision is not the root's, since no later pass can admit it.
-Roughly one delta per resource and day remains. Proof and operation objects
-remain only while the committed root
-needs them: the current operation, its batches and monthly source index, each
-quantity/month's current proof, current source holds and every invalidation
-record. After an operation completes and its root is durably verified, the
-import pass deletes superseded proof and operation generations, so their
-storage is bounded by history length rather than by the number of passes. An
-interrupted deletion leaves only unreferenced objects, which the next completed
-pass removes. Collection never runs while an operation is pending, blocked or
-failed. A Home Assistant backup pauses it until the backup finishes, so a
-backup's deletions cannot outrun the root it saved; an unload stops it, and a
-reloaded entry's writes wait for any sweep still running. The monthly source
-index selects operation dependencies while preserving corrections, tombstones
-and supersession outside the newest window.
-The 2,048-chunk and 512 MiB limits apply to the selected operation bundle.
-Internal catalog scans validate complete acquisition metadata before selecting
-whole overlapping originals; unrelated retained declarations do not consume the
-selected bundle's chunk allowance. Explicit source requests still accept at most
-2,048 IDs. Exceeding a selected bundle limit blocks explicitly; the integration
-does not evict history or omit relevant evidence to fit the limit. Source
-conflicts suppress affected claims until their resolution is proved.
+Collection retains admitted initial originals and externally staged sources. It
+deletes a delta's manifest when the committed root no longer reaches it and its
+baseline revision differs from the root's, so no later pass can admit it. It
+deletes the original only when no retained manifest names it. The monthly
+source index selects dependencies and preserves corrections, tombstones and
+supersession outside the newest window.
+
+After an operation completes and its root is durably verified, collection keeps
+the current operation, batches and monthly index, current quantity/month
+proofs and source holds, and every invalidation record. It deletes superseded
+generations, including unreferenced leftovers from interrupted collection, so
+storage is bounded by history length. Pending, blocked or failed operations
+prevent collection. Home Assistant backups pause deletion to preserve the
+root's dependencies. Unload stops collection and reloaded entries wait for
+any running sweep before writing.
+The [bundle limits](#stage-an-immutable-source-chunk) apply to the selected operation.
+Internal catalog scans validate complete acquisition metadata, then select whole
+overlapping originals. Only selected chunks count. Exceeding a limit blocks the
+operation with its evidence intact.
 Before replacing a conflicted root, the same immutable operation namespace
 durably invalidates its predecessor token. A cold reader checks that record even
 if Home Assistant has not yet saved the updated entry marker. The in-memory hold
 starts before the write; cancellation and replacement workers wait for the same
 write and readback. A hold survives a crash only after its invalidation record
-is durably verified. A failed write does not prove that persistence. Collection
-never deletes these records; retain them with the consistent recovery set.
-Changing the marker or restoring only an older root cannot remove a verified
-hold.
+is durably verified. Retain these records with the [recovery set](#recovery-set).
+Changing the marker or restoring only an older root cannot remove a verified hold.
 
 ## Consumer display semantics
 
-The integration guarantees only the data contract above. Display windows,
-ranking, averaging and legend choices belong to each consumer. A consumer that
-compares quantities or averages buckets should use only `eligible_intervals`
-under one `method_basis`, exclude `provisional` and `partial` buckets, and treat
-a `legacy_day` carrying `historical_sample_completeness_unproven` as ineligible
-for point-proven averages.
+A consumer may show its last committed view with a stale label. Leave
+unavailable qualified values as gaps, without guessed or Recorder-only values.
+Consumers own display windows, ranking, averaging and legends. For comparisons
+and averages, use only `eligible_intervals` under one `method_basis` and exclude
+`provisional` and `partial` buckets. Equal counts do not establish equal
+observations. A `legacy_day` carrying `historical_sample_completeness_unproven`
+is ineligible for point-proven averages.
