@@ -144,17 +144,6 @@ def thermostat_device_info(thermostat: ConfiguredThermostat) -> DeviceInfo | Non
     )
 
 
-def thermostat_suggested_object_id(
-    thermostat: ConfiguredThermostat,
-    suffix: str,
-) -> str | None:
-    """Return a fallback-only object ID hint for thermostat entities."""
-
-    if thermostat.device_id is not None:
-        return None
-    return f"beestat_{thermostat.slug}_{suffix}"
-
-
 def room_sensor_device_info(sensor: ConfiguredSensor) -> DeviceInfo | None:
     """Return device info for a room-sensor enrichment entity."""
 

@@ -19,7 +19,6 @@ from .entity import (
     link_entity_to_device,
     service_device_info,
     thermostat_device_info,
-    thermostat_suggested_object_id,
 )
 from .entry_options import async_mark_filter_changed
 from .runtime import (
@@ -147,10 +146,6 @@ class BeestatFilterChangedButton(
         self._device_info = thermostat_device_info(thermostat)
         self._attr_unique_id = thermostat_entity_unique_id(
             thermostat.thermostat_id,
-            "mark_filter_changed",
-        )
-        self._attr_suggested_object_id = thermostat_suggested_object_id(
-            thermostat,
             "mark_filter_changed",
         )
 

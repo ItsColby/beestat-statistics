@@ -19,15 +19,6 @@ class HourlyStatisticRow:
     state: float | None = None
     sum: float | None = None
 
-    @property
-    def cleared(self) -> bool:
-        """Identify native start-only invalidation, never a numeric observation."""
-
-        return all(
-            value is None
-            for value in (self.mean, self.min, self.max, self.state, self.sum)
-        )
-
 
 @dataclass(frozen=True, slots=True)
 class RecorderSnapshot:

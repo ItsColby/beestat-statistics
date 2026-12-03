@@ -248,26 +248,3 @@ class EntityHelpersTest(unittest.TestCase):
                 for device_id in ("device-1", "device-2")
             ],
         )
-
-    def test_thermostat_suggested_object_id_uses_fallback_only_for_beestat_devices(
-        self,
-    ) -> None:
-        fallback = self.config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="main",
-            name="Main",
-        )
-        homekit = self.config_model.ConfiguredThermostat(
-            thermostat_id=2,
-            slug="mapped",
-            name="Mapped",
-            device_id="thermostat-device-id",
-        )
-
-        self.assertEqual(
-            self.entity.thermostat_suggested_object_id(fallback, "filter_due"),
-            "beestat_main_filter_due",
-        )
-        self.assertIsNone(
-            self.entity.thermostat_suggested_object_id(homekit, "filter_due")
-        )
