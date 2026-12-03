@@ -216,12 +216,13 @@ def _filter_change_response(
 ) -> dict[str, Any]:
     saved = _saved_filter_options(coordinator, thermostat_id)
     event = parse_filter_change_event(saved.get(CONF_FILTER_CHANGE_EVENT))
-    requested_date = requested_at.astimezone(coordinator.local_tz).date().isoformat()
+    # The receipt's own local date was fixed when the change was recorded; a later
+    # timezone change must not turn an identical retry into a different date.
     if (
         event is None
         or event.request_id != request_id
         or saved.get(CONF_FILTER_CHANGED_AT) != requested_at.isoformat()
-        or saved.get(CONF_FILTER_CHANGED_DATE) != requested_date
+        or saved.get(CONF_FILTER_CHANGED_DATE) != event.changed_date
     ):
         status = "superseded"
     boundary_status = boundary_lifecycle_status(

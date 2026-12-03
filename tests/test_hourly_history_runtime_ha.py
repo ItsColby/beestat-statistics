@@ -458,6 +458,36 @@ async def test_importer_wrapper_resumes_pending_intent_but_rebuild_requires_plan
 
 
 @pytest.mark.usefixtures("unload_entries")
+async def test_thermostat_rebuild_skips_other_adopted_source(
+    hass, hass_admin_user, freezer, monkeypatch, tmp_path
+):
+    runtime = await _adopted(hass, hass_admin_user, freezer, monkeypatch, tmp_path)
+    data = runtime.coordinator.data
+    target = replace(
+        data.config.thermostats[0], thermostat_id=2, slug="zone_b", name="Zone B"
+    )
+    runtime.coordinator.data = replace(
+        data,
+        config=replace(data.config, thermostats=(*data.config.thermostats, target)),
+        thermostat_rows=(*data.thermostat_rows, {"id": 2, "name": "Zone B"}),
+    )
+    runtime.coordinator.async_refresh_runtime = AsyncMock(
+        return_value=runtime.coordinator.data
+    )
+    monkeypatch.setattr(
+        runtime.importer, "_async_import_legacy", AsyncMock(return_value=None)
+    )
+    read = _provider(runtime, monkeypatch)
+    await hass.services.async_call(
+        "beestat_statistics",
+        "rebuild_statistics",
+        {"thermostat_id": 2, "skip_sync": True},
+        blocking=True,
+    )
+    read.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("unload_entries")
 async def test_importer_wrapper_finishes_the_routine_correction_it_accepts(
     hass, hass_admin_user, freezer, monkeypatch, tmp_path
 ):
