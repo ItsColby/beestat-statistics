@@ -256,7 +256,6 @@ def fetch_surface() -> dict[str, Any]:
         }
 
     return {
-        "schema_version": 1,
         "source": {
             "repo": REPO,
             "branch": BRANCH,
@@ -268,7 +267,6 @@ def fetch_surface() -> dict[str, Any]:
             "commit_date": commit["commit"]["committer"]["date"],
             "captured_at": datetime.now(UTC).isoformat(),
         },
-        "watch_paths": list(WATCH_PATHS),
         "watched_files": watched_files,
         "integration_decisions": list(INTEGRATION_DECISIONS),
     }
@@ -283,24 +281,14 @@ def _checked_sha(value: Any) -> str:
 def validate_surface(surface: Any) -> None:
     """Reject incomplete snapshots rather than comparing an empty file set."""
 
-    if not isinstance(surface, dict) or surface.get("schema_version") != 1:
-        raise ValueError("Invalid surface schema")
+    files = surface.get("watched_files") if isinstance(surface, dict) else None
+    if not isinstance(files, dict) or not files:
+        raise ValueError("Invalid watched file inventory")
     _checked_sha(surface["snapshot"]["commit_sha"])
     if not isinstance(surface.get("source"), dict) or not isinstance(
         surface.get("integration_decisions"), list
     ):
         raise TypeError("Missing surface metadata")
-    paths = surface.get("watch_paths")
-    files = surface.get("watched_files")
-    if (
-        not isinstance(paths, list)
-        or not paths
-        or not all(isinstance(path, str) for path in paths)
-        or len(set(paths)) != len(paths)
-        or not isinstance(files, dict)
-        or set(paths) != set(files)
-    ):
-        raise ValueError("Invalid watched file inventory")
     for value in files.values():
         _validate_file(value)
 
@@ -333,7 +321,7 @@ def diff_surface(expected: dict[str, Any], current: dict[str, Any]) -> list[str]
 
     differences = [
         f"{key} changed"
-        for key in ("schema_version", "source", "watch_paths", "integration_decisions")
+        for key in ("source", "integration_decisions")
         if expected.get(key) != current.get(key)
     ]
     expected_files = expected.get("watched_files", {})
