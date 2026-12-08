@@ -1755,7 +1755,7 @@ async def test_repair_filter_change_boundary_service_uses_verified_timestamp(
     coordinator = types.SimpleNamespace(
         config_entry=entry,
         data=types.SimpleNamespace(
-            config=types.SimpleNamespace(thermostats=(thermostat,))
+            config=BeestatConfig(thermostats=(thermostat,), sensors=())
         ),
         local_tz=local_tz,
     )
@@ -1841,7 +1841,7 @@ async def test_repair_filter_change_boundary_rejects_invalid_timestamp(
     )
     coordinator = types.SimpleNamespace(
         data=types.SimpleNamespace(
-            config=types.SimpleNamespace(thermostats=(thermostat,))
+            config=BeestatConfig(thermostats=(thermostat,), sensors=())
         ),
         local_tz=local_tz,
     )
@@ -1906,7 +1906,7 @@ async def test_native_filter_date_exposes_and_updates_click_boundary(
         last_update_success=True,
         local_tz=ZoneInfo("America/New_York"),
         data=types.SimpleNamespace(
-            config=types.SimpleNamespace(thermostats=(thermostat,)),
+            config=BeestatConfig(thermostats=(thermostat,), sensors=()),
             thermostats={1001: summary},
             projected_at=datetime.now(UTC),
         ),
@@ -1941,7 +1941,7 @@ async def test_native_filter_date_exposes_and_updates_click_boundary(
 
     set_date.assert_awaited_once_with(coordinator, 1001, new_date)
 
-    coordinator.data.config = types.SimpleNamespace(thermostats=())
+    coordinator.data.config = BeestatConfig(thermostats=(), sensors=())
     assert not entity.available
     assert entity.native_value is None
     assert entity.extra_state_attributes is None

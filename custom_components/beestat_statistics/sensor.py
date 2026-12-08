@@ -945,14 +945,7 @@ def _thermostat_config(
     data: BeestatRuntimeData | None = coordinator.data
     if data is None:
         return None
-    return next(
-        (
-            thermostat
-            for thermostat in data.config.thermostats
-            if thermostat.thermostat_id == thermostat_id
-        ),
-        None,
-    )
+    return data.config.thermostat(thermostat_id)
 
 
 def _room_temperature_spread_value(

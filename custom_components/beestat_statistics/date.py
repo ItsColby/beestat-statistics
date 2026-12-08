@@ -170,11 +170,4 @@ class BeestatFilterChangedDate(
         data = self.coordinator.data
         if data is None:
             return None
-        return next(
-            (
-                thermostat
-                for thermostat in data.config.thermostats
-                if thermostat.thermostat_id == self._thermostat_id
-            ),
-            None,
-        )
+        return data.config.thermostat(self._thermostat_id)

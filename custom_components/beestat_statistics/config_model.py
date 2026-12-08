@@ -188,6 +188,14 @@ class BeestatConfig:
     local_room_sensor_count: int = 0
     mapping_device_conflicts: tuple[MappingDeviceConflict, ...] = ()
 
+    def thermostat(self, thermostat_id: int) -> ConfiguredThermostat | None:
+        """Return the configured thermostat with this Beestat id, if any."""
+
+        return next(
+            (item for item in self.thermostats if item.thermostat_id == thermostat_id),
+            None,
+        )
+
 
 def filter_boundary_status(thermostat: ConfiguredThermostat) -> str:
     """Return the persisted click-boundary lifecycle state."""

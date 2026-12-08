@@ -558,14 +558,7 @@ class BeestatFilterDueProblemBinarySensor(_ThermostatBinarySensor):
         data: BeestatRuntimeData | None = self.coordinator.data
         if data is None:
             return None
-        thermostat = next(
-            (
-                current
-                for current in data.config.thermostats
-                if current.thermostat_id == self._thermostat.thermostat_id
-            ),
-            None,
-        )
+        thermostat = data.config.thermostat(self._thermostat.thermostat_id)
         if thermostat is None:
             return None
         today = data.projected_at.astimezone(self.coordinator.local_tz).date()
