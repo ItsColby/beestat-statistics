@@ -22,7 +22,7 @@ def _stale_delta(sealed: dict[str, Any], revision: str | None) -> bool:
 
 
 class WriterCollection(WriterIO):
-    """Delete Store objects the verified root no longer reaches or can admit."""
+    """Collect unreachable Store objects."""
 
     async def collect(self, context: dict[str, Any]) -> int:
         """Delete objects the verified root no longer reaches or can admit.

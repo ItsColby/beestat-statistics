@@ -34,20 +34,17 @@ def async_add_new_entities(
     """Add current entities and subscribe for entities discovered later."""
 
     coordinator = entry.runtime_data.coordinator
-    known_unique_ids: set[str] = set()
+    known_unique_ids: set[str | None] = set()
 
     def add_new_entities() -> None:
-        entities: list[Entity] = []
-        for entity in build_entities(coordinator):
-            unique_id = entity.unique_id
-            if unique_id is not None and unique_id in known_unique_ids:
-                continue
-            entities.append(entity)
+        entities = [
+            entity
+            for entity in build_entities(coordinator)
+            if entity.unique_id not in known_unique_ids
+        ]
         if not entities:
             return
-        known_unique_ids.update(
-            entity.unique_id for entity in entities if entity.unique_id is not None
-        )
+        known_unique_ids.update(entity.unique_id for entity in entities)
         async_add_entities(entities)
 
     add_new_entities()

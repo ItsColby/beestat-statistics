@@ -21,8 +21,8 @@ from .config_payload import entry_runtime_config_data
 from .coordinator import BeestatRuntimeData, BeestatRuntimeDataCoordinator
 from .entity_reference import (
     configured_entity_references,
-    entity_registry_event_matches_references,
     event_entity_ids,
+    registry_event_is_relevant,
 )
 from .issues import _async_update_mapping_device_conflicts_issue
 from .migrations import _async_migrate_homekit_device_assignments
@@ -232,11 +232,10 @@ def _async_track_source_device_relinks(
             for entity_id in changed_entity_ids
         ):
             track_registered_devices()
-        if watched_entity_ids.isdisjoint(
-            changed_entity_ids
-        ) and not entity_registry_event_matches_references(
+        if not registry_event_is_relevant(
             entity_registry,
             changed_entity_ids,
+            watched_entity_ids,
             stable_references,
         ):
             return

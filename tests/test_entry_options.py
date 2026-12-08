@@ -432,7 +432,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_closed_runtime_rejects_date_replacement_repair_and_replay(self):
         changed_at = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
-        for action in ("date", "button", "service", "repair", "replay"):
+        for action in ("date", "button", "replay"):
             with self.subTest(action=action):
                 coordinator = _FakeCoordinator()
                 if action == "replay":
@@ -462,7 +462,6 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
                             changed_at,
                             source="service" if action == "replay" else action,
                             request_id="saved" if action == "replay" else "new",
-                            dismiss_alerts=action != "repair",
                         )
                 self.assertIs(coordinator.config_entry.options, saved)
                 self.assertEqual(

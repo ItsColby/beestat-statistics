@@ -173,14 +173,15 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
                     "exception cause",
                 )
 
-        self.assertTrue(
-            {
-                "missing_override_entities",
-                "invalid_override_entity_domains",
-                "mapping_device_conflicts",
-            }
-            <= set(strings["issues"])
+        issue_ids = re.findall(
+            r'^_?\w*ISSUE_ID = "(\w+)"$',
+            (ROOT / "custom_components/beestat_statistics/issues.py").read_text(
+                encoding="utf-8"
+            ),
+            re.MULTILINE,
         )
+        self.assertEqual(len(issue_ids), 4)
+        self.assertLessEqual(set(issue_ids), set(strings["issues"]))
 
     def test_documentation_navigation_and_action_references(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -332,7 +333,7 @@ def _is_logger_call(node: ast.AST) -> bool:
     )
 
 
-def _module_literal(filename: str, name: str, *, unparse: bool = False) -> list:
+def _module_literal(filename: str, name: str) -> list:
     """Read a top-level list/tuple constant without importing the module."""
     tree = ast.parse(
         (ROOT / "custom_components/beestat_statistics" / filename).read_text(
@@ -349,8 +350,6 @@ def _module_literal(filename: str, name: str, *, unparse: bool = False) -> list:
         )
         if isinstance(target, ast.Name) and target.id == name:
             elements = node.value.elts  # type: ignore[union-attr]
-            if unparse:
-                return [ast.unparse(element) for element in elements]
             return [ast.literal_eval(element) for element in elements]
     raise AssertionError(f"{name} not found in {filename}")
 

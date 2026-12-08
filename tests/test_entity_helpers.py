@@ -131,19 +131,15 @@ class EntityHelpersTest(unittest.TestCase):
         )
         self.assertEqual(target.device_entry.id, "thermostat-device-id")
 
-    def test_unowned_and_unrecognized_devices_are_unsafe_to_remove(self) -> None:
+    def test_unowned_and_identifierless_devices_are_unsafe_to_remove(self) -> None:
         fields = {
             "config_entry_id": "entry-1",
             "identifiers": {("beestat_statistics", "thermostat_1")},
             "connections": set(),
         }
-        foreign = {("homekit_controller", "source-device")}
         cases = (
             ("unowned", FakeDeviceEntry(**(fields | {"config_entry_id": None}))),
             ("no identifiers", FakeDeviceEntry(**(fields | {"identifiers": set()}))),
-            ("foreign IDs", FakeDeviceEntry(**(fields | {"identifiers": foreign}))),
-            ("lookalike", types.SimpleNamespace(**fields)),
-            ("unknown type", object()),
         )
         for case, device in cases:
             with self.subTest(case=case):

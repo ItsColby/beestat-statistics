@@ -408,11 +408,7 @@ class WriterPlanning(WriterSources):
             # Retired input kept so sealed plan digests stay valid.
             "provider_order": {},
             "provider_supersedes": deepcopy(merged["provider_supersedes"]),
-            "routine_policy": {
-                "lookback_days": ROUTINE_LOOKBACK_DAYS,
-                "cadence_hours": 6,
-                "provider_corrections": True,
-            },
+            "routine_policy": {"lookback_days": ROUTINE_LOOKBACK_DAYS},
             "source_ids": merged["source_ids"],
             "source_revision": merged["source_revision"],
             "source_catalog": merged["source_catalog"],

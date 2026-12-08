@@ -240,13 +240,16 @@ def event_entity_ids(event: Event[Any]) -> set[str]:
     }
 
 
-def entity_registry_event_matches_references(
+def registry_event_is_relevant(
     registry: er.EntityRegistry,
     changed_entity_ids: set[str],
+    watched_entity_ids: set[str],
     references: tuple[Mapping[str, Any], ...],
 ) -> bool:
-    """Return whether a current registry event restores a stable source identity."""
+    """Return whether a registry event touches a watched id or restores a reference."""
 
+    if not watched_entity_ids.isdisjoint(changed_entity_ids):
+        return True
     for entity_id in changed_entity_ids:
         entry = registry.async_get(entity_id)
         if entry is not None and any(

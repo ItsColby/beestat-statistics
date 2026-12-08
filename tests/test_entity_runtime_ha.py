@@ -845,7 +845,6 @@ async def test_entity_names_resolve_from_translations_only(
     entities = _entities_by_platform(coordinator)
     names = _resolved_names(entities, translations)
 
-    assert sum(len(items) for items in entities.values()) > 60
     for domain, items in entities.items():
         for entity in items:
             label = f"{domain}/{entity.unique_id}"

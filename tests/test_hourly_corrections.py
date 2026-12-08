@@ -96,7 +96,7 @@ def apply(scenario):
         {qid: item},
         merged,
         sources,
-        [{"correction_id": digest(doc), "document": doc}],
+        [{"correction_id": digest(doc), "document": doc, "entry_indices": [0]}],
         context,
     )
 
@@ -193,7 +193,7 @@ def test_runtime_and_degree_day_samples_use_native_builder(
         {qid: item},
         merged,
         sources,
-        [{"correction_id": digest(doc), "document": doc}],
+        [{"correction_id": digest(doc), "document": doc, "entry_indices": [0]}],
         context,
     )
     assert output[qid].hours[0].values["mean"] == pytest.approx(expected)

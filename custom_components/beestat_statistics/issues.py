@@ -20,8 +20,8 @@ from .config_payload import entry_runtime_config_data
 from .const import DOMAIN
 from .entity_reference import (
     configured_entity_references,
-    entity_registry_event_matches_references,
     event_entity_ids,
+    registry_event_is_relevant,
 )
 from .runtime import BeestatStatisticsConfigEntry
 
@@ -97,11 +97,10 @@ def _async_track_override_issue_updates(
     @callback
     def handle_registry_update(event: Event[Any]) -> None:
         changed_entity_ids = event_entity_ids(event)
-        if watched_entity_ids.isdisjoint(
-            changed_entity_ids
-        ) and not entity_registry_event_matches_references(
+        if not registry_event_is_relevant(
             entity_registry,
             changed_entity_ids,
+            watched_entity_ids,
             stable_references,
         ):
             return

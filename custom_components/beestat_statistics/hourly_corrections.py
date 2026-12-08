@@ -335,7 +335,7 @@ def project(
         document = wrapper["document"]
         if digest(document) != correction_id:
             raise ValueError("history_correction_digest_changed")
-        indices = wrapper.get("entry_indices", list(range(len(document["entries"]))))
+        indices = wrapper["entry_indices"]
         if (
             not isinstance(indices, list)
             or len(set(indices)) != len(indices)

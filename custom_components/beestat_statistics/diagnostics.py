@@ -31,7 +31,12 @@ from .const import (
     CONF_THERMOSTATS,
 )
 from .coordinator import BeestatRuntimeData, ThermostatRuntimeSummary
-from .runtime import BeestatStatisticsConfigEntry, BeestatStatisticsRuntime
+from .runtime import (
+    BeestatStatisticsConfigEntry,
+    BeestatStatisticsRuntime,
+    entry_point_lookback_days,
+    entry_scan_interval_seconds,
+)
 
 TO_REDACT = {
     CONF_API_KEY,
@@ -207,18 +212,8 @@ def _entry_diagnostics(entry: BeestatStatisticsConfigEntry) -> dict[str, Any]:
             ),
         },
         "timing": {
-            CONF_POINT_LOOKBACK_DAYS: _safe_int(
-                entry.options.get(
-                    CONF_POINT_LOOKBACK_DAYS,
-                    entry.data.get(CONF_POINT_LOOKBACK_DAYS),
-                )
-            ),
-            CONF_SCAN_INTERVAL_SECONDS: _safe_int(
-                entry.options.get(
-                    CONF_SCAN_INTERVAL_SECONDS,
-                    entry.data.get(CONF_SCAN_INTERVAL_SECONDS),
-                )
-            ),
+            CONF_POINT_LOOKBACK_DAYS: entry_point_lookback_days(entry),
+            CONF_SCAN_INTERVAL_SECONDS: entry_scan_interval_seconds(entry),
         },
         "saved_overrides": {
             CONF_THERMOSTATS: _override_summary(entry, CONF_THERMOSTATS),
@@ -240,17 +235,6 @@ def _override_summary(
         else 0
     )
     return {"source": source, "count": count}
-
-
-def _safe_int(value: Any) -> int | None:
-    """Return an integer config value without failing diagnostics."""
-
-    if isinstance(value, bool) or value is None:
-        return None
-    try:
-        return int(value)
-    except OverflowError, TypeError, ValueError:
-        return None
 
 
 def _thermostat_diagnostics(data: BeestatRuntimeData) -> list[dict[str, Any]]:

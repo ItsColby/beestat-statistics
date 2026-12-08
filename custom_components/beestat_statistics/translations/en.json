@@ -1,5 +1,4 @@
 {
-  "title": "Beestat Statistics",
   "entity": {
     "binary_sensor": {
       "active_alert": {

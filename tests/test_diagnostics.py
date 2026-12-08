@@ -13,6 +13,10 @@ from custom_components.beestat_statistics import (
     coordinator,
     diagnostics,
 )
+from custom_components.beestat_statistics.const import (
+    DEFAULT_POINT_LOOKBACK_DAYS,
+    MIN_SCAN_INTERVAL_SECONDS,
+)
 
 
 @dataclass
@@ -80,7 +84,10 @@ class DiagnosticsTest(unittest.TestCase):
         )
         self.assertEqual(
             result["entry"]["timing"],
-            {"point_lookback_days": None, "scan_interval_seconds": None},
+            {
+                "point_lookback_days": DEFAULT_POINT_LOOKBACK_DAYS,
+                "scan_interval_seconds": MIN_SCAN_INTERVAL_SECONDS,
+            },
         )
         self.assertEqual(result["entry"]["saved_overrides"]["thermostats"]["count"], 1)
         self.assertEqual(result["entry"]["saved_overrides"]["sensors"]["count"], 0)

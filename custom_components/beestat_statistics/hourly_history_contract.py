@@ -2,8 +2,7 @@
 
 Recorder identifiers describe storage representation. Consumers select explicit
 physical quantity identities from configuration and never derive an identifier.
-This module defines the current v3 contract (docs/hourly-history-v3.md); the v2
-routes are retired.
+This module defines the current v3 contract (docs/hourly-history-v3.md).
 """
 
 from __future__ import annotations
