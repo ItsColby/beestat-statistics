@@ -14,14 +14,17 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import datetime
 from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
 from typing import Any, Protocol
 
 from .config_rows import as_bool, isoformat_or_none
+from .filter_runtime import parse_source_datetime
 from .hourly_history_contract import (
     CONTRACT_VERSION,
+    DELTA_FORMAT,
+    EVALUATION_VERSION,
     MAX_BUNDLE_BYTES,
     MAX_JSON_DEPTH,
     MAX_ORIGINAL_BYTES,
@@ -268,16 +271,9 @@ def _rows(value: Any) -> list[dict[str, Any]]:
 
 
 def _row_stamp(row: Mapping[str, Any]) -> datetime | None:
-    value = row.get("timestamp")
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-        # The existing Beestat point contract defines offsetless source stamps
-        # as UTC; manifest/envelope timestamps must remain explicitly zoned.
-        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else utc(parsed)
-    except ValueError, OverflowError:
-        return None
+    # The existing Beestat point contract defines offsetless source stamps
+    # as UTC; manifest/envelope timestamps must remain explicitly zoned.
+    return parse_source_datetime(row.get("timestamp"))
 
 
 def _delta_envelope(
@@ -299,8 +295,8 @@ def _delta_envelope(
     ):
         raise ValueError("history_source_delta_contract")
     if (
-        value["format"] != "integration_delta_v1"
-        or value["evaluation_version"] != "beestat_points_delta_v1"
+        value["format"] != DELTA_FORMAT
+        or value["evaluation_version"] != EVALUATION_VERSION
     ):
         raise ValueError("history_source_delta_contract")
     require_digest(value["baseline_source_revision"])
@@ -442,7 +438,7 @@ def _source_payload(
             and {"changed_states", "service_response"} & value.keys()
         ):
             value = _rest_envelope(value, manifest)
-        elif isinstance(value, dict) and value.get("format") == "integration_delta_v1":
+        elif isinstance(value, dict) and value.get("format") == DELTA_FORMAT:
             value, delta = _delta_envelope(value, manifest)
         elif isinstance(value, dict) and (
             "status" in value or "schema_version" in value
@@ -516,7 +512,7 @@ def _prepare_source(
         "sha256": expected,
         "byte_count": len(content),
         "row_count": len(rows),
-        "confidence": "integration_delta_v1"
+        "confidence": DELTA_FORMAT
         if delta is not None
         else _CONFIDENCE[checked["source_kind"]],
         "delta": delta,
@@ -601,7 +597,7 @@ def _parse_manifest(
         or not 0 <= sealed["row_count"] <= MAX_SOURCE_ROWS
         or sealed["confidence"]
         != (
-            "integration_delta_v1"
+            DELTA_FORMAT
             if sealed["delta"] is not None
             else _CONFIDENCE[checked["source_kind"]]
         )
@@ -922,7 +918,7 @@ def _ordered_points(sources: list[dict[str, Any]]) -> dict[str, Any]:
 def _resolve_slot(
     candidates: list[dict[str, Any]],
     *,
-    archive_policy: bool | str,
+    archive_policy: str,
     first_provider: datetime | None,
     stamp: datetime,
     provider_predecessors: Mapping[str, set[str]],
@@ -959,8 +955,9 @@ def _resolve_slot(
                 }
             ),
         }, False
-    if archive_policy is False or (
-        archive_policy is True and (first_provider is None or stamp >= first_provider)
+    if archive_policy == "reject" or (
+        archive_policy == "before_first_provider"
+        and (first_provider is None or stamp >= first_provider)
     ):
         return None, False
     if len({_observation(item["row"]) for item in archives}) != 1:
@@ -996,7 +993,7 @@ def _provider_winners(
 def merge_source_bundle(
     sources: Sequence[dict[str, Any]],
     *,
-    archive_policy: bool | str = False,
+    archive_policy: str = "reject",
     provider_supersedes: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
     first_provider: Mapping[str, str | datetime] | None = None,
 ) -> dict[str, Any]:
@@ -1006,7 +1003,7 @@ def merge_source_bundle(
     metadata. The planner must apply it before producing verified hour rows.
     Empty provider acquisitions contribute evidence, not deletion tombstones.
     """
-    if type(archive_policy) is not bool and archive_policy != "provider_gaps":
+    if archive_policy not in ("reject", "before_first_provider", "provider_gaps"):
         raise ValueError("history_source_archive_policy_invalid")
     groups: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for source in sources:

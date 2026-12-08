@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, overload
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import helper_integration
@@ -155,9 +155,34 @@ def room_sensor_device_info(sensor: ConfiguredSensor) -> DeviceInfo | None:
     )
 
 
-def mapping_summary(data: BeestatRuntimeData) -> dict[str, int]:
-    """Return the shared entity-state counts for HomeKit device mappings."""
+_MAPPING_SUMMARY_KEYS = (
+    "thermostat_count",
+    "mapped_thermostat_count",
+    "unmapped_thermostat_count",
+    "local_thermostat_count",
+    "room_sensor_count",
+    "mapped_room_sensor_count",
+    "unmapped_room_sensor_count",
+    "local_room_sensor_count",
+)
 
+
+@overload
+def mapping_summary(data: BeestatRuntimeData) -> dict[str, int]: ...
+
+
+@overload
+def mapping_summary(data: None) -> dict[str, None]: ...
+
+
+def mapping_summary(data: BeestatRuntimeData | None) -> dict[str, Any]:
+    """Return the shared entity-state counts for HomeKit device mappings.
+
+    Every count is None until runtime data is ready.
+    """
+
+    if data is None:
+        return dict.fromkeys(_MAPPING_SUMMARY_KEYS)
     thermostat_count = len(data.config.thermostats)
     mapped_thermostat_count = sum(
         1 for thermostat in data.config.thermostats if thermostat.device_id is not None
@@ -166,13 +191,19 @@ def mapping_summary(data: BeestatRuntimeData) -> dict[str, int]:
     mapped_room_sensor_count = sum(
         1 for sensor in data.config.sensors if sensor.device_id is not None
     )
-    return {
-        "thermostat_count": thermostat_count,
-        "mapped_thermostat_count": mapped_thermostat_count,
-        "unmapped_thermostat_count": thermostat_count - mapped_thermostat_count,
-        "local_thermostat_count": data.config.local_thermostat_count,
-        "room_sensor_count": room_sensor_count,
-        "mapped_room_sensor_count": mapped_room_sensor_count,
-        "unmapped_room_sensor_count": room_sensor_count - mapped_room_sensor_count,
-        "local_room_sensor_count": data.config.local_room_sensor_count,
-    }
+    return dict(
+        zip(
+            _MAPPING_SUMMARY_KEYS,
+            (
+                thermostat_count,
+                mapped_thermostat_count,
+                thermostat_count - mapped_thermostat_count,
+                data.config.local_thermostat_count,
+                room_sensor_count,
+                mapped_room_sensor_count,
+                room_sensor_count - mapped_room_sensor_count,
+                data.config.local_room_sensor_count,
+            ),
+            strict=True,
+        )
+    )

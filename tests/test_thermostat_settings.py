@@ -10,12 +10,8 @@ from custom_components.beestat_statistics import thermostat_settings
 class ThermostatSettingsTest(unittest.TestCase):
     """Validate mapping, units, and confidentiality boundaries."""
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.settings = thermostat_settings
-
     def test_projection_keeps_useful_scalars_and_rejects_private_objects(self) -> None:
-        snapshots = self.settings.build_thermostat_settings_snapshots(
+        snapshots = thermostat_settings.build_thermostat_settings_snapshots(
             (
                 {
                     "thermostat_id": 1001,
@@ -53,10 +49,12 @@ class ThermostatSettingsTest(unittest.TestCase):
         )
 
         snapshot = snapshots[1001]
-        self.assertTrue(self.settings.boolean_setting(snapshot, "autoAway"))
-        self.assertFalse(self.settings.boolean_setting(snapshot, "followMeComfort"))
+        self.assertTrue(thermostat_settings.boolean_setting(snapshot, "autoAway"))
+        self.assertFalse(
+            thermostat_settings.boolean_setting(snapshot, "followMeComfort")
+        )
         self.assertEqual(
-            self.settings.temperature_fahrenheit(
+            thermostat_settings.temperature_fahrenheit(
                 snapshot,
                 "compressorProtectionMinTemp",
             ),
@@ -101,7 +99,7 @@ class ThermostatSettingsTest(unittest.TestCase):
     def test_absolute_settings_validate_after_scaling_without_changing_raw_or_deltas(
         self,
     ) -> None:
-        snapshot = self.settings.ThermostatSettingsSnapshot(
+        snapshot = thermostat_settings.ThermostatSettingsSnapshot(
             source_details={}, settings={"tempCorrection": -5000}, audio={}
         )
         for raw, expected in (
@@ -121,7 +119,7 @@ class ThermostatSettingsTest(unittest.TestCase):
         ):
             with self.subTest(raw=raw):
                 snapshot.settings["coldTempAlert"] = raw
-                actual = self.settings.absolute_temperature_fahrenheit(
+                actual = thermostat_settings.absolute_temperature_fahrenheit(
                     snapshot, "coldTempAlert"
                 )
                 if expected is None:
@@ -130,11 +128,11 @@ class ThermostatSettingsTest(unittest.TestCase):
                     self.assertAlmostEqual(actual, expected)
                 self.assertEqual(snapshot.setting("coldTempAlert"), raw)
         self.assertEqual(
-            self.settings.temperature_fahrenheit(snapshot, "tempCorrection"), -500
+            thermostat_settings.temperature_fahrenheit(snapshot, "tempCorrection"), -500
         )
 
     def test_inactive_and_unmatched_rows_are_ignored(self) -> None:
-        snapshots = self.settings.build_thermostat_settings_snapshots(
+        snapshots = thermostat_settings.build_thermostat_settings_snapshots(
             ({"thermostat_id": 1, "ecobee_thermostat_id": 2},),
             [
                 {
@@ -158,29 +156,34 @@ class ThermostatSettingsTest(unittest.TestCase):
             removed = {"ecobee_thermostat_id": 2, field: True}
             with self.subTest(field=field):
                 self.assertEqual(
-                    self.settings.build_thermostat_settings_snapshots(
+                    thermostat_settings.build_thermostat_settings_snapshots(
                         thermostat_rows, [active, removed]
                     ),
                     {},
                 )
-                restored = self.settings.build_thermostat_settings_snapshots(
+                restored = thermostat_settings.build_thermostat_settings_snapshots(
                     thermostat_rows, [removed, active]
                 )
-                self.assertTrue(self.settings.boolean_setting(restored[1], "autoAway"))
+                self.assertTrue(
+                    thermostat_settings.boolean_setting(restored[1], "autoAway")
+                )
 
     def test_integer_settings_do_not_truncate_fractional_values(self) -> None:
         for value, expected in ((3, 3), (3.0, 3), (3.5, None), (True, None)):
             with self.subTest(value=value):
-                snapshot = self.settings.ThermostatSettingsSnapshot(
+                snapshot = thermostat_settings.ThermostatSettingsSnapshot(
                     source_details={},
                     settings={"coolStages": value},
                     audio={"playbackVolume": value},
                 )
                 self.assertEqual(
-                    self.settings.integer_setting(snapshot, "coolStages"), expected
+                    thermostat_settings.integer_setting(snapshot, "coolStages"),
+                    expected,
                 )
                 self.assertEqual(
-                    self.settings.audio_integer_setting(snapshot, "playbackVolume"),
+                    thermostat_settings.audio_integer_setting(
+                        snapshot, "playbackVolume"
+                    ),
                     expected,
                 )
 
@@ -192,7 +195,7 @@ class ThermostatSettingsTest(unittest.TestCase):
             {"ecobee_thermostat_id": value, "settings": {"autoAway": False}}
             for value in (True, 1.5, 0, -1)
         )
-        snapshot = self.settings.build_thermostat_settings_snapshots(
+        snapshot = thermostat_settings.build_thermostat_settings_snapshots(
             ({"thermostat_id": None, "id": 2, "ecobee_thermostat_id": 1},), rows
         )[2]
-        self.assertTrue(self.settings.boolean_setting(snapshot, "autoAway"))
+        self.assertTrue(thermostat_settings.boolean_setting(snapshot, "autoAway"))

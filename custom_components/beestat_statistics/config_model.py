@@ -6,7 +6,6 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from math import isfinite
 from typing import Any
 
 from homeassistant.helpers import device_registry as dr
@@ -15,6 +14,8 @@ from homeassistant.helpers import entity_registry as er
 from .config_rows import (
     as_bool,
     effective_override_map,
+    finite_float_or_none,
+    finite_nonnegative,
     parse_iso_date_prefix,
     row_resource_id,
     string_or_none,
@@ -260,9 +261,7 @@ def build_beestat_config(
     for sensor_id, row, override in sensor_items:
         if not _is_thermostat_sensor(row):
             continue
-        parent_id = row_resource_id(override, CONF_THERMOSTAT_ID) or row_resource_id(
-            row, "thermostat_id"
-        )
+        parent_id = _parent_thermostat_id(row, override)
         if parent_id is not None and (parent := thermostat_by_id.get(parent_id)):
             inherited_sensor_parents[sensor_id] = parent
     if inherited_sensor_parents:
@@ -278,6 +277,7 @@ def build_beestat_config(
     sensors = _build_sensors(
         sensor_items,
         thermostat_by_id,
+        inherited_sensor_parents,
         local_devices,
         conflicted_sensor_ids,
     )
@@ -693,7 +693,7 @@ def _thermostat_from_row(
         filter_changed_entity_id=_filter_changed_entity_id(hass, slug, override),
         filter_changed_date=_date_or_none(override.get(CONF_FILTER_CHANGED_DATE)),
         filter_changed_at=_aware_datetime_or_none(override.get(CONF_FILTER_CHANGED_AT)),
-        filter_change_day_runtime_baseline_seconds=_nonnegative_float_or_none(
+        filter_change_day_runtime_baseline_seconds=finite_nonnegative(
             override.get(CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS)
         ),
         filter_change_boundary_reconciled_at=_aware_datetime_or_none(
@@ -748,6 +748,7 @@ def _thermostat_from_row(
 def _build_sensors(
     items: list[tuple[int, dict[str, Any], dict[str, Any]]],
     thermostat_by_id: dict[int, ConfiguredThermostat],
+    inherited_sensor_parents: dict[int, ConfiguredThermostat],
     local_devices: tuple[LocalEcobeeDevice, ...],
     conflicted_ids: frozenset[int],
 ) -> tuple[ConfiguredSensor, ...]:
@@ -760,14 +761,7 @@ def _build_sensors(
             candidate
             for sensor_id, row, override in items
             if sensor_id not in conflicted_ids
-            if not (
-                _is_thermostat_sensor(row)
-                and (
-                    row_resource_id(override, CONF_THERMOSTAT_ID)
-                    or row_resource_id(row, "thermostat_id")
-                )
-                in thermostat_by_id
-            )
+            if sensor_id not in inherited_sensor_parents
             if (
                 candidate := _local_match_candidate(
                     sensor_id,
@@ -798,6 +792,12 @@ def _build_sensors(
     return tuple(sensors)
 
 
+def _parent_thermostat_id(row: dict[str, Any], override: dict[str, Any]) -> int | None:
+    return row_resource_id(override, CONF_THERMOSTAT_ID) or row_resource_id(
+        row, "thermostat_id"
+    )
+
+
 def _sensor_from_row(
     row: dict[str, Any],
     override: dict[str, Any],
@@ -808,10 +808,7 @@ def _sensor_from_row(
     *,
     mapping_conflicted: bool,
 ) -> ConfiguredSensor:
-    thermostat_id = row_resource_id(override, CONF_THERMOSTAT_ID) or row_resource_id(
-        row,
-        "thermostat_id",
-    )
+    thermostat_id = _parent_thermostat_id(row, override)
     thermostat = (
         thermostat_by_id.get(thermostat_id) if thermostat_id is not None else None
     )
@@ -1125,7 +1122,6 @@ def _has_ecobee_signal(device: Any, entries: list[Any]) -> bool:
         getattr(device, "model", None),
         getattr(device, "model_id", None),
         getattr(device, "name_by_user", None),
-        getattr(device, "default_name", None),
         getattr(device, "name", None),
     )
     if any("ecobee" in str(value or "").lower() for value in device_values):
@@ -1180,18 +1176,10 @@ def _first_class_entity(
 
 def _entry_device_class(entry: Any) -> str:
     for attr in ("original_device_class", "device_class"):
-        value = _device_class_value(getattr(entry, attr, None))
+        value = getattr(entry, attr, None)
         if value:
-            return value
+            return str(value).lower()
     return ""
-
-
-def _device_class_value(value: Any) -> str:
-    if value in (None, ""):
-        return ""
-    if hasattr(value, "value"):
-        value = value.value
-    return str(value).lower()
 
 
 def _local_device_name(
@@ -1224,7 +1212,7 @@ def _local_device_slug(
 
 
 def _device_name(device: Any) -> str | None:
-    for attr in ("name_by_user", "default_name", "name"):
+    for attr in ("name_by_user", "name"):
         value = string_or_none(getattr(device, attr, None))
         if value:
             return _clean_local_sensor_name(value)
@@ -1403,19 +1391,8 @@ def _bounded_float_or_default(
     minimum: float,
     maximum: float,
 ) -> float:
-    try:
-        parsed = float(value)
-    except OverflowError, TypeError, ValueError:
-        return default
-    return parsed if isfinite(parsed) and minimum <= parsed <= maximum else default
-
-
-def _nonnegative_float_or_none(value: Any) -> float | None:
-    try:
-        parsed = float(value)
-    except OverflowError, TypeError, ValueError:
-        return None
-    return parsed if isfinite(parsed) and parsed >= 0 else None
+    parsed = finite_float_or_none(value)
+    return parsed if parsed is not None and minimum <= parsed <= maximum else default
 
 
 def _aware_datetime_or_none(value: Any) -> datetime | None:

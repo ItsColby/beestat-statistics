@@ -44,6 +44,7 @@ from .config_rows import (
     optional_bool,
     parse_iso_date_prefix,
     row_resource_id,
+    rows_by_thermostat_id,
     string_or_none,
 )
 from .const import (
@@ -117,10 +118,15 @@ class ThermostatMetadata:
     next_scheduled_at: datetime | None
     schedule_profiles: tuple[ScheduleProfile, ...]
     active_sensor_count: int | None
-    current_profile_sensor_names: tuple[str, ...]
     active_alert_count: int
     active_alerts: tuple[dict[str, Any], ...]
     current_profile_sensors: tuple[ProfileSensorReference, ...] = ()
+
+    @property
+    def current_profile_sensor_names(self) -> tuple[str, ...]:
+        return tuple(
+            sensor.name or "Unnamed sensor" for sensor in self.current_profile_sensors
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1055,12 +1061,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         )
         summaries: dict[int, ThermostatRuntimeSummary] = {}
         sensor_metadata = _build_sensor_metadata(sensor_rows_tuple)
-        thermostat_row_by_id = {
-            thermostat_id: row
-            for row in thermostat_rows_tuple
-            if (thermostat_id := row_resource_id(row, "thermostat_id", "id"))
-            is not None
-        }
+        thermostat_row_by_id = rows_by_thermostat_id(thermostat_rows_tuple)
 
         for thermostat in config.thermostats:
             thermostat_row = thermostat_row_by_id.get(thermostat.thermostat_id, {})
@@ -1167,12 +1168,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         """Return the earliest summary day needed for native status sensors."""
 
         start = today - timedelta(days=FILTER_RECENT_RUNTIME_DAYS)
-        thermostat_row_by_id = {
-            thermostat_id: row
-            for row in thermostat_rows
-            if (thermostat_id := row_resource_id(row, "thermostat_id", "id"))
-            is not None
-        }
+        thermostat_row_by_id = rows_by_thermostat_id(thermostat_rows)
         for thermostat in config.thermostats:
             changed_date, _ = self._filter_changed_date(
                 thermostat,
@@ -1430,9 +1426,6 @@ def _build_thermostat_metadata(
             next_scheduled_at=schedule["next_at"],
             schedule_profiles=schedule["profiles"],
             active_sensor_count=active_sensor_count,
-            current_profile_sensor_names=tuple(
-                sensor.name or "Unnamed sensor" for sensor in current_profile_sensors
-            ),
             active_alert_count=len(active_alerts),
             active_alerts=active_alerts,
             current_profile_sensors=current_profile_sensors,
@@ -1534,12 +1527,7 @@ def _temperature_state_value(
     state: Any,
     target_unit: str | None,
 ) -> tuple[float, str] | None:
-    if state is None or str(getattr(state, "state", "")).lower() in {
-        "unknown",
-        "unavailable",
-        "none",
-        "",
-    }:
+    if state is None:
         return None
     value = finite_float_or_none(getattr(state, "state", None))
     attributes = getattr(state, "attributes", None)

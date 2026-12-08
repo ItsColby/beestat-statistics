@@ -46,8 +46,7 @@
       "auto_away_enabled": {
         "default": "mdi:home-export-outline",
         "state": {
-          "off": "mdi:home-outline",
-          "on": "mdi:home-export-outline"
+          "off": "mdi:home-outline"
         }
       },
       "cold_temperature_alert_enabled": {"default": "mdi:snowflake-alert"},
@@ -61,22 +60,19 @@
       "filter_due": {
         "default": "mdi:air-filter",
         "state": {
-          "off": "mdi:air-filter",
           "on": "mdi:air-filter-alert"
         }
       },
       "filter_due_soon": {
         "default": "mdi:air-filter",
         "state": {
-          "off": "mdi:air-filter",
           "on": "mdi:air-filter-alert"
         }
       },
       "follow_me_enabled": {
         "default": "mdi:motion-sensor",
         "state": {
-          "off": "mdi:motion-sensor-off",
-          "on": "mdi:motion-sensor"
+          "off": "mdi:motion-sensor-off"
         }
       },
       "hot_temperature_alert_enabled": {"default": "mdi:thermometer-alert"},
@@ -98,8 +94,7 @@
       "statistics_import_partial": {
         "default": "mdi:database-alert",
         "state": {
-          "off": "mdi:database-check",
-          "on": "mdi:database-alert"
+          "off": "mdi:database-check"
         }
       },
       "runtime_summary_stale": {
@@ -112,21 +107,18 @@
       "precooling_enabled": {
         "default": "mdi:snowflake-clock",
         "state": {
-          "off": "mdi:snowflake-off",
-          "on": "mdi:snowflake-clock"
+          "off": "mdi:snowflake-off"
         }
       },
       "preheating_enabled": {
         "default": "mdi:heat-wave",
         "state": {
-          "off": "mdi:radiator-off",
-          "on": "mdi:heat-wave"
+          "off": "mdi:radiator-off"
         }
       },
       "sensor_in_use": {
         "default": "mdi:home-thermometer",
         "state": {
-          "off": "mdi:home-thermometer",
           "on": "mdi:thermometer-check"
         }
       },
@@ -134,8 +126,7 @@
       "smart_circulation_enabled": {
         "default": "mdi:fan-auto",
         "state": {
-          "off": "mdi:fan-off",
-          "on": "mdi:fan-auto"
+          "off": "mdi:fan-off"
         }
       },
       "wifi_offline_alert_enabled": {"default": "mdi:wifi-alert"}
@@ -171,14 +162,12 @@
           "info": "mdi:information-outline",
           "maintenance": "mdi:wrench-clock",
           "none": "mdi:check-circle-outline",
-          "sensor": "mdi:thermometer-off",
-          "unknown": "mdi:alert-decagram-outline"
+          "sensor": "mdi:thermometer-off"
         }
       },
       "active_sensor_count": {
         "default": "mdi:home-thermometer",
         "range": {
-          "0": "mdi:home-thermometer",
           "1": "mdi:thermometer-check"
         }
       },
@@ -290,8 +279,7 @@
         "default": "mdi:cloud-question",
         "state": {
           "error": "mdi:cloud-alert",
-          "ok": "mdi:cloud-check",
-          "unknown": "mdi:cloud-question"
+          "ok": "mdi:cloud-check"
         }
       }
     }

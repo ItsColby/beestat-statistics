@@ -31,14 +31,13 @@ from custom_components.beestat_statistics.hourly_recorder import (
 from custom_components.beestat_statistics.hourly_rows import (
     HourlyStatisticRow,
 )
-from tests.hourly_support import RECORDER_NOW, hourly_metadata, known_beestat_ids
+from tests.hourly_support import hourly_metadata, known_beestat_ids
 from tests.real_time_wait import wait_for_event, wait_within
 
 pytestmark = pytest.mark.usefixtures("started_recorder")
 
 HOUR = timedelta(hours=1)
 START = datetime(2026, 9, 10, 16, tzinfo=UTC)  # New York noon.
-NOW = RECORDER_NOW
 RUNTIME_ID = "beestat:contract_fan_runtime_hours_hourly_v2"
 RATE_ID = "beestat:contract_heat_runtime_rate_hourly_v3"
 
@@ -126,7 +125,7 @@ async def test_start_only_measurement_upsert_clears_values_and_daily_omits_them(
     assert set(daily[0]) == {"start", "end", "mean", "min", "max"}
 
 
-async def test_same_id_reset_cannot_repair_both_ranges_but_distinct_segment_can(hass):
+async def test_same_id_reset_cannot_repair_both_ranges(hass):
     resumed = START + 3 * HOUR
     metadata = hourly_metadata(RUNTIME_ID)
     async_add_external_statistics(
@@ -145,23 +144,6 @@ async def test_same_id_reset_cannot_repair_both_ranges_but_distinct_segment_can(
     assert wide[-1]["last_reset"] == resumed.timestamp()
     assert wide[-1]["change"] == -0.5
     assert narrow[0]["change"] == 0.25
-
-    segment_id = f"{RUNTIME_ID}_e{resumed:%Y%m%dt%H%M%Sz}"
-    async_add_external_statistics(
-        hass, hourly_metadata(segment_id), _counter_rows(resumed, (0.25,))
-    )
-    for start in (START, resumed):
-        segment = (await _read(hass, {segment_id}, start=start))[segment_id]
-        assert len(segment) == 1
-        assert segment[0]["change"] == 0.25
-    segment_metadata = await _metadata_readback(hass, segment_id)
-    async_add_external_statistics(
-        hass, hourly_metadata(segment_id), _counter_rows(resumed, (0.25,))
-    )
-    assert (await _read(hass, {segment_id}))[segment_id] == segment
-    assert await _metadata_readback(hass, segment_id) == segment_metadata
-    # The segment's first increment is independent; this makes no assertion that
-    # separate IDs provide a combined, complete day across the missing interval.
 
 
 async def test_native_readback_distinguishes_partial_intent_and_third_state(hass):

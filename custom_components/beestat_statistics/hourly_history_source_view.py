@@ -16,7 +16,13 @@ from typing import Any
 from .const import HOURLY_V2_SUFFIX
 from .hourly_correction_store import Corrections
 from .hourly_corrections import project
-from .hourly_history_contract import bounds, digest, require_digest, utc
+from .hourly_history_contract import (
+    EVALUATION_VERSION,
+    bounds,
+    digest,
+    require_digest,
+    utc,
+)
 from .hourly_history_holds import WriterHolds
 from .hourly_history_root import _ROOT_VERSIONS
 from .hourly_history_values import build_history_series
@@ -71,6 +77,16 @@ def _contract(
         if not edges:
             del result[key]
     return result
+
+
+def _horizons(sources: list[dict[str, Any]]) -> dict[int, datetime]:
+    """Return each thermostat's latest provider source end."""
+    horizons: dict[int, datetime] = {}
+    for source in sources:
+        manifest = source["manifest"]
+        owner, end = manifest["thermostat_id"], utc(manifest["source_end"])
+        horizons[owner] = max(horizons.get(owner, end), end)
+    return horizons
 
 
 def month_windows(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
@@ -128,16 +144,11 @@ class WriterSources(WriterHolds):
         )
         thermostats: dict[int, list[dict[str, Any]]] = {}
         sensors: dict[int, list[dict[str, Any]]] = {}
-        horizons: dict[int, datetime] = {}
         for resource in merged["resources"].values():
             target = (
                 thermostats if resource["resource"] == "runtime_thermostat" else sensors
             )
             target[resource["resource_id"]] = resource["rows"]
-        for source in sources:
-            manifest = source["manifest"]
-            owner, end = manifest["thermostat_id"], utc(manifest["source_end"])
-            horizons[owner] = max(horizons.get(owner, end), end)
         first, end = bounds(request["start"], request["end"])
         identity = context["identity"]
         raw_series = await self.cpu(
@@ -148,7 +159,7 @@ class WriterSources(WriterHolds):
             start=first,
             end=end,
             evaluated_at=utc(request["evaluated_at"]),
-            source_end_by_thermostat=horizons,
+            source_end_by_thermostat=_horizons(sources),
             existing_statistic_ids=tuple(
                 base.removesuffix(HOURLY_V2_SUFFIX) for base in identity["resources"]
             ),
@@ -217,11 +228,7 @@ class WriterSources(WriterHolds):
             if provider_supersedes is not None
             else history.get("provider_supersedes", {})
         )
-        archive_policy = (
-            "provider_gaps"
-            if request["archive_policy"] == "provider_gaps"
-            else request["archive_policy"] == "before_first_provider"
-        )
+        archive_policy = request["archive_policy"]
         merged = await self.cpu(
             merge_source_bundle,
             sources,
@@ -390,7 +397,7 @@ class WriterSources(WriterHolds):
             "start": first.isoformat(),
             "end": end.isoformat(),
             "source_revision": history["source_revision"],
-            "evaluation_version": "beestat_points_delta_v1",
+            "evaluation_version": EVALUATION_VERSION,
             "identity": self.binding(context)["identity"],
             "resources": resources,
             "provider_order": {},
@@ -424,7 +431,7 @@ class WriterSources(WriterHolds):
                     continue
                 stamp = instant.isoformat()
                 kept.append(row)
-                resource.setdefault("slots", {}).setdefault(stamp, {})["row"] = row
+                resource["slots"].setdefault(stamp, {})["row"] = row
             resource["rows"] = kept
         return resources
 
@@ -441,11 +448,7 @@ class WriterSources(WriterHolds):
         holds the day and the others retire. A day is closed once it ends by
         both the current hour and its thermostat's provider horizon.
         """
-        horizons: dict[int, datetime] = {}
-        for source in sources:
-            manifest = source["manifest"]
-            owner, end = manifest["thermostat_id"], utc(manifest["source_end"])
-            horizons[owner] = max(horizons.get(owner, end), end)
+        horizons = _horizons(sources)
         result: dict[str, list[str]] = {}
         for key, days in merged["maximal_days"].items():
             owner = merged["resources"][key]["thermostat_id"]
@@ -478,8 +481,7 @@ class WriterSources(WriterHolds):
 
         Precedence uses the transitive closure, so dropping predecessors that
         another listed predecessor already reaches keeps it exact while the
-        relation grows linearly. Lists left unreduced by earlier releases are
-        reduced once on the next delta.
+        relation grows linearly.
         """
         result = deepcopy(existing)
         for key, names in self.acquisitions(fresh).items():
@@ -487,7 +489,4 @@ class WriterSources(WriterHolds):
             for name in names:
                 predecessors = set(baseline["acquisitions"].get(key, ())) - {name}
                 edges[name] = _nearest(edges, predecessors)
-            for newer, older in list(edges.items()):
-                if len(older) > 1:
-                    edges[newer] = _nearest(edges, set(older))
         return result

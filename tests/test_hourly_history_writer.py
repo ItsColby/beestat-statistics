@@ -174,12 +174,16 @@ class Recorder:
 
 
 class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
+    async def run_job(self, function):
+        return function()
+
     def setUp(self):
         self.store, self.recorder = Store(), Recorder()
         self.entry = types.SimpleNamespace(entry_id="test-entry", data={})
         self.tasks = []
         self.hass = types.SimpleNamespace(
             data={},
+            async_add_executor_job=self.run_job,
             async_create_task=self.create_task,
             config_entries=types.SimpleNamespace(
                 async_update_entry=lambda entry, data: setattr(entry, "data", data)

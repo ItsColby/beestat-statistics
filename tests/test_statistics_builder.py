@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import unittest
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -867,7 +867,6 @@ class StatisticsBuilderTest(unittest.TestCase):
         ]
         seeds = {
             "beestat:test": statistics_builder.CumulativeStatisticSeed(
-                start=start - timedelta(hours=1),
                 state=1e307,
                 sum=1e307,
             )
@@ -902,7 +901,6 @@ class StatisticsBuilderTest(unittest.TestCase):
         seeds = {
             "beestat:zone_a_cool_runtime_hours": (
                 statistics_builder.CumulativeStatisticSeed(
-                    start=datetime(2026, 7, 1, tzinfo=self.local_tz),
                     state=42.5,
                     sum=42.5,
                 )

@@ -14,7 +14,7 @@ from .config_model import (
     filter_boundary_status,
 )
 from .config_payload import saved_override_collection
-from .config_rows import row_resource_id, safe_mapping, safe_scalar
+from .config_rows import rows_by_thermostat_id, safe_mapping, safe_scalar
 from .const import CONF_SENSORS, CONF_THERMOSTATS
 from .profile import schedule_profile_payload, schedule_profiles_by_ref
 from .thermostat_settings import ThermostatSettingsSnapshot
@@ -90,11 +90,7 @@ def _thermostat_source_details(
 ) -> list[dict[str, Any]]:
     """Return allow-listed Beestat hardware, system, property, and program data."""
 
-    rows_by_id = {
-        row_id: row
-        for row in thermostat_rows
-        if (row_id := row_resource_id(row, "thermostat_id", "id")) is not None
-    }
+    rows_by_id = rows_by_thermostat_id(thermostat_rows)
     details: list[dict[str, Any]] = []
     for thermostat in config.thermostats:
         row = rows_by_id.get(thermostat.thermostat_id)

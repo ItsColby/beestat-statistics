@@ -97,7 +97,6 @@ class BeestatButton(ButtonEntity):
         self._coordinator = coordinator
         self._importer = importer
         self.entity_description = description
-        self._attr_translation_key = description.translation_key
         self._attr_unique_id = description.key
 
     async def async_press(self) -> None:

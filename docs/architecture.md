@@ -106,11 +106,6 @@ configuration, identity, timezone and root-revision checks before returning.
 [`get_raw_points`](usage.md#read-source-points-without-importing) holds the
 importer lock and checks the cached resource identity before and after the read.
 
-[Builder tests](../tests/test_hourly_statistics.py),
-[writer recovery tests](../tests/test_hourly_history_writer.py),
-[native Recorder tests](../tests/test_hourly_recorder_ha.py) and
-[native history tests](../tests/test_hourly_history_writer_ha.py) cover these contracts.
-
 ## Filter observation and action contracts
 
 [`filter_runtime.py`](../custom_components/beestat_statistics/filter_runtime.py) combines one bounded raw replacement day with later daily summaries. See [boundary precision](usage.md#choose-the-operation-by-what-happened). A summary's count cannot place its samples before a partial-day cutoff, so the source horizon must cover the whole local day. Invalid counts or fan totals cannot establish exposure. An absent count permits a runtime lower bound with unknown coverage.

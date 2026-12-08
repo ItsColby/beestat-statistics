@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .hourly_history_contract import (
+    CONTRACT_VERSION,
     MAX_QUANTITIES,
     MAX_SOURCE_CHUNKS,
     ROUTINE_LOOKBACK_DAYS,
@@ -239,7 +240,7 @@ class WriterPlanning(WriterSources):
         # The proof binds each hour's own lineage, not the whole-catalog
         # revision, so an untouched month's proof stays byte-identical.
         proof = {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "quantity_id": item.descriptor["quantity_id"],
             "month": month,
             "metadata": item.metadata,
@@ -360,7 +361,7 @@ class WriterPlanning(WriterSources):
         if len(routine) > MAX_QUANTITIES:
             raise HourlyImportError(ROUTINE_QUANTITIES_EXCEEDED)
         manifest = {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "request": normalized,
             "binding": self.binding(context),
             # Retired input kept so sealed plan digests stay valid.
@@ -432,7 +433,7 @@ class WriterPlanning(WriterSources):
         except HourlyImportError as err:
             normalized = self.request(request, context)
             return {
-                "contract_version": 3,
+                "contract_version": CONTRACT_VERSION,
                 "status": "blocked",
                 "blocking_reasons": [str(err)],
                 "request": normalized,
@@ -444,7 +445,7 @@ class WriterPlanning(WriterSources):
             }
         total = len(manifest["batches"])
         return {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "status": "planned",
             "blocking_reasons": [],
             "request": manifest["request"],

@@ -14,8 +14,6 @@ from .config_rows import effective_override_map, override_id, row_resource_id
 from .const import (
     API_BASE,
     CONF_API_BASE,
-    CONF_CLIMATE_ENTITY_ID,
-    CONF_CLIMATE_ENTITY_REF,
     CONF_ENABLED,
     CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
     CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
@@ -32,15 +30,9 @@ from .const import (
     CONF_INCLUDE_CO2,
     CONF_INCLUDE_TEMPERATURE,
     CONF_INCLUDE_VOC,
-    CONF_MOTION_ENTITY_ID,
-    CONF_MOTION_ENTITY_REF,
-    CONF_OCCUPANCY_ENTITY_ID,
-    CONF_OCCUPANCY_ENTITY_REF,
     CONF_POINT_LOOKBACK_DAYS,
     CONF_SCAN_INTERVAL_SECONDS,
     CONF_SENSORS,
-    CONF_TEMPERATURE_ENTITY_ID,
-    CONF_TEMPERATURE_ENTITY_REF,
     CONF_THERMOSTAT_ID,
     CONF_THERMOSTATS,
     DEFAULT_POINT_LOOKBACK_DAYS,
@@ -48,6 +40,11 @@ from .const import (
     MAX_POINT_LOOKBACK_DAYS,
     MAX_SCAN_INTERVAL_SECONDS,
     MIN_SCAN_INTERVAL_SECONDS,
+)
+from .entity_reference import (
+    SENSOR_STABLE_ENTITY_FIELDS,
+    THERMOSTAT_STABLE_ENTITY_FIELDS,
+    entity_reference_field,
 )
 from .url_validation import normalize_api_base
 
@@ -190,14 +187,8 @@ def update_thermostat_override_options(
         thermostat_id,
         updates,
         managed_fields=(
-            CONF_CLIMATE_ENTITY_ID,
-            CONF_CLIMATE_ENTITY_REF,
-            CONF_TEMPERATURE_ENTITY_ID,
-            CONF_TEMPERATURE_ENTITY_REF,
-            CONF_OCCUPANCY_ENTITY_ID,
-            CONF_OCCUPANCY_ENTITY_REF,
-            CONF_MOTION_ENTITY_ID,
-            CONF_MOTION_ENTITY_REF,
+            *THERMOSTAT_STABLE_ENTITY_FIELDS,
+            *map(entity_reference_field, THERMOSTAT_STABLE_ENTITY_FIELDS),
             CONF_FILTER_CHANGED_AT,
             CONF_FILTER_CHANGE_EVENT,
             CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
@@ -228,12 +219,8 @@ def update_sensor_override_options(
         updates,
         managed_fields=(
             CONF_THERMOSTAT_ID,
-            CONF_TEMPERATURE_ENTITY_ID,
-            CONF_TEMPERATURE_ENTITY_REF,
-            CONF_OCCUPANCY_ENTITY_ID,
-            CONF_OCCUPANCY_ENTITY_REF,
-            CONF_MOTION_ENTITY_ID,
-            CONF_MOTION_ENTITY_REF,
+            *SENSOR_STABLE_ENTITY_FIELDS,
+            *map(entity_reference_field, SENSOR_STABLE_ENTITY_FIELDS),
             CONF_INCLUDE_TEMPERATURE,
             CONF_INCLUDE_AIR_QUALITY,
             CONF_INCLUDE_CO2,

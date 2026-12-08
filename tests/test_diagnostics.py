@@ -145,7 +145,9 @@ class DiagnosticsTest(unittest.TestCase):
             next_scheduled_at=datetime(2026, 7, 5, 22, 30, tzinfo=UTC),
             schedule_profiles=(),
             active_sensor_count=1,
-            current_profile_sensor_names=("Room Sensor A",),
+            current_profile_sensors=(
+                coordinator.ProfileSensorReference("rs:1:1", "Room Sensor A"),
+            ),
             active_alert_count=0,
             active_alerts=(),
         )

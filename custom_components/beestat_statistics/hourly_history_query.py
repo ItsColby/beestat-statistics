@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from .hourly_history_contract import (
     CONTRACT_VERSION,
     DAILY_POLICY,
+    HOLD_REASONS,
     MAX_BUCKETS,
     METADATA_FIELDS,
     METHOD_VERSION,
@@ -285,7 +286,7 @@ def _source_holds(
         if start >= end:
             raise ValueError("history_source_hold_invalid")
         reason = hold.get("reason", "source_conflict")
-        if reason not in {"source_conflict", "source_timestamp_unplaced"}:
+        if reason not in HOLD_REASONS:
             raise ValueError("history_source_hold_invalid")
         result.append((start, end, _strings(hold.get("source_ids", [])), reason))
     return result

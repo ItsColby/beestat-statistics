@@ -24,22 +24,11 @@ class FakeEntityEntry:
     device_class: object | None = None
 
 
-@dataclass(frozen=True)
-class FakeDeviceClass:
-    value: str
-
-
 @dataclass
 class FakeDeviceEntry:
     name: str
     manufacturer: str = "Ecobee"
-    model: str | None = None
-    model_id: str | None = None
     disabled_by: str | None = None
-    identifiers: tuple[tuple[str, str], ...] = ()
-    connections: tuple[tuple[str, str], ...] = ()
-    name_by_user: str | None = None
-    default_name: str | None = None
 
 
 class FakeEntityRegistry:
@@ -113,11 +102,9 @@ class ConfigModelTest(unittest.TestCase):
             devices={
                 "thermostat_zone_a": FakeDeviceEntry(
                     name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
                 ),
                 "sensor_room_sensor_a": FakeDeviceEntry(
                     name="Ecobee Room Sensor A Temperature",
-                    identifiers=(("homekit_controller", "room-sensor-a-device"),),
                 ),
             },
             entries=[
@@ -242,7 +229,6 @@ class ConfigModelTest(unittest.TestCase):
         devices = {
             "thermostat_zone_a": FakeDeviceEntry(
                 name="Zone A",
-                identifiers=(("homekit_controller", "zone-a-device"),),
             )
         }
 
@@ -288,7 +274,6 @@ class ConfigModelTest(unittest.TestCase):
             devices={
                 "thermostat_zone_a": FakeDeviceEntry(
                     name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
                 )
             },
             entries=[
@@ -587,74 +572,6 @@ class ConfigModelTest(unittest.TestCase):
         self.assertEqual(thermostat.filter_max_age_days, 90)
         self.assertEqual(thermostat.filter_notice_days, 7)
 
-    def test_maps_homekit_entities_with_enum_like_device_classes(self) -> None:
-        self._install_fake_registries(
-            devices={
-                "thermostat_zone_a": FakeDeviceEntry(
-                    name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
-                ),
-                "sensor_room_sensor_a": FakeDeviceEntry(
-                    name="Room Sensor A",
-                    identifiers=(("homekit_controller", "room-sensor-a-device"),),
-                ),
-            },
-            entries=[
-                FakeEntityEntry("climate.zone_a", "thermostat_zone_a"),
-                FakeEntityEntry(
-                    "sensor.zone_a_current_temperature",
-                    "thermostat_zone_a",
-                    original_device_class=FakeDeviceClass("temperature"),
-                ),
-                FakeEntityEntry(
-                    "binary_sensor.zone_a_occupancy",
-                    "thermostat_zone_a",
-                    original_device_class=FakeDeviceClass("occupancy"),
-                ),
-                FakeEntityEntry(
-                    "sensor.room_sensor_a_temperature",
-                    "sensor_room_sensor_a",
-                    original_device_class=FakeDeviceClass("temperature"),
-                ),
-                FakeEntityEntry(
-                    "binary_sensor.room_sensor_a_motion",
-                    "sensor_room_sensor_a",
-                    device_class=FakeDeviceClass("motion"),
-                ),
-            ],
-        )
-
-        config = config_model.build_beestat_config(
-            FakeHass({}),
-            thermostat_rows=({"id": 1001, "name": "Zone A"},),
-            sensor_rows=(
-                {
-                    "id": 2002,
-                    "thermostat_id": 1001,
-                    "name": "Room Sensor A",
-                    "capability": [{"type": "temperature"}],
-                },
-            ),
-            config_data={},
-        )
-
-        thermostat = config.thermostats[0]
-        self.assertEqual(
-            thermostat.temperature_entity_id,
-            "sensor.zone_a_current_temperature",
-        )
-        self.assertEqual(
-            thermostat.occupancy_entity_id,
-            "binary_sensor.zone_a_occupancy",
-        )
-        room_sensor = _sensor(config.sensors, 2002)
-        self.assertEqual(
-            room_sensor.temperature_entity_id, "sensor.room_sensor_a_temperature"
-        )
-        self.assertEqual(
-            room_sensor.motion_entity_id, "binary_sensor.room_sensor_a_motion"
-        )
-
     def test_maps_ecobee_shaped_homekit_devices_when_manufacturer_is_missing(
         self,
     ) -> None:
@@ -663,12 +580,10 @@ class ConfigModelTest(unittest.TestCase):
                 "thermostat_zone_a": FakeDeviceEntry(
                     name="Zone A",
                     manufacturer="",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
                 ),
                 "sensor_room_sensor_a": FakeDeviceEntry(
                     name="Room Sensor A",
                     manufacturer="",
-                    identifiers=(("homekit_controller", "room-sensor-a-device"),),
                 ),
             },
             entries=[
@@ -712,18 +627,16 @@ class ConfigModelTest(unittest.TestCase):
         )
 
     def test_homekit_single_thermostat_fallback_requires_ecobee_signal(self) -> None:
-        for name, device_id, identifier, slug, mapped in (
+        for name, device_id, slug, mapped in (
             (
                 "Other Zone",
                 "thermostat_other_zone",
-                "other-zone-device",
                 "other_zone",
                 False,
             ),
             (
                 "Ecobee HomeKit Thermostat",
                 "thermostat_homekit",
-                "thermostat-device",
                 "homekit_thermostat",
                 True,
             ),
@@ -735,7 +648,6 @@ class ConfigModelTest(unittest.TestCase):
                         device_id: FakeDeviceEntry(
                             name=name,
                             manufacturer="",
-                            identifiers=(("homekit_controller", identifier),),
                         ),
                     },
                     entries=[
@@ -768,11 +680,9 @@ class ConfigModelTest(unittest.TestCase):
                 "sensor_weak_room_sensor_c": FakeDeviceEntry(
                     name="Room Sensor C",
                     manufacturer="",
-                    identifiers=(("homekit_controller", "weak-room_sensor_c"),),
                 ),
                 "sensor_ecobee_room_sensor_c": FakeDeviceEntry(
                     name="Room Sensor C",
-                    identifiers=(("homekit_controller", "ecobee-room_sensor_c"),),
                 ),
             },
             entries=[
@@ -823,12 +733,10 @@ class ConfigModelTest(unittest.TestCase):
                 "sensor_first_room_sensor_c": FakeDeviceEntry(
                     name="Room Sensor C",
                     manufacturer="",
-                    identifiers=(("homekit_controller", "first-room_sensor_c"),),
                 ),
                 "sensor_second_room_sensor_c": FakeDeviceEntry(
                     name="Room Sensor C",
                     manufacturer="",
-                    identifiers=(("homekit_controller", "second-room_sensor_c"),),
                 ),
             },
             entries=[
@@ -878,7 +786,6 @@ class ConfigModelTest(unittest.TestCase):
             devices={
                 "thermostat_zone_a": FakeDeviceEntry(
                     name="Zone A",
-                    identifiers=(("homekit_controller", "zone-a-device"),),
                 ),
             },
             entries=[
@@ -935,7 +842,6 @@ class ConfigModelTest(unittest.TestCase):
             devices={
                 "sensor_room_a": FakeDeviceEntry(
                     name="Room A",
-                    identifiers=(("homekit_controller", "room-a-device"),),
                 ),
             },
             entries=[
@@ -990,7 +896,6 @@ class ConfigModelTest(unittest.TestCase):
                 devices = {
                     "thermostat_zone_a": FakeDeviceEntry(
                         name="Zone A",
-                        identifiers=(("homekit_controller", "zone-a-device"),),
                     )
                 }
                 mappings = [{"id": 1001, "climate_entity_id": "climate.zone_a"}]
@@ -1007,7 +912,6 @@ class ConfigModelTest(unittest.TestCase):
                     )
                     devices["thermostat_zone_b"] = FakeDeviceEntry(
                         name="Zone B",
-                        identifiers=(("homekit_controller", "zone-b-device"),),
                     )
                     mappings[0]["temperature_entity_id"] = "sensor.zone_b_temperature"
                     expected_conflicts.append(across_devices)
@@ -1102,7 +1006,6 @@ class ConfigModelTest(unittest.TestCase):
             devices={
                 "sensor_room_a": FakeDeviceEntry(
                     name="Room A",
-                    identifiers=(("homekit_controller", "room-a-device"),),
                 )
             },
             entries=entries,

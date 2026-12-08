@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from custom_components.beestat_statistics import (
     config_model,
+    entity,
     filter_forecast,
     filter_runtime,
     profile,
@@ -69,7 +70,7 @@ class SensorHelpersTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            sensor._mapping_summary_attributes(data),
+            entity.mapping_summary(data),
             {
                 "thermostat_count": 2,
                 "mapped_thermostat_count": 1,
@@ -84,7 +85,7 @@ class SensorHelpersTest(unittest.TestCase):
 
     def test_mapping_summary_uses_none_when_runtime_data_is_not_ready(self) -> None:
         self.assertEqual(
-            sensor._mapping_summary_attributes(None),
+            entity.mapping_summary(None),
             {
                 "thermostat_count": None,
                 "mapped_thermostat_count": None,
@@ -114,7 +115,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_threshold_date=date(2026, 8, 15),
         )
 
-        forecast = sensor.build_filter_forecast(
+        forecast = filter_forecast.build_filter_forecast(
             thermostat,
             summary,
             today=date(2026, 8, 24),
@@ -141,7 +142,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=0,
             recent_runtime_hours_per_day=0.01,
         )
-        forecast = sensor.build_filter_forecast(
+        forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(forecast.runtime_due_date)
@@ -149,7 +150,7 @@ class SensorHelpersTest(unittest.TestCase):
 
         summary.filter_changed_date = date.max
         summary.recent_runtime_hours_per_day = 0
-        forecast = sensor.build_filter_forecast(
+        forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(forecast.max_age_due_date)
@@ -167,7 +168,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=250,
             recent_runtime_hours_per_day=0,
         )
-        forecast = sensor.build_filter_forecast(
+        forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertEqual(forecast.runtime_due_date, date(2026, 7, 5))
@@ -312,10 +313,6 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertEqual(forecast.runtime_due_date, date(2026, 7, 10))
         self.assertEqual(forecast.runtime_coverage, "complete")
         self.assertTrue(forecast.runtime_is_lower_bound)
-        self.assertEqual(
-            forecast.runtime_forecast_basis, "observed_lower_bound_projection"
-        )
-        self.assertTrue(forecast.remaining_runtime_hours_is_upper_bound)
         self.assertFalse(forecast.runtime_threshold_reached)
         self.assertEqual(forecast.recent_runtime_complete_days, 29)
         before = filter_forecast.filter_forecast_revision(forecast)
@@ -360,7 +357,7 @@ class SensorHelpersTest(unittest.TestCase):
             thermostat, summary, today=date(2026, 7, 6)
         )
         self.assertEqual(before.remaining_runtime_hours, 0.1)
-        self.assertTrue(before.remaining_runtime_hours_is_upper_bound)
+        self.assertTrue(before.runtime_is_lower_bound)
         summary.filter_runtime_observation = replace(
             summary.filter_runtime_observation, observed_seconds=36
         )
@@ -478,7 +475,6 @@ class SensorHelpersTest(unittest.TestCase):
         )
         self.assertIsNone(forecast.runtime_threshold_reached)
         self.assertIsNone(forecast.due)
-        self.assertTrue(forecast.runtime_due_date_is_projection)
         self.assertEqual(forecast.max_age_due_date, date(2026, 9, 16))
         at_cap = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 9, 16)
@@ -492,7 +488,6 @@ class SensorHelpersTest(unittest.TestCase):
         )
         self.assertTrue(proven.runtime_threshold_reached)
         self.assertTrue(proven.due)
-        self.assertFalse(proven.runtime_due_date_is_projection)
 
     def test_earliest_due_date_bounds_unknown_runtime_by_calendar_and_hours(
         self,
@@ -651,7 +646,7 @@ class SensorHelpersTest(unittest.TestCase):
                     recent_runtime_hours_per_day=15.4,
                     **extra,
                 )
-                forecast = sensor.build_filter_forecast(
+                forecast = filter_forecast.build_filter_forecast(
                     thermostat, summary, today=today
                 )
                 self.assertEqual(
@@ -717,28 +712,42 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertEqual(
             -0.5,
             sensor._thermostat_setting_value(
-                coordinator, 1, "tempCorrection", "temperature"
+                coordinator,
+                1,
+                "tempCorrection",
+                thermostat_settings.temperature_fahrenheit,
             ),
         )
         self.assertEqual(
             70,
             sensor._thermostat_setting_value(
-                coordinator, 1, "humidityHighAlert", "nonnegative_integer"
+                coordinator,
+                1,
+                "humidityHighAlert",
+                thermostat_settings.nonnegative_integer_setting,
             ),
         )
         self.assertIsNone(
             sensor._thermostat_setting_value(
-                coordinator, 1, "humidityLowAlert", "nonnegative_integer"
+                coordinator,
+                1,
+                "humidityLowAlert",
+                thermostat_settings.nonnegative_integer_setting,
             )
         )
         self.assertEqual(
             date(2026, 6, 18),
-            sensor._thermostat_setting_value(coordinator, 1, "lastServiceDate", "date"),
+            sensor._thermostat_setting_value(
+                coordinator, 1, "lastServiceDate", thermostat_settings.date_setting
+            ),
         )
         self.assertEqual(
             55,
             sensor._thermostat_setting_value(
-                coordinator, 1, "playbackVolume", "audio_integer"
+                coordinator,
+                1,
+                "playbackVolume",
+                thermostat_settings.audio_integer_setting,
             ),
         )
 

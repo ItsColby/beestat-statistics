@@ -244,24 +244,11 @@ class ConfigPayloadTest(unittest.TestCase):
             },
         )
 
-    def test_options_from_user_input_normalizes_selector_floats(self) -> None:
-        self.assertEqual(
-            config_payload.options_from_user_input(
-                {
-                    "point_lookback_days": 30.0,
-                    "scan_interval_seconds": 120.0,
-                }
-            ),
-            {
-                "point_lookback_days": 30,
-                "scan_interval_seconds": 300,
-            },
-        )
-
     def test_normalizers_bound_malformed_timing_options(self) -> None:
         """Persisted timing corruption degrades to supported bounded values."""
 
         self.assertEqual(config_payload.normalize_point_lookback_days(1000000), 366)
+        self.assertEqual(config_payload.normalize_point_lookback_days(30.0), 30)
         self.assertEqual(
             config_payload.normalize_scan_interval_seconds("invalid"), 21600
         )

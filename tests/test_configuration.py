@@ -15,17 +15,11 @@ from custom_components.beestat_statistics import (
 class ConfigurationResponseTest(unittest.TestCase):
     """Validate the exact local response without using private fixtures."""
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.config_model = config_model
-        cls.thermostat_settings = thermostat_settings
-        cls.configuration = configuration
-
     def test_runtime_quality_is_effective_only_and_leaves_saved_overrides_literal(
         self,
     ) -> None:
         saved = {"id": 1001, "filter_changed_date": "2026-07-01"}
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="zone",
             name="Zone",
@@ -34,28 +28,26 @@ class ConfigurationResponseTest(unittest.TestCase):
         quality = {
             "boundary_status": "source_gap",
             "runtime_coverage": "partial",
-            "runtime_observed_hours": 12.3,
+            "runtime_unknown_interval_minutes": 12.3,
         }
-        response = self.configuration.configuration_response(
+        response = configuration.configuration_response(
             entry_id="entry",
             entry_data={},
             entry_options={"thermostats": [saved]},
-            config=self.config_model.BeestatConfig(
-                thermostats=(thermostat,), sensors=()
-            ),
+            config=config_model.BeestatConfig(thermostats=(thermostat,), sensors=()),
             point_lookback_days=45,
             scan_interval_seconds=21600,
             runtime_quality={1001: quality},
         )
         effective = response["effective_configuration"]["thermostats"][0]
         self.assertEqual(effective["filter_boundary_status"], "source_gap")
-        self.assertEqual(effective["runtime_observed_hours"], 12.3)
+        self.assertEqual(effective["runtime_unknown_interval_minutes"], 12.3)
         self.assertEqual(response["saved_overrides"]["thermostats"]["items"], [saved])
         self.assertNotIn("runtime_coverage", saved)
         self.assertEqual(quality["runtime_coverage"], "partial")
 
     def test_response_includes_saved_and_effective_configuration(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="zone_a",
             name="Zone A",
@@ -64,7 +56,7 @@ class ConfigurationResponseTest(unittest.TestCase):
             filter_changed_date=date(2026, 7, 1),
             filter_change_day_runtime_baseline_seconds=28800,
         )
-        sensor = self.config_model.ConfiguredSensor(
+        sensor = config_model.ConfiguredSensor(
             sensor_id=2002,
             slug="room_sensor_a",
             name="Room Sensor A",
@@ -77,7 +69,7 @@ class ConfigurationResponseTest(unittest.TestCase):
             temperature_entity_id="sensor.room_sensor_a_temperature",
             occupancy_entity_id="binary_sensor.room_sensor_a_occupancy",
         )
-        response = self.configuration.configuration_response(
+        response = configuration.configuration_response(
             entry_id="entry-1",
             entry_data={
                 "api_key": "not-returned",
@@ -87,7 +79,7 @@ class ConfigurationResponseTest(unittest.TestCase):
             entry_options={
                 "thermostats": [{"id": 1001, "climate_entity_id": "climate.zone_a"}],
             },
-            config=self.config_model.BeestatConfig(
+            config=config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=(sensor,),
             ),
@@ -135,7 +127,7 @@ class ConfigurationResponseTest(unittest.TestCase):
                 },
             ),
             thermostat_settings={
-                1001: self.thermostat_settings.ThermostatSettingsSnapshot(
+                1001: thermostat_settings.ThermostatSettingsSnapshot(
                     source_details={
                         "comfort_and_schedule": {"autoAway": True},
                     },
@@ -227,16 +219,14 @@ class ConfigurationResponseTest(unittest.TestCase):
     def test_malformed_source_id_cannot_replace_valid_configuration_details(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1, slug="zone_a", name="Zone A"
         )
-        response = self.configuration.configuration_response(
+        response = configuration.configuration_response(
             entry_id="entry-1",
             entry_data={},
             entry_options={},
-            config=self.config_model.BeestatConfig(
-                thermostats=(thermostat,), sensors=()
-            ),
+            config=config_model.BeestatConfig(thermostats=(thermostat,), sensors=()),
             point_lookback_days=45,
             scan_interval_seconds=21600,
             thermostat_rows=(
@@ -251,11 +241,11 @@ class ConfigurationResponseTest(unittest.TestCase):
         )
 
     def test_response_mutation_cannot_change_cached_settings(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1, slug="zone_a", name="Zone A"
         )
         rows = ({"id": 1, "ecobee_thermostat_id": 2},)
-        snapshots = self.thermostat_settings.build_thermostat_settings_snapshots(
+        snapshots = thermostat_settings.build_thermostat_settings_snapshots(
             rows,
             [
                 {
@@ -264,13 +254,11 @@ class ConfigurationResponseTest(unittest.TestCase):
                 }
             ],
         )
-        response = self.configuration.configuration_response(
+        response = configuration.configuration_response(
             entry_id="entry-1",
             entry_data={},
             entry_options={},
-            config=self.config_model.BeestatConfig(
-                thermostats=(thermostat,), sensors=()
-            ),
+            config=config_model.BeestatConfig(thermostats=(thermostat,), sensors=()),
             point_lookback_days=45,
             scan_interval_seconds=21600,
             thermostat_rows=rows,

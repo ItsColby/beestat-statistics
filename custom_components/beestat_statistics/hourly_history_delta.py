@@ -17,6 +17,8 @@ from hashlib import sha256
 from typing import Any
 
 from .hourly_history_contract import (
+    DELTA_FORMAT,
+    EVALUATION_VERSION,
     MAX_BUNDLE_BYTES,
     MAX_SOURCE_BYTES,
     MAX_SOURCE_CHUNKS,
@@ -37,8 +39,6 @@ from .hourly_sources import (
     validate_manifest,
 )
 
-DELTA_FORMAT = "integration_delta_v1"
-EVALUATION_VERSION = "beestat_points_delta_v1"
 _DAY = timedelta(days=1)
 
 

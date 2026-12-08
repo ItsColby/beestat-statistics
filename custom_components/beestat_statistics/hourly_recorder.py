@@ -37,7 +37,7 @@ class HourlyRecorderError(ValueError):
 
 
 class HourlyRecorder:
-    """Adapt supported Recorder APIs without selecting epochs or owning retries."""
+    """Adapt supported Recorder APIs without owning retries."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass

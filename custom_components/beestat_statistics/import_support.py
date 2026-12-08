@@ -201,16 +201,11 @@ def _cumulative_seeds_during_period(
         if not rows:
             continue
         row = rows[-1]
-        start = _row_start_datetime(row)
         state = finite_float_or_none(row.get("state"))
         sum_value = finite_float_or_none(row.get("sum"))
-        if start is None or state is None or sum_value is None:
+        if state is None or sum_value is None:
             continue
-        seeds[statistic_id] = CumulativeStatisticSeed(
-            start=start,
-            state=state,
-            sum=sum_value,
-        )
+        seeds[statistic_id] = CumulativeStatisticSeed(state=state, sum=sum_value)
     return seeds
 
 
