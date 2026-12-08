@@ -266,7 +266,7 @@ async def test_active_correction_survives_unrelated_sensor_rename(adopted):
         {"start": request["start"], "end": request["end"], "source_ids": []},
         context=helper.context,
     )
-    assert result == {"status": "unchanged", "changed_rows": 0}
+    assert result == {"status": "unchanged"}
     assert helper.store.value["history"]["corrections"] == index
     assert helper.recorder.rows == rows
     assert (

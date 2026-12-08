@@ -71,7 +71,7 @@ async def test_unchanged_or_shorter_capture_preserves_claims_without_source_obje
     objects = _objects(runtime)
     writes = runtime.write.call_count
     result = await _refresh(runtime)
-    assert result == {"status": "unchanged", "changed_rows": 0}
+    assert result == {"status": "unchanged"}
     assert await runtime.store.async_load() == before
     assert _objects(runtime) == objects
     assert runtime.write.call_count == writes
@@ -96,7 +96,7 @@ async def test_capture_resolves_the_thermostat_row_like_the_coordinator(
     for row in runtime.coordinator.data.thermostat_rows:
         row["id"] = "01"
     _provider(runtime, monkeypatch, rows=json.loads(_content()))
-    assert await _refresh(runtime) == {"status": "unchanged", "changed_rows": 0}
+    assert await _refresh(runtime) == {"status": "unchanged"}
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -333,7 +333,7 @@ async def test_overlapping_provider_windows_resolve_final_rows_before_delta_stag
     before = await runtime.store.async_load()
     objects = _objects(runtime)
     result = await _refresh(runtime, days=31)
-    assert result == {"status": "unchanged", "changed_rows": 0}
+    assert result == {"status": "unchanged"}
     assert await runtime.store.async_load() == before
     assert _objects(runtime) == objects
     assert read.await_count == 2

@@ -171,7 +171,7 @@ def _validate_history_intent(state: dict[str, Any]) -> None:
 
 
 def status(state: dict[str, Any] | None) -> dict[str, Any]:
-    if state is None or state.get("version") not in _ROOT_VERSIONS:
+    if not state:
         return {"status": "unselected", "root_revision": 0, "has_pending": False}
     operation = state["operation"]
     return {
@@ -192,7 +192,7 @@ def status(state: dict[str, Any] | None) -> dict[str, Any]:
 
 def partition(manager: Any, identity: dict[str, Any]) -> WriterPartition:
     state = manager._state
-    if state is None or state.get("version") not in _ROOT_VERSIONS:
+    if not state:
         raise HourlyImportError("history_partition_requires_v3")
     _identity_matches(state["identity"], identity)
     marker = manager._entry.data.get(MARKER)

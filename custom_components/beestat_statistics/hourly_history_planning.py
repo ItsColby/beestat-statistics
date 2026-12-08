@@ -26,7 +26,6 @@ from .hourly_history_contract import (
     unmapped_sensor,
     utc,
 )
-from .hourly_history_root import _ROOT_VERSIONS
 from .hourly_history_source_view import WriterSources, month_windows
 from .hourly_import_core import HourlyImportError, _metadata, _row
 from .hourly_rows import HourlyStatisticRow
@@ -289,18 +288,13 @@ class WriterPlanning(WriterSources):
         if state and (
             state.get("pending")
             or state.get("phase") == "prepared"
-            or (
-                state.get("version") in _ROOT_VERSIONS
-                and state["operation"]["status"] != "completed"
-            )
+            or state["operation"]["status"] != "completed"
         ):
             raise HourlyImportError("history_operation_pending")
         built, merged = await self.built(
             normalized, state, context, provider_supersedes
         )
-        history = (
-            state["history"] if state and state["version"] in _ROOT_VERSIONS else {}
-        )
+        history = state["history"] if state else {}
         batches: list[dict[str, Any]] = []
         descriptors: list[dict[str, Any]] = []
         metadata: dict[str, Any] = {}

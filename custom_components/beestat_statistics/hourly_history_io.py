@@ -25,7 +25,7 @@ from .hourly_history_contract import (
     require_digest,
     utc,
 )
-from .hourly_history_root import _ROOT_VERSIONS, _identity_matches, validate_root
+from .hourly_history_root import _identity_matches, validate_root
 from .hourly_import_core import MARKER, HourlyImportError
 from .hourly_statistics import _thermostat_quantities
 
@@ -126,13 +126,8 @@ class WriterIO:
             _identity_matches(state["identity"], context["identity"])
             marker = self.manager._entry.data.get(MARKER)
             expected = {"version": state["version"], "token": state["token"]}
-            prepared_marker = (
-                state.get("previous_marker")
-                if state["version"] in _ROOT_VERSIONS
-                else None
-            )
             if marker != expected and not (
-                state["phase"] == "prepared" and marker == prepared_marker
+                state["phase"] == "prepared" and marker == state.get("previous_marker")
             ):
                 raise HourlyImportError("history_marker_mismatch")
         elif self.manager._entry.data.get(MARKER) is not None:

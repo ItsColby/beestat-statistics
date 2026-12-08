@@ -24,7 +24,6 @@ from .hourly_history_contract import (
     utc,
 )
 from .hourly_history_holds import WriterHolds
-from .hourly_history_root import _ROOT_VERSIONS
 from .hourly_history_values import build_history_series
 from .hourly_import_core import HourlyImportError
 from .hourly_sources import (
@@ -113,9 +112,7 @@ class WriterSources(WriterHolds):
         context: dict[str, Any],
         provider_supersedes: dict[str, Any] | None,
     ) -> tuple[Any, dict[str, Any]]:
-        history = (
-            state["history"] if state and state["version"] in _ROOT_VERSIONS else {}
-        )
+        history = state["history"] if state else {}
         correction_index, documents = await Corrections(self).resolve(
             request, history, context
         )
@@ -368,7 +365,7 @@ class WriterSources(WriterHolds):
         self, request: dict[str, Any], context: dict[str, Any]
     ) -> dict[str, Any]:
         state = await self.root(context)
-        if not state or state["version"] not in _ROOT_VERSIONS:
+        if not state:
             raise HourlyImportError("history_source_baseline_unadopted")
         history = state["history"]
         if state["operation"]["status"] != "completed" or state.get("pending"):

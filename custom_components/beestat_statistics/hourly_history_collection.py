@@ -6,7 +6,6 @@ from typing import Any, cast
 
 from .hourly_history_contract import DELTA_FORMAT, digest, require_digest
 from .hourly_history_io import WriterIO
-from .hourly_history_root import _ROOT_VERSIONS
 from .hourly_import_core import HISTORY_FENCE_PREFIX, HourlyImportError
 
 
@@ -35,7 +34,6 @@ class WriterCollection(WriterIO):
         state = await self.root(context)
         if (
             state is None
-            or state["version"] not in _ROOT_VERSIONS
             or state["phase"] != "hourly"
             or state.get("pending")
             or state["operation"]["status"] != "completed"

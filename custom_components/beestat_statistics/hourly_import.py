@@ -78,7 +78,7 @@ class HourlyImportManager:
                 error=self._error or "history_state_unavailable",
                 has_pending=False,
             )
-        if state and state.get("version") in _ROOT_VERSIONS:
+        if state:
             if self.has_pending_store_save():
                 result.update(
                     status="blocked",
@@ -152,8 +152,8 @@ class HourlyImportManager:
 
     def history_quantity_ids(self) -> tuple[str, ...]:
         """Return only cached physically adopted/reserved v3 quantities."""
-        state = self._state or {}
-        if state.get("version") not in _ROOT_VERSIONS:
+        state = self._state
+        if not state:
             return ()
         return tuple(sorted(state["history"]["selections"]))
 
@@ -164,7 +164,7 @@ class HourlyImportManager:
 
     async def _check_history_root_fence(self, state: dict[str, Any] | None) -> None:
         """A durable immutable fence rejects a predecessor even with an old marker."""
-        if state is None or state.get("version") not in _ROOT_VERSIONS:
+        if state is None:
             return
         if self.has_pending_store_save():
             raise HourlyImportError("history_store_write_pending")
@@ -280,9 +280,7 @@ class HourlyImportManager:
         validate_root(self, state)
         # A new intent must suppress before yielding. Completion, including
         # removal of that suppression, is visible only after verified persistence.
-        if state.get("pending") or (
-            state.get("version") in _ROOT_VERSIONS and state.get("phase") == "prepared"
-        ):
+        if state.get("pending") or state.get("phase") == "prepared":
             self._state = state
         task = self._hass.async_create_task(self._store.async_save(deepcopy(state)))
         self._hass.data.setdefault(_SAVES, {})[self._entry.entry_id] = task

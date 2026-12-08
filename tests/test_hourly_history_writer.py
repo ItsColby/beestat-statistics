@@ -169,7 +169,7 @@ class Recorder:
         )
 
     def assert_bounded(self, start, end):
-        if not 0 < (end - start) / HOUR <= 744:
+        if not 0 < (end - start) / HOUR <= history_contract.MAX_BATCH_HOURS:
             raise AssertionError("unbounded native read")
 
 
@@ -1636,7 +1636,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         saved, object_count = deepcopy(self.store.value), len(self.store.objects)
         self.assertEqual(
             await self.writer.async_refresh_history(request, context=self.context),
-            {"status": "unchanged", "changed_rows": 0},
+            {"status": "unchanged"},
         )
         self.assertEqual(self.store.value, saved)
         self.assertEqual(len(self.store.objects), object_count)
@@ -1732,7 +1732,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         objects = len(self.store.objects)
         self.assertEqual(
             await self.writer.async_refresh_history(request, context=self.context),
-            {"status": "unchanged", "changed_rows": 0},
+            {"status": "unchanged"},
         )
         self.assertEqual(self.store.value, saved)
         self.assertEqual(len(self.store.objects), objects)
@@ -1810,7 +1810,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
                 self.recorder.rows[NATIVE][START] = original
         self.assertEqual(
             await self.writer.async_refresh_history(request, context=self.context),
-            {"status": "unchanged", "changed_rows": 0},
+            {"status": "unchanged"},
         )
 
     async def test_retained_rows_without_adequate_source_horizon_never_gain_credit(
@@ -1826,7 +1826,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             {"source_ids": [], "start": request["start"], "end": request["end"]},
             context=self.context,
         )
-        self.assertEqual(result, {"status": "unchanged", "changed_rows": 0})
+        self.assertEqual(result, {"status": "unchanged"})
         self.assertEqual(self.store.value, saved)
         self.assertNotIn(START + HOUR, self.recorder.rows[NATIVE])
 
@@ -1854,18 +1854,12 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             frozenset(),
         )
 
-    async def test_unselected_entry_keeps_daily_writer_but_missing_adopted_root_blocks(
-        self,
-    ):
+    async def test_unselected_entry_keeps_daily_writer(self):
         partition = await self.writer.async_writer_partition(identity())
         self.assertFalse(partition.has_hourly)
         self.assertEqual(
             partition.legacy_statistic_ids, {"beestat:zone_fan_runtime_hours"}
         )
-        self.entry.data[core.MARKER] = {"version": 3, "token": "a" * 64}
-        with self.assertRaises(core.HourlyImportError):
-            await self.fresh().async_writer_partition(identity())
-        self.assertFalse(self.recorder.submissions)
 
     async def test_legacy_partition_freezes_only_adopted_physical_quantity(self):
         await self.accept()

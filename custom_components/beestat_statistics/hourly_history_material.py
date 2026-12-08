@@ -24,9 +24,7 @@ class WriterMaterial(WriterHolds):
 
     def configuration(self, context: dict[str, Any]) -> dict[str, Any]:
         state = self.manager._state or {}
-        history = (
-            state.get("history", {}) if state.get("version") in _ROOT_VERSIONS else {}
-        )
+        history = state.get("history", {})
         descriptors = {
             item["quantity_id"]: deepcopy(item)
             for item in context.get("descriptors", ())
@@ -55,11 +53,7 @@ class WriterMaterial(WriterHolds):
         first, end = bounds(request["start"], request["end"])
         requested = request["quantity_ids"]
         state = await self.root(context)
-        history = (
-            state.get("history", {})
-            if state and state["version"] in _ROOT_VERSIONS
-            else {}
-        )
+        history = state.get("history", {}) if state else {}
         selected = history.get("selections", {})
         descriptors = {
             item["quantity_id"]: deepcopy(item)
@@ -132,7 +126,7 @@ class WriterMaterial(WriterHolds):
         self, state: dict[str, Any] | None, context: dict[str, Any]
     ) -> dict[str, list[list[str]]]:
         """Suppress replaced proof until each accepted batch commits its successor."""
-        if not state or state.get("version") not in _ROOT_VERSIONS:
+        if not state:
             return {}
         operation = state["operation"]
         if operation["cursor"] == operation["batch_count"]:

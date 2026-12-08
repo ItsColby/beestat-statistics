@@ -27,7 +27,7 @@ from .hourly_history_contract import (
 from .hourly_history_io import _binding_matches
 from .hourly_history_material import WriterMaterial
 from .hourly_history_planning import WriterPlanning
-from .hourly_history_root import _ROOT_VERSIONS, _identity_matches, status
+from .hourly_history_root import _identity_matches, status
 from .hourly_import_core import (
     MARKER,
     HourlyImportError,
@@ -61,11 +61,7 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
     ) -> dict[str, Any]:
         plan_digest = require_digest(request["plan_digest"])
         state = await self.root(context)
-        if (
-            state
-            and state.get("version") in _ROOT_VERSIONS
-            and state["operation"]["operation_id"] == request["operation_id"]
-        ):
+        if state and state["operation"]["operation_id"] == request["operation_id"]:
             operation = state["operation"]
             if operation["plan_digest"] != plan_digest:
                 raise HourlyImportError("history_operation_id_conflict")
@@ -102,7 +98,7 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
             raise HourlyImportError("history_root_changed_before_accept")
         root = (
             deepcopy(state)
-            if state and state.get("version") in _ROOT_VERSIONS
+            if state
             else {
                 "version": 3,
                 "entry_id": self.manager._entry.entry_id,
@@ -143,9 +139,6 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         root["history"]["source_revision"] = manifest["source_revision"]
         root["history"]["source_catalog"] = manifest["source_catalog"]
         root["history"]["first_provider"] = manifest["first_provider"]
-        root["history"]["source_generation"] = (
-            root["history"].get("source_generation", 0) + 1
-        )
         root["history"]["provider_supersedes"] = manifest["provider_supersedes"]
         root["history"]["routine_policy"] = manifest["routine_policy"]
         root["operation"] = {
@@ -173,7 +166,6 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         root = await self.root(context)
         if (
             root is None
-            or root["version"] not in _ROOT_VERSIONS
             or root["operation"]["status"] != "completed"
             or root.get("pending")
         ):
@@ -283,7 +275,7 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
             {**request, "source_ids": merged["source_ids"]}, root, prior, context
         )
         if not normalized["source_ids"] or not normalized["quantity_ids"]:
-            return {"status": "unchanged", "changed_rows": 0}
+            return {"status": "unchanged"}
         manifest, batches, _state = await self.plan(
             normalized, context, changed_only=True
         )
@@ -291,7 +283,7 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         if blocked := await self.block_disputed_source(root, batches, [], context):
             return blocked
         if not newly_ready:
-            return {"status": "unchanged", "changed_rows": 0}
+            return {"status": "unchanged"}
         return await self.accept(
             {**normalized, "plan_digest": digest(manifest)},
             context,
@@ -336,9 +328,7 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         for delta in deltas:
             window = delta["acquisition"]["bounds"]
             if (
-                delta["baseline_source_revision"] != baseline["source_revision"]
-                or delta["baseline_digest"] != baseline["baseline_digest"]
-                or delta["evaluation_version"] != baseline["evaluation_version"]
+                delta["baseline_digest"] != baseline["baseline_digest"]
                 or not first <= utc(window["start"]) <= utc(window["end"]) <= end
                 or utc(window["end"]) > utc(context["evaluated_at"])
             ):
@@ -382,11 +372,7 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
             return await self._advance(context)
         except Exception as err:
             root = self.manager._state
-            if (
-                root
-                and root.get("version") in _ROOT_VERSIONS
-                and root["operation"]["status"] != "completed"
-            ):
+            if root and root["operation"]["status"] != "completed":
                 after = deepcopy(root)
                 after["operation"]["status"] = "blocked"
                 after["operation"]["error"] = type(err).__name__
@@ -401,7 +387,7 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         await self.manager._load()
         await self.guard(context)
         root = self.manager._state
-        if not root or root.get("version") not in _ROOT_VERSIONS:
+        if not root:
             return status(root)
         _identity_matches(root["identity"], context["identity"])
         operation = root["operation"]
@@ -454,13 +440,9 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
             await self.guard(context)
         else:
             pending = root["pending"]
-            if (
-                pending.get("generation") != 3
-                or pending["batch_object"] != summary["object"]
-                or any(
-                    pending.get("batch", pending)[key] != batch[key]
-                    for key in ("quantity_id", "start", "end")
-                )
+            if pending["batch_object"] != summary["object"] or any(
+                pending.get("batch", pending)[key] != batch[key]
+                for key in ("quantity_id", "start", "end")
             ):
                 raise HourlyImportError("history_pending_owner_changed")
         # A fresh fenced comparison after durable intent also catches external
