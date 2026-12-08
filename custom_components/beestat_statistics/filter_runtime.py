@@ -9,7 +9,7 @@ from math import ceil, floor, fsum, isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .config_rows import as_bool, finite_float_or_none, parse_iso_date_prefix
+from .config_rows import as_bool, finite_nonnegative, parse_iso_date_prefix
 
 _STEP = 300
 
@@ -115,13 +115,6 @@ def parse_source_datetime(value: Any) -> datetime | None:
         return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
     except ValueError, OverflowError:
         return None
-
-
-def finite_nonnegative(value: Any, maximum: float | None = None) -> float | None:
-    result = finite_float_or_none(value)
-    if result is None or result < 0 or (maximum is not None and result > maximum):
-        return None
-    return result
 
 
 def local_day_bounds(day: date, local_tz: ZoneInfo) -> tuple[datetime, datetime]:
