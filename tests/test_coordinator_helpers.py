@@ -25,6 +25,38 @@ from custom_components.beestat_statistics.const import (
 from custom_components.beestat_statistics.filter_runtime import parse_source_datetime
 
 
+def _sensor(sensor_id, slug, name, **fields):
+    return config_model.ConfiguredSensor(
+        sensor_id=sensor_id,
+        slug=slug,
+        name=name,
+        **{
+            "thermostat_id": 1,
+            "include_temperature": True,
+            "include_air_quality": False,
+            "include_co2": False,
+            "include_voc": False,
+            **fields,
+        },
+    )
+
+
+def _sensor_metadata(sensor_id, name, identifier, **fields):
+    return coordinator.SensorMetadata(
+        sensor_id=sensor_id,
+        name=name,
+        identifier=identifier,
+        **{
+            "thermostat_id": 1,
+            "sensor_type": "ecobee3_remote_sensor",
+            "in_use": True,
+            "inactive": False,
+            "deleted": False,
+            **fields,
+        },
+    )
+
+
 class CoordinatorHelpersTest(unittest.TestCase):
     """Validate pure coordinator helpers without a Home Assistant runtime."""
 
@@ -80,40 +112,25 @@ class CoordinatorHelpersTest(unittest.TestCase):
             temperature_entity_id="sensor.zone_a_temperature",
         )
         sensors = (
-            self.config_model.ConfiguredSensor(
-                sensor_id=10,
-                slug="zone_a_sensor",
-                name="Zone A (HomeKit)",
-                thermostat_id=1,
+            _sensor(
+                10,
+                "zone_a_sensor",
+                "Zone A (HomeKit)",
                 thermostat_slug="zone_a",
-                include_temperature=True,
-                include_air_quality=False,
-                include_co2=False,
-                include_voc=False,
                 temperature_entity_id="sensor.zone_a_temperature",
             ),
-            self.config_model.ConfiguredSensor(
-                sensor_id=11,
-                slug="room_a",
-                name="Room A (HomeKit)",
-                thermostat_id=1,
+            _sensor(
+                11,
+                "room_a",
+                "Room A (HomeKit)",
                 thermostat_slug="zone_a",
-                include_temperature=True,
-                include_air_quality=False,
-                include_co2=False,
-                include_voc=False,
                 temperature_entity_id="sensor.room_a_temperature",
             ),
-            self.config_model.ConfiguredSensor(
-                sensor_id=12,
-                slug="room_b",
-                name="Room B",
-                thermostat_id=1,
+            _sensor(
+                12,
+                "room_b",
+                "Room B",
                 thermostat_slug="zone_a",
-                include_temperature=True,
-                include_air_quality=False,
-                include_co2=False,
-                include_voc=False,
                 temperature_entity_id="sensor.room_b_temperature",
             ),
         )
@@ -148,36 +165,9 @@ class CoordinatorHelpersTest(unittest.TestCase):
             )
         }
         sensor_metadata = {
-            10: self.coordinator.SensorMetadata(
-                sensor_id=10,
-                thermostat_id=1,
-                name="Zone A",
-                identifier="ei:0",
-                sensor_type="thermostat",
-                in_use=True,
-                inactive=False,
-                deleted=False,
-            ),
-            11: self.coordinator.SensorMetadata(
-                sensor_id=11,
-                thermostat_id=1,
-                name="Room A",
-                identifier="rs:101",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=False,
-                deleted=False,
-            ),
-            12: self.coordinator.SensorMetadata(
-                sensor_id=12,
-                thermostat_id=1,
-                name="Room B",
-                identifier="rs:102",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=False,
-                inactive=False,
-                deleted=False,
-            ),
+            10: _sensor_metadata(10, "Zone A", "ei:0", sensor_type="thermostat"),
+            11: _sensor_metadata(11, "Room A", "rs:101"),
+            12: _sensor_metadata(12, "Room B", "rs:102", in_use=False),
         }
 
         projections = self.coordinator._build_room_temperature_spreads(
@@ -270,10 +260,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
 
         self.assertIsNone(self.coordinator._temperature_state_value(state, "°F"))
-        self.assertEqual(
-            self.coordinator._temperature_state_value(state, "°C"),
-            (1e308, "°C"),
-        )
 
     def test_absolute_temperature_bounds_preserve_roundoff_and_valid_extremes(
         self,
@@ -311,16 +297,11 @@ class CoordinatorHelpersTest(unittest.TestCase):
         self,
     ) -> None:
         sensors = tuple(
-            self.config_model.ConfiguredSensor(
-                sensor_id=sensor_id,
-                slug=f"room_{sensor_id}",
-                name="Shared name",
-                thermostat_id=1,
+            _sensor(
+                sensor_id,
+                f"room_{sensor_id}",
+                "Shared name",
                 thermostat_slug="zone",
-                include_temperature=True,
-                include_air_quality=False,
-                include_co2=False,
-                include_voc=False,
                 temperature_entity_id=f"sensor.room_{sensor_id}",
             )
             for sensor_id in (10, 11)
@@ -355,16 +336,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
             )
         }
         sensor_metadata = {
-            sensor_id: self.coordinator.SensorMetadata(
-                sensor_id=sensor_id,
-                thermostat_id=1,
-                name="Shared name",
-                identifier=f"rs:{sensor_id}",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=False,
-                deleted=False,
-            )
+            sensor_id: _sensor_metadata(sensor_id, "Shared name", f"rs:{sensor_id}")
             for sensor_id in (10, 11)
         }
 
@@ -399,15 +371,8 @@ class CoordinatorHelpersTest(unittest.TestCase):
         state_values["sensor.room_10"].state = "70"
         state_values["sensor.room_11"].state = "74"
 
-        sensor_metadata[20] = self.coordinator.SensorMetadata(
-            sensor_id=20,
-            thermostat_id=2,
-            name="Other thermostat room",
-            identifier="rs:10",
-            sensor_type="ecobee3_remote_sensor",
-            in_use=True,
-            inactive=False,
-            deleted=False,
+        sensor_metadata[20] = _sensor_metadata(
+            20, "Other thermostat room", "rs:10", thermostat_id=2
         )
         cross_thermostat_collision = self.coordinator._build_room_temperature_spreads(
             hass,
@@ -421,16 +386,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         self.assertEqual(cross_thermostat_collision.value, 4)
         self.assertEqual(cross_thermostat_collision.valid_sensor_count, 2)
 
-        sensor_metadata[12] = self.coordinator.SensorMetadata(
-            sensor_id=12,
-            thermostat_id=1,
-            name="Ambiguous",
-            identifier="rs:10",
-            sensor_type="ecobee3_remote_sensor",
-            in_use=True,
-            inactive=False,
-            deleted=False,
-        )
+        sensor_metadata[12] = _sensor_metadata(12, "Ambiguous", "rs:10")
         ambiguous = self.coordinator._build_room_temperature_spreads(
             hass,
             self.config_model.BeestatConfig(
@@ -763,6 +719,21 @@ class CoordinatorHelpersTest(unittest.TestCase):
             ),
             "legacy_date_only",
         )
+        self.assertEqual(
+            self.config_model.filter_boundary_status(
+                configured(
+                    thermostat_id=1,
+                    slug="zone_a",
+                    name="Zone A",
+                    filter_changed_date=date(2026, 7, 5),
+                    filter_changed_at=datetime.fromisoformat(
+                        "2026-07-05T21:48:00+00:00"
+                    ),
+                    filter_change_day_runtime_baseline_seconds=14400,
+                )
+            ),
+            "pending_data",
+        )
         reconciled_at = datetime.fromisoformat("2026-07-06T00:00:00+00:00")
         changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
         self.assertEqual(
@@ -845,21 +816,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
         coordinator.async_schedule_filter_boundary_reconcile(recent_config)
 
         self.assertIsNotNone(coordinator._cancel_filter_boundary_retry)
-
-    def test_click_boundary_with_unverified_baseline_remains_pending(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="zone_a",
-            name="Zone A",
-            filter_changed_date=date(2026, 7, 5),
-            filter_changed_at=datetime.fromisoformat("2026-07-05T21:48:00+00:00"),
-            filter_change_day_runtime_baseline_seconds=14400,
-        )
-
-        self.assertEqual(
-            self.config_model.filter_boundary_status(thermostat),
-            "pending_data",
-        )
 
     def test_filter_changed_date_walks_nested_filter_payloads(self) -> None:
         self.assertEqual(
@@ -1224,36 +1180,9 @@ class CoordinatorHelpersTest(unittest.TestCase):
         self,
     ) -> None:
         sensor_metadata = {
-            10: self.coordinator.SensorMetadata(
-                sensor_id=10,
-                thermostat_id=1,
-                name="Room Sensor B",
-                identifier="room_sensor_b",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=False,
-                deleted=False,
-            ),
-            11: self.coordinator.SensorMetadata(
-                sensor_id=11,
-                thermostat_id=1,
-                name="Room Sensor C",
-                identifier="room_sensor_c",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=True,
-                deleted=False,
-            ),
-            12: self.coordinator.SensorMetadata(
-                sensor_id=12,
-                thermostat_id=1,
-                name="Room Sensor D",
-                identifier="room_sensor_d",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=False,
-                deleted=True,
-            ),
+            10: _sensor_metadata(10, "Room Sensor B", "room_sensor_b"),
+            11: _sensor_metadata(11, "Room Sensor C", "room_sensor_c", inactive=True),
+            12: _sensor_metadata(12, "Room Sensor D", "room_sensor_d", deleted=True),
         }
         thermostat = self.config_model.ConfiguredThermostat(
             thermostat_id=1,

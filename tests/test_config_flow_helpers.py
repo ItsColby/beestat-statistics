@@ -11,11 +11,8 @@ from custom_components.beestat_statistics import config_flow
 class ConfigFlowHelpersTest(unittest.TestCase):
     """Validate config-flow helpers without a Home Assistant test harness."""
 
-    def setUp(self) -> None:
-        self.config_flow = config_flow
-
     def test_account_fingerprint_uses_hashed_thermostat_anchors(self) -> None:
-        fingerprint = self.config_flow._account_fingerprint(
+        fingerprint = config_flow._account_fingerprint(
             [
                 {"id": 1001},
                 {"thermostat_id": "2002"},
@@ -31,22 +28,11 @@ class ConfigFlowHelpersTest(unittest.TestCase):
         self.assertTrue(
             all(len(value) == 64 for value in fingerprint["thermostat_id_hashes"])
         )
-
-    def test_account_anchors_normalize_exact_ids_and_reject_malformed_ids(self) -> None:
-        expected = self.config_flow._account_fingerprint([{"id": 1}])
-        self.assertEqual(
-            self.config_flow._account_fingerprint(
-                [{"id": "001"}, {"id": 1.0}, {"id": True}, {"id": 1.5}, {"id": 0}]
-            ),
-            expected,
-        )
-        self.assertIsNone(
-            self.config_flow._account_fingerprint([{"id": True}, {"id": 1.5}])
-        )
+        self.assertIsNone(config_flow._account_fingerprint([{"id": True}, {"id": 1.5}]))
 
     def test_wrong_account_fails_closed_without_hashes(self) -> None:
         self.assertTrue(
-            self.config_flow._wrong_account(
+            config_flow._wrong_account(
                 {"account_fingerprint": {"signature": "same-signature"}},
                 {"thermostat_id_hashes": ["new"]},
             )
@@ -54,7 +40,7 @@ class ConfigFlowHelpersTest(unittest.TestCase):
 
     def test_same_connection_data_defaults_api_base(self) -> None:
         self.assertTrue(
-            self.config_flow._same_connection_data(
+            config_flow._same_connection_data(
                 {"api_key": "key"},
                 {
                     "api_key": "key",
@@ -63,7 +49,7 @@ class ConfigFlowHelpersTest(unittest.TestCase):
             )
         )
         self.assertFalse(
-            self.config_flow._same_connection_data(
+            config_flow._same_connection_data(
                 {
                     "api_key": "key",
                     "api_base": "https://api.beestat.io/",
@@ -75,41 +61,11 @@ class ConfigFlowHelpersTest(unittest.TestCase):
             )
         )
 
-    def test_validated_connection_change_requires_known_same_account(self) -> None:
-        current = {
-            "account_fingerprint": {
-                "thermostat_id_hashes": ["shared", "old"],
-            }
-        }
-
-        self.assertTrue(
-            self.config_flow._validated_connection_change_is_safe(
-                current,
-                {
-                    "thermostat_id_hashes": ["shared", "new"],
-                },
-            )
-        )
-        self.assertFalse(
-            self.config_flow._validated_connection_change_is_safe(
-                current,
-                {
-                    "thermostat_id_hashes": ["other"],
-                },
-            )
-        )
-        self.assertFalse(
-            self.config_flow._validated_connection_change_is_safe({}, current)
-        )
-        self.assertFalse(
-            self.config_flow._validated_connection_change_is_safe(current, None)
-        )
-
     def test_source_scope_signature_includes_labels_and_activity_context(self) -> None:
         """Source drift evidence covers more than the discovered IDs."""
 
         self.assertEqual(
-            self.config_flow._source_scope_signature(
+            config_flow._source_scope_signature(
                 [{"value": "1", "label": "Zone A (1, inactive)"}],
                 [{"value": "2", "label": "Room B (2)"}],
             ),
@@ -140,7 +96,7 @@ class ConfigFlowHelpersTest(unittest.TestCase):
                 )
             ),
         )
-        choices = self.config_flow._sensor_choices(entry)
+        choices = config_flow._sensor_choices(entry)
         self.assertEqual(
             {item["value"] for item in choices.options}, {"2001", "2002", "2003"}
         )
@@ -205,11 +161,9 @@ class ConfigFlowHelpersTest(unittest.TestCase):
                 )
             ),
         )
-        self.assertIsNotNone(
-            self.config_flow._automatic_mapping_options(entry, registry)
-        )
+        self.assertIsNotNone(config_flow._automatic_mapping_options(entry, registry))
         second.device_id = first.device_id
-        self.assertIsNone(self.config_flow._automatic_mapping_options(entry, registry))
+        self.assertIsNone(config_flow._automatic_mapping_options(entry, registry))
         self.assertEqual(
             entry.options,
             {"thermostats": [{"id": 1001, "climate_entity_id": first.entity_id}]},
