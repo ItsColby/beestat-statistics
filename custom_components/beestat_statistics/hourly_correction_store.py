@@ -15,6 +15,7 @@ from typing import Any, cast
 from .hourly_corrections import (
     raw_witness,
     resolution_witness,
+    resource_of,
     validate_document,
     validate_points,
 )
@@ -220,12 +221,7 @@ class Corrections:
                     continue
                 entry = documents[reference["object"]]["entries"][reference["entry"]]
                 descriptor = entry["descriptor"]
-                sensor = descriptor["sensor_id"]
-                kind, resource = (
-                    ("runtime_sensor", sensor)
-                    if sensor is not None
-                    else ("runtime_thermostat", descriptor["thermostat_id"])
-                )
+                kind, resource = resource_of(descriptor)
                 start, stop = bounds(entry["dependency_start"], entry["dependency_end"])
                 if any(
                     (source["manifest"]["resource"], source["manifest"]["resource_id"])
@@ -352,13 +348,9 @@ class Corrections:
                     )
                 entry = documents[object_id]["entries"][reference["entry"]]
                 descriptor = entry["descriptor"]
-                sensor = descriptor["sensor_id"]
                 dependencies.append(
                     (
-                        "runtime_sensor"
-                        if sensor is not None
-                        else "runtime_thermostat",
-                        sensor if sensor is not None else descriptor["thermostat_id"],
+                        *resource_of(descriptor),
                         utc(entry["dependency_start"]),
                         utc(entry["dependency_end"]),
                     )

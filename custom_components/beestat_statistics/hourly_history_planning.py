@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .hourly_history_contract import (
+    CONTRACT_VERSION,
     DAILY_POLICY,
     MAX_QUANTITIES,
     MAX_SOURCE_CHUNKS,
@@ -77,7 +78,7 @@ def _sealed(batch: dict[str, Any]) -> dict[str, Any]:
 def _validate_consumers(consumer: dict[str, Any]) -> None:
     if (
         not isinstance(consumer, dict)
-        or consumer.get("contract_version") != 3
+        or consumer.get("contract_version") != CONTRACT_VERSION
         or not isinstance(consumer.get("consumers"), list)
         or not 1 <= len(consumer["consumers"]) <= 16
     ):
@@ -85,7 +86,7 @@ def _validate_consumers(consumer: dict[str, Any]) -> None:
     seen: set[str] = set()
     for item in consumer["consumers"]:
         if (
-            item.get("history_contract") != 3
+            item.get("history_contract") != CONTRACT_VERSION
             or item.get("daily_policy") != DAILY_POLICY
             or not all(
                 isinstance(item.get(key), str) and 0 < len(item[key]) <= 256
@@ -281,7 +282,7 @@ class WriterPlanning(WriterSources):
         # The proof binds each hour's own lineage, not the whole-catalog
         # revision, so an untouched month's proof stays byte-identical.
         proof = {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "quantity_id": item.descriptor["quantity_id"],
             "month": month,
             "metadata": item.metadata,
@@ -403,7 +404,7 @@ class WriterPlanning(WriterSources):
         if len(routine) > MAX_QUANTITIES:
             raise HourlyImportError(ROUTINE_QUANTITIES_EXCEEDED)
         manifest = {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "request": normalized,
             "binding": self.binding(context),
             "provider_order": deepcopy(
@@ -489,7 +490,7 @@ class WriterPlanning(WriterSources):
         except HourlyImportError as err:
             normalized = self.request(request, context)
             return {
-                "contract_version": 3,
+                "contract_version": CONTRACT_VERSION,
                 "status": "blocked",
                 "blocking_reasons": [str(err)],
                 "request": normalized,
@@ -501,7 +502,7 @@ class WriterPlanning(WriterSources):
             }
         total = len(manifest["batches"])
         return {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "status": "planned",
             "blocking_reasons": [],
             "request": manifest["request"],

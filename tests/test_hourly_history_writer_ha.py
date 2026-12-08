@@ -30,6 +30,7 @@ from tests.hourly_history_support import (
     _manifest,
     _plan_request,
     _provider,
+    _refresh_pass,
     _runtime,
     _stage,
 )
@@ -47,7 +48,7 @@ async def _accepted(hass, admin, freezer, monkeypatch, tmp_path):
     receipt = await _stage(runtime, monkeypatch, tmp_path, Context(user_id=admin.id))
     context = runtime.importer._history_context()
     plan = await runtime.importer.hourly.async_plan_history(
-        _plan_request(runtime, receipt["source_id"]), context=context
+        _plan_request(runtime.entry.entry_id, receipt["source_id"]), context=context
     )
     assert plan["status"] == "planned", plan
     apply = {**plan["request"], "plan_digest": plan["plan_digest"]}
@@ -137,7 +138,10 @@ async def test_native_voc_selection_preserves_ppb_samples_and_coverage(
     receipt = await async_stage_source(
         runtime.store, content, manifest, checksum, context["identity"]
     )
-    request = {**_plan_request(runtime, receipt["source_id"]), "quantity_ids": [key]}
+    request = {
+        **_plan_request(runtime.entry.entry_id, receipt["source_id"]),
+        "quantity_ids": [key],
+    }
     manager = runtime.importer.hourly
     plan = await manager.async_plan_history(request, context=context)
     assert plan["status"] == "planned", plan
@@ -199,10 +203,7 @@ async def test_routine_refresh_preserves_native_edit_until_reviewed_reconciliati
         for row in rows:
             row["fan"] = 150
     _provider(runtime, monkeypatch, rows=rows)
-    async with runtime.importer._lock:
-        reason = await runtime.importer._async_refresh_hourly_history(
-            lookback_days=1, rebuilding=False
-        )
+    reason = await _refresh_pass(runtime)
     assert reason == "history_refresh_unverified"
     assert await runtime.store.async_load() == saved
     assert (await runtime.recorder.async_snapshot_range(NATIVE, START, END)).rows[
@@ -211,7 +212,7 @@ async def test_routine_refresh_preserves_native_edit_until_reviewed_reconciliati
 
     plan = await manager.async_plan_history(
         {
-            **_plan_request(runtime, saved["history"]["source_ids"][0]),
+            **_plan_request(runtime.entry.entry_id, saved["history"]["source_ids"][0]),
             "operation_id": "reviewed-native-reconciliation",
             "expected_revision": saved["revision"],
         },
@@ -300,7 +301,7 @@ async def test_accepted_replacement_hides_old_native_proof_before_pending(
     )
     plan = await manager.async_plan_history(
         {
-            **_plan_request(runtime, receipt["source_id"]),
+            **_plan_request(runtime.entry.entry_id, receipt["source_id"]),
             "operation_id": "reviewed-replacement",
             "expected_revision": (await runtime.store.async_load())["revision"],
         },

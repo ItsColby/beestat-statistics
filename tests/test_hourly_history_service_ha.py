@@ -54,38 +54,19 @@ from tests.real_time_wait import wait_any, wait_for_event, wait_within
 
 @pytest.mark.parametrize("action", ["coverage", "plan"])
 def test_native_quantity_schemas_accept_64_and_reject_65(action):
-    request = {
-        "config_entry_id": "fixture",
-        "quantity_ids": [
-            f"thermostat:{index}:fan_runtime_hours" for index in range(64)
-        ],
-        "start": START,
-        "end": END,
-    }
+    quantity_ids = [f"thermostat:{index}:fan_runtime_hours" for index in range(64)]
     if action == "coverage":
         schema = COVERAGE_HISTORY_SCHEMA
-        request["contract_version"] = 3
+        request = {
+            "config_entry_id": "fixture",
+            "quantity_ids": quantity_ids,
+            "start": START,
+            "end": END,
+            "contract_version": 3,
+        }
     else:
         schema = PLAN_HISTORY_SCHEMA
-        request.update(
-            source_ids=["a" * 64],
-            archive_policy="reject",
-            daily_policy="complete_points_else_legacy_day",
-            operation_id="capacity-fixture",
-            expected_revision=0,
-            consumer_contract={
-                "contract_version": 3,
-                "consumers": [
-                    {
-                        "consumer_id": "fixture",
-                        "version": "1",
-                        "history_contract": 3,
-                        "daily_policy": "complete_points_else_legacy_day",
-                    }
-                ],
-            },
-            recovery_reference="consistent-recovery-fixture",
-        )
+        request = {**_plan_request("fixture", "a" * 64), "quantity_ids": quantity_ids}
     assert len(schema(request)["quantity_ids"]) == 64
     with pytest.raises(probatio.Invalid):
         schema({**request, "quantity_ids": [*request["quantity_ids"], "extra"]})
@@ -184,6 +165,11 @@ def _assert_no_source_io(runtime):
         spy.assert_not_called()
 
 
+def _assert_untouched(runtime):
+    runtime.submit.assert_not_called()
+    _assert_no_source_io(runtime)
+
+
 @pytest.mark.usefixtures("unload_entries")
 @pytest.mark.parametrize(
     "service", ["stage_hourly_source", "plan_hourly_history", "apply_hourly_history"]
@@ -213,8 +199,7 @@ async def test_effect_and_plan_services_require_active_admin_before_io(
     upload.assert_not_called()
     load.assert_not_called()
     runtime.snapshots.assert_not_called()
-    runtime.submit.assert_not_called()
-    _assert_no_source_io(runtime)
+    _assert_untouched(runtime)
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -246,8 +231,7 @@ async def test_ordinary_authenticated_user_can_read_v3_coverage_and_configuratio
     )
     assert not Path(runtime.store.path).exists()
     assert MARKER not in runtime.entry.data
-    runtime.submit.assert_not_called()
-    _assert_no_source_io(runtime)
+    _assert_untouched(runtime)
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -274,8 +258,7 @@ async def test_native_services_require_the_explicit_loaded_entry(
     with pytest.raises(HomeAssistantError):
         await _call(runtime, service, request, Context(user_id=hass_admin_user.id))
     runtime.snapshots.assert_not_called()
-    runtime.submit.assert_not_called()
-    _assert_no_source_io(runtime)
+    _assert_untouched(runtime)
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -309,7 +292,7 @@ async def test_apply_reaches_routine_quantity_limit_through_the_writer(
     context = Context(user_id=hass_admin_user.id)
     state = await runtime.store.async_load()
     request = {
-        **_plan_request(runtime, state["history"]["source_ids"][0]),
+        **_plan_request(runtime.entry.entry_id, state["history"]["source_ids"][0]),
         "quantity_ids": ["thermostat:1:cool_runtime_hours"],
         "operation_id": "second-adoption",
         "expected_revision": state["revision"],
@@ -375,7 +358,7 @@ async def test_stage_upload_lease_and_cleanup_run_in_executor_after_durable_rete
         plan = await _call(
             runtime,
             "plan_hourly_history",
-            _plan_request(runtime, response["source_id"]),
+            _plan_request(runtime.entry.entry_id, response["source_id"]),
             Context(user_id=hass_admin_user.id),
         )
         assert plan["status"] == "planned"
@@ -384,8 +367,7 @@ async def test_stage_upload_lease_and_cleanup_run_in_executor_after_durable_rete
     assert not Path(runtime.store.path).exists()
     assert runtime.entry.data == before_entry
     assert runtime.importer.hourly._state is None
-    runtime.submit.assert_not_called()
-    _assert_no_source_io(runtime)
+    _assert_untouched(runtime)
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -423,29 +405,7 @@ async def test_correction_upload_requires_admin_and_forwards_bounded_bytes(
 
 
 def test_plan_correction_ids_are_bounded_distinct_digests():
-    request = {
-        "config_entry_id": "fixture",
-        "source_ids": ["a" * 64],
-        "quantity_ids": [QUANTITY],
-        "start": START,
-        "end": END,
-        "archive_policy": "reject",
-        "daily_policy": "complete_points_else_legacy_day",
-        "operation_id": "fixture",
-        "expected_revision": 0,
-        "consumer_contract": {
-            "contract_version": 3,
-            "consumers": [
-                {
-                    "consumer_id": "fixture",
-                    "version": "1",
-                    "history_contract": 3,
-                    "daily_policy": "complete_points_else_legacy_day",
-                }
-            ],
-        },
-        "recovery_reference": "fixture",
-    }
+    request = _plan_request("fixture", "a" * 64)
     assert PLAN_HISTORY_SCHEMA({**request, "correction_ids": ["b" * 64]})[
         "correction_ids"
     ] == ["b" * 64]
@@ -500,8 +460,7 @@ async def test_rejected_upload_is_cleaned_without_retaining_source_or_journal(
     assert runtime.entry.data == before_entry
     assert runtime.importer.hourly._state is None
     runtime.snapshots.assert_not_awaited()
-    runtime.submit.assert_not_called()
-    _assert_no_source_io(runtime)
+    _assert_untouched(runtime)
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -531,7 +490,7 @@ async def test_plan_query_and_configuration_leave_all_writers_untouched(
     plan = await _call(
         runtime,
         "plan_hourly_history",
-        _plan_request(runtime, source["source_id"]),
+        _plan_request(runtime.entry.entry_id, source["source_id"]),
         context,
     )
     await _call(
@@ -555,8 +514,7 @@ async def test_plan_query_and_configuration_leave_all_writers_untouched(
     runtime.snapshots.assert_awaited()
     for spy in writes:
         spy.assert_not_called()
-    runtime.submit.assert_not_called()
-    _assert_no_source_io(runtime)
+    _assert_untouched(runtime)
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -579,7 +537,7 @@ async def test_context_change_during_native_read_discards_response_without_write
 
     monkeypatch.setattr(runtime.store, "async_load", paused_load)
     request = (
-        _plan_request(runtime, source["source_id"])
+        _plan_request(runtime.entry.entry_id, source["source_id"])
         if service == "plan_hourly_history"
         else _request(runtime, service)
     )
@@ -616,8 +574,7 @@ async def test_context_change_during_native_read_discards_response_without_write
         await asyncio.gather(signal, task, return_exceptions=True)
     assert not Path(runtime.store.path).exists()
     assert MARKER not in runtime.entry.data
-    runtime.submit.assert_not_called()
-    _assert_no_source_io(runtime)
+    _assert_untouched(runtime)
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -630,7 +587,7 @@ async def test_cancelled_apply_caller_does_not_cancel_durable_acceptance_or_work
     plan = await _call(
         runtime,
         "plan_hourly_history",
-        _plan_request(runtime, source["source_id"]),
+        _plan_request(runtime.entry.entry_id, source["source_id"]),
         context,
     )
     native = {}
@@ -731,8 +688,7 @@ async def test_retired_coverage_and_selection_routes_fail_before_effects(
     assert not hass.services.has_service(DOMAIN, "select_hourly_statistics")
     assert runtime.importer.hourly.status()["mode"] == "unloaded"
     runtime.snapshots.assert_not_called()
-    runtime.submit.assert_not_called()
-    _assert_no_source_io(runtime)
+    _assert_untouched(runtime)
 
 
 @pytest.mark.usefixtures("unload_entries")

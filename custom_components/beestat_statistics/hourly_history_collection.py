@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from .hourly_history_contract import digest, require_digest
+from .hourly_history_contract import DELTA_FORMAT, digest, require_digest
 from .hourly_history_io import WriterIO
 from .hourly_history_root import _ROOT_VERSIONS
 from .hourly_import_core import HISTORY_FENCE_PREFIX, HourlyImportError
@@ -15,8 +15,8 @@ def _stale_delta(sealed: dict[str, Any], revision: str | None) -> bool:
     delta = sealed.get("delta")
     return (
         isinstance(delta, dict)
-        and sealed.get("confidence") == "integration_delta_v1"
-        and delta.get("format") == "integration_delta_v1"
+        and sealed.get("confidence") == DELTA_FORMAT
+        and delta.get("format") == DELTA_FORMAT
         and delta.get("baseline_source_revision") != revision
     )
 

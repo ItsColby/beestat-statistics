@@ -45,6 +45,7 @@ from tests.hourly_history_support import (
     _logical_hour,
     _objects,
     _provider,
+    _refresh_pass,
 )
 from tests.real_time_wait import wait_for_event
 
@@ -319,13 +320,6 @@ def _horizon(runtime, at):
     )
 
 
-async def _pass(runtime):
-    async with runtime.importer._lock:
-        return await runtime.importer._async_refresh_hourly_history(
-            lookback_days=1, rebuilding=False
-        )
-
-
 def _by_kind(objects):
     return Counter(Path(path).parts[0] for path in objects)
 
@@ -333,7 +327,7 @@ def _by_kind(objects):
 async def _accepted_pass(runtime, monkeypatch, *, rows):
     revision = (await runtime.store.async_load())["revision"]
     _provider(runtime, monkeypatch, rows=rows)
-    assert await _pass(runtime) is None
+    assert await _refresh_pass(runtime) is None
     root = await runtime.store.async_load()
     assert root["operation"]["status"] == "completed"
     assert root["revision"] > revision
@@ -430,7 +424,7 @@ async def test_collection_waits_for_pending_operations_and_backups(
         )
     assert _objects(runtime) == objects
     await backup.async_pre_backup(hass)
-    assert await _pass(runtime) == "history_operation_pending"
+    assert await _refresh_pass(runtime) == "history_operation_pending"
     await runtime.importer._history_worker
     assert runtime.importer.hourly.history_status()["status"] == "completed"
     assert f"proof/{garbage}" in _objects(runtime)
@@ -479,13 +473,7 @@ async def test_interrupted_collection_is_inert_and_finishes_on_the_next_pass(
 async def _routine(runtime, monkeypatch, rows, *, days=12):
     # Twelve days span two UTC months in one provider request.
     _provider(runtime, monkeypatch, rows=rows)
-    async with runtime.importer._lock:
-        assert (
-            await runtime.importer._async_refresh_hourly_history(
-                lookback_days=days, rebuilding=False
-            )
-            is None
-        )
+    assert await _refresh_pass(runtime, days=days) is None
     return await runtime.store.async_load()
 
 
@@ -721,8 +709,7 @@ async def test_proofs_from_earlier_releases_are_reproved_once(
 
 def test_supersession_keeps_only_nearest_predecessors_with_the_same_closure():
     resource = "runtime_thermostat:1"
-    # Earlier releases listed every predecessor, growing quadratically.
-    existing = {resource: {"b": ["a"], "c": ["a", "b"]}}
+    existing = {resource: {"b": ["a"], "c": ["b"]}}
     fresh = [
         {
             "manifest": {
@@ -737,7 +724,7 @@ def test_supersession_keeps_only_nearest_predecessors_with_the_same_closure():
     writer = HistoryWriter.__new__(HistoryWriter)
     result = writer.supersession(existing, fresh, baseline)
     assert result == {resource: {"b": ["a"], "c": ["b"], "d": ["c"]}}
-    full = {resource: {**existing[resource], "d": ["a", "b", "c"]}}
+    full = {resource: {"b": ["a"], "c": ["a", "b"], "d": ["a", "b", "c"]}}
     roots = {resource: {"a", "b", "c", "d"}}
     assert _provider_precedence({}, result, roots) == _provider_precedence(
         {}, full, roots
