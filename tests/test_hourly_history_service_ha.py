@@ -640,7 +640,6 @@ async def test_cancelled_apply_caller_does_not_cancel_durable_acceptance_or_work
         return RecorderSnapshot(
             tuple(row for row in rows if start <= row.start < end),
             deepcopy(metadata),
-            complete=True,
         )
 
     def submit(metadata, rows):

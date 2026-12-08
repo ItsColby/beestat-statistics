@@ -85,7 +85,7 @@ async def _runtime(hass, freezer, monkeypatch, tmp_path):
             monkeypatch.setattr(owner, method, spy, raising=False)
             forbidden.append(spy)
     recorder = importer.hourly._recorder
-    snapshots = AsyncMock(return_value=RecorderSnapshot(complete=True))
+    snapshots = AsyncMock(return_value=RecorderSnapshot())
     submit = Mock(side_effect=AssertionError("Unrequested Recorder write"))
     monkeypatch.setattr(recorder, "async_snapshot_range", snapshots)
     monkeypatch.setattr(recorder, "submit", submit)
@@ -295,7 +295,6 @@ async def _adopted(
         return RecorderSnapshot(
             tuple(rows[stamp] for stamp in sorted(rows) if start <= stamp < end),
             deepcopy(metadata),
-            complete=True,
         )
 
     def submit(metadata, rows):

@@ -253,7 +253,7 @@ class HourlyImportManager:
         try:
             state = await self._store.async_load()
             if state is not None:
-                self._validate(state)
+                validate_root(self, state)
                 await self._check_history_root_fence(state)
             if state is None and self._entry.data.get(MARKER) is not None:
                 raise HourlyImportError(
@@ -268,15 +268,12 @@ class HourlyImportManager:
                 "Hourly state is missing, corrupt or unsupported"
             ) from err
 
-    def _validate(self, state: Any) -> None:
-        validate_root(self, state)
-
     async def _save(self, value: dict[str, Any]) -> None:
         self._admit()
         state = deepcopy(value)
         state.pop("integrity", None)
         state["integrity"] = digest(state)
-        self._validate(state)
+        validate_root(self, state)
         # A new intent must suppress before yielding. Completion, including
         # removal of that suppression, is visible only after verified persistence.
         if state.get("pending") or (

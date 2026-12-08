@@ -71,7 +71,7 @@ async def test_native_commit_has_mean_only_row_and_verified_checkpoint(
     )
     assert result["status"] == "completed"
     snapshot = await runtime.recorder.async_snapshot_range(NATIVE, START, END)
-    assert snapshot.complete and len(snapshot.rows) == 1
+    assert len(snapshot.rows) == 1
     assert snapshot.metadata["has_sum"] is False
     assert snapshot.rows[0].mean == pytest.approx(25)
     assert snapshot.rows[0].sum is None and snapshot.rows[0].state is None
@@ -153,7 +153,7 @@ async def test_native_voc_selection_preserves_ppb_samples_and_coverage(
     partition = await recovered.async_writer_partition(context["identity"])
     assert "beestat:room_voc_concentration" not in partition.legacy_statistic_ids
     snapshot = await native.async_snapshot_range(native_id, START, END)
-    assert snapshot.complete and len(snapshot.rows) == 1
+    assert len(snapshot.rows) == 1
     assert snapshot.metadata["unit_of_measurement"] == "ppb"
     assert snapshot.metadata["unit_class"] == "unitless"
     row = snapshot.rows[0]

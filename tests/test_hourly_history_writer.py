@@ -89,7 +89,6 @@ class Recorder(FixtureRecorder):
                 if start <= stamp < end
             ),
             deepcopy(self.metadata.get(statistic_id)),
-            True,
         )
 
     def assert_bounded(self, start, end):

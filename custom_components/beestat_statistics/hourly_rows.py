@@ -1,4 +1,4 @@
-"""Detached native Recorder rows and explicitly complete snapshots."""
+"""Detached native Recorder rows and bounded snapshots."""
 
 from __future__ import annotations
 
@@ -34,16 +34,15 @@ class HourlyStatisticRow:
 
 @dataclass(frozen=True, slots=True)
 class RecorderSnapshot:
-    """Native metadata and rows with explicit bounded acquisition coverage.
+    """Native metadata and rows with bounded acquisition coverage.
 
-    Complete means every row in the requested range was acquired, including an
-    authoritative empty result for a new ID. All metadata-supported numeric fields
-    must be acquired, with unsupported fields represented as None. A missing
-    required projection cannot be interpreted as a cleared row. The native adapter
-    establishes completeness through its serialized read; callers fence changes
-    to the snapshot before authorizing effects.
+    A snapshot holds every row in the requested range, including an authoritative
+    empty result for a new ID; the native adapter raises rather than return a
+    partial one. All metadata-supported numeric fields are acquired, with
+    unsupported fields represented as None. A missing required projection cannot
+    be interpreted as a cleared row. Callers fence changes to the snapshot
+    before authorizing effects.
     """
 
     rows: tuple[HourlyStatisticRow, ...] = ()
     metadata: Mapping[str, Any] | None = None
-    complete: bool = False

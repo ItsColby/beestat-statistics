@@ -35,7 +35,6 @@ class FakeRecorder:
         return Snapshot(
             tuple(row for row in self.rows if start <= row.start < end),
             self.metadata,
-            complete=True,
         )
 
 

@@ -26,7 +26,7 @@ from .hourly_history_contract import (
     require_digest,
     utc,
 )
-from .hourly_history_root import _ROOT_VERSIONS, _identity_matches
+from .hourly_history_root import _ROOT_VERSIONS, _identity_matches, validate_root
 from .hourly_import_core import MARKER, HourlyImportError
 from .hourly_statistics import _thermostat_quantities
 
@@ -126,7 +126,7 @@ class WriterIO:
         state = await self.manager._store.async_load()
         await self.guard(context)
         if state is not None:
-            self.manager._validate(state)
+            validate_root(self.manager, state)
             await self.manager._check_history_root_fence(state)
             await self.guard(context)
             _identity_matches(state["identity"], context["identity"])
@@ -186,7 +186,7 @@ class WriterIO:
             statistic_id, start, end
         )
         await self.guard(context)
-        if not snapshot.complete or len(snapshot.rows) > MAX_BATCH_HOURS:
+        if len(snapshot.rows) > MAX_BATCH_HOURS:
             raise HourlyImportError("history_native_snapshot_incomplete")
         stamps = [row.start for row in snapshot.rows]
         if len(set(stamps)) != len(stamps) or any(
