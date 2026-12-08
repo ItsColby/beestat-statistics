@@ -649,9 +649,8 @@ class BeestatStatisticsImporter:
                 "Restarting Beestat statistics preparation after a Home "
                 "Assistant timezone change"
             )
-            if self._coordinator.data is not None:
-                runtime_data = self._coordinator.data
-                allowed_legacy_ids = current_partition.legacy_statistic_ids
+            runtime_data = self._coordinator.data
+            allowed_legacy_ids = current_partition.legacy_statistic_ids
 
         assert prepared is not None
 

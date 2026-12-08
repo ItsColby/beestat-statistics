@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import unittest
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -159,7 +160,7 @@ class RawPointsTest(unittest.IsolatedAsyncioTestCase):
                 "https://api.test/",
                 retries=1,
             )
-            with patch.multiple(self.raw, **limits) if limits else patch.dict({}, {}):
+            with patch.multiple(self.raw, **limits) if limits else nullcontext():
                 result = await self.raw.async_read_raw_points(
                     client, request, self.identity(request)
                 )

@@ -59,13 +59,14 @@ def _async_update_override_issues(
     hass: HomeAssistant,
     entry: BeestatStatisticsConfigEntry,
 ) -> None:
-    missing = _missing_override_entity_ids(hass, entry_runtime_config_data(entry))
+    config = entry_runtime_config_data(entry)
+    missing = _missing_override_entity_ids(hass, config)
     _async_set_mapping_warning(
         hass,
         _MISSING_OVERRIDE_ENTITIES_ISSUE_ID,
         {"entities": ", ".join(missing)} if missing else None,
     )
-    errors = configured_override_entity_domain_errors(entry_runtime_config_data(entry))
+    errors = configured_override_entity_domain_errors(config)
     _async_set_mapping_warning(
         hass,
         _INVALID_OVERRIDE_ENTITY_DOMAINS_ISSUE_ID,

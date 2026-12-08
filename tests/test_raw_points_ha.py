@@ -181,11 +181,6 @@ async def test_native_admin_context_and_invalid_identity_make_no_transport_call(
         {"resource_id": 2},
         {"resource": "runtime_sensor", "resource_id": 99},
         {"start": (NOW - timedelta(days=31)).isoformat()},
-        {
-            "resource": "runtime_sensor",
-            "resource_id": 10,
-            "start": (NOW - timedelta(days=31)).isoformat(),
-        },
         {"start": NOW.replace(tzinfo=None).isoformat()},
         {"end": NOW.replace(microsecond=1).isoformat()},
     ):

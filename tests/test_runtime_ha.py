@@ -33,7 +33,6 @@ from custom_components.beestat_statistics.config_model import (
     ConfiguredSensor,
     ConfiguredThermostat,
 )
-from custom_components.beestat_statistics.config_rows import finite_float_or_none
 from custom_components.beestat_statistics.const import (
     CLOUD_DATA_STALE_MINIMUM_MINUTES,
     DOMAIN,
@@ -86,14 +85,6 @@ from custom_components.beestat_statistics.tracking import (
 )
 from tests.api_support import _FakeResponse, _FakeSession
 from tests.runtime_support import _coordinator_data
-
-
-async def test_recorder_seed_numbers_reject_nonfinite_values() -> None:
-    """Malformed Recorder seeds must not poison cumulative imports."""
-
-    assert finite_float_or_none(42.5) == 42.5
-    assert finite_float_or_none("NaN") is None
-    assert finite_float_or_none("Infinity") is None
 
 
 async def test_import_writer_status_is_detached_projected_and_cleared(

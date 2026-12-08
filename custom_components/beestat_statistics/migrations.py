@@ -54,22 +54,10 @@ def _async_migrate_homekit_device_assignments(
         entity_registry,
         entry.entry_id,
     ):
-        if (
-            entity_entry.config_entry_id != entry.entry_id
-            or entity_entry.platform != DOMAIN
-        ):
-            continue
-        resource_type, separator, resource_suffix = entity_entry.unique_id.partition(
-            "_"
-        )
+        resource_type, _, resource_suffix = entity_entry.unique_id.partition("_")
         resource_id, suffix_separator, suffix = resource_suffix.partition("_")
         resource_key = (resource_type, resource_id)
-        if (
-            not separator
-            or not suffix_separator
-            or not suffix
-            or resource_key not in target_device_ids
-        ):
+        if not suffix_separator or not suffix or resource_key not in target_device_ids:
             continue
         target_device_id = target_device_ids[resource_key]
         if target_device_id is None and _is_current_resource_fallback(
