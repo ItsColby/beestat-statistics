@@ -228,7 +228,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     _LOGGER.error(
         "Cannot migrate Beestat Statistics config entry from version %s.%s; "
-        "install an earlier release to migrate it first",
+        "install the release that saved it, or an earlier one to migrate an older entry",
         entry.version,
         entry.minor_version,
     )
