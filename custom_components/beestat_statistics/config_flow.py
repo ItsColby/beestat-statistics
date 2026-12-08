@@ -952,11 +952,9 @@ def _wrong_account(
 
     current_hashes = _thermostat_hashes(current_fingerprint)
     proposed_hashes = _thermostat_hashes(account_fingerprint)
-    if current_hashes and proposed_hashes:
-        return current_hashes.isdisjoint(proposed_hashes)
-
-    # Fingerprints without hashes on both sides cannot be compared: fail closed.
-    return True
+    # A side without hashes cannot be compared and is disjoint from everything:
+    # fail closed.
+    return current_hashes.isdisjoint(proposed_hashes)
 
 
 def _thermostat_hashes(fingerprint: Any) -> set[str]:

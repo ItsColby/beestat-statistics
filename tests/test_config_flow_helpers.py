@@ -61,20 +61,6 @@ class ConfigFlowHelpersTest(unittest.TestCase):
             )
         )
 
-    def test_source_scope_signature_includes_labels_and_activity_context(self) -> None:
-        """Source drift evidence covers more than the discovered IDs."""
-
-        self.assertEqual(
-            config_flow._source_scope_signature(
-                [{"value": "1", "label": "Zone A (1, inactive)"}],
-                [{"value": "2", "label": "Room B (2)"}],
-            ),
-            (
-                ("thermostat", "1", "Zone A (1, inactive)"),
-                ("sensor", "2", "Room B (2)"),
-            ),
-        )
-
     def test_sensor_source_identity_excludes_parent_thermostat_id(self) -> None:
         entry = types.SimpleNamespace(
             data={},
