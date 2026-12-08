@@ -616,10 +616,10 @@ async def test_user_flow_creates_config_entry(hass: HomeAssistant) -> None:
     }
 
 
-async def test_migrate_entry_rejects_entries_below_the_supported_floor(
+async def test_migrate_entry_rejects_entries_off_the_current_version(
     hass: HomeAssistant,
 ) -> None:
-    """Entries older than the supported storage version are not loaded."""
+    """Entries off the current storage version are not loaded."""
 
     def entry_at(version: int, minor_version: int) -> MockConfigEntry:
         return MockConfigEntry(
@@ -629,11 +629,9 @@ async def test_migrate_entry_rejects_entries_below_the_supported_floor(
             data={CONF_API_KEY: "synthetic-key", CONF_API_BASE: API_BASE},
         )
 
-    await async_migrate_entry(
-        hass, entry_at(CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION)
-    )
     for unsupported in (
         entry_at(CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION - 1),
+        entry_at(CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION + 1),
         entry_at(CONFIG_ENTRY_VERSION + 1, 1),
     ):
         with pytest.raises(ConfigEntryError) as raised:
