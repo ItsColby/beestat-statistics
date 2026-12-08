@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
@@ -206,6 +206,64 @@ THERMOSTAT_SETTING_SENSOR_SPECS = (
 )
 
 
+def _status_attributes(coordinator: BeestatRuntimeDataCoordinator) -> dict[str, Any]:
+    """Return compact diagnostic attributes for the status sensor."""
+
+    data = coordinator.data
+    return {
+        "last_error": coordinator.last_error,
+        "last_error_at": isoformat_or_none(coordinator.last_error_at),
+        "last_runtime_fetch": isoformat_or_none(data.fetched_at if data else None),
+        "summary_row_count": len(data.summary_rows) if data else None,
+        "last_import_success": isoformat_or_none(coordinator.last_import_success_at),
+        "last_imported_rows": coordinator.last_imported_rows,
+        "last_import_source_rows": coordinator.last_import_source_rows,
+        "last_import_partial": coordinator.last_import_partial,
+        "last_import_skipped_windows": coordinator.last_import_skipped_windows,
+        "last_import_skipped_runtime_sensor_windows": (
+            coordinator.last_import_skipped_runtime_sensor_windows
+        ),
+        "last_import_skipped_runtime_thermostat_windows": (
+            coordinator.last_import_skipped_runtime_thermostat_windows
+        ),
+        "last_import_skipped_window_examples": list(
+            coordinator.last_import_skipped_window_examples
+        ),
+        "last_import_summary_mode": coordinator.last_import_summary_mode,
+        "last_import_summary_window_start": (
+            coordinator.last_import_summary_window_start
+        ),
+        "last_import_summary_window_end": coordinator.last_import_summary_window_end,
+        "last_import_summary_overlap_days": (
+            coordinator.last_import_summary_overlap_days
+        ),
+        "last_import_summary_fallback_reason": (
+            coordinator.last_import_summary_fallback_reason
+        ),
+        "last_import_cumulative_seed_count": (
+            coordinator.last_import_cumulative_seed_count
+        ),
+        "last_import_writers": (
+            dict(coordinator.last_import_writers)
+            if coordinator.last_import_writers is not None
+            else None
+        ),
+        "hourly_history_revision": coordinator.hourly_history_revision,
+        "hourly_history_status": coordinator.hourly_history_status,
+        "last_filter_alert_dismiss_attempt_at": isoformat_or_none(
+            coordinator.last_filter_alert_dismiss_attempt_at
+        ),
+        "last_filter_alert_dismiss_matched": (
+            coordinator.last_filter_alert_dismiss_matched
+        ),
+        "last_filter_alert_dismissed": coordinator.last_filter_alert_dismissed,
+        "last_filter_alert_dismiss_error": (
+            coordinator.last_filter_alert_dismiss_error
+        ),
+        **mapping_summary(data),
+    }
+
+
 GLOBAL_SENSOR_DESCRIPTIONS: tuple[BeestatSensorEntityDescription, ...] = (
     BeestatSensorEntityDescription(
         key="status",
@@ -214,6 +272,7 @@ GLOBAL_SENSOR_DESCRIPTIONS: tuple[BeestatSensorEntityDescription, ...] = (
         value_fn=lambda coordinator: coordinator.status,
         available_fn=lambda coordinator: True,
         uses_coordinator_availability=False,
+        extra_attributes_fn=_status_attributes,
     ),
     BeestatSensorEntityDescription(
         key="runtime_sync_last_success",
@@ -455,63 +514,7 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
 
         if self.entity_description.extra_attributes_fn is not None:
             return self.entity_description.extra_attributes_fn(self.coordinator)
-        if self.entity_description.key != "status":
-            return None
-        data = self.coordinator.data
-        return {
-            "last_error": self.coordinator.last_error,
-            "last_error_at": isoformat_or_none(self.coordinator.last_error_at),
-            "last_runtime_fetch": isoformat_or_none(data.fetched_at if data else None),
-            "summary_row_count": len(data.summary_rows) if data else None,
-            "last_import_success": isoformat_or_none(
-                self.coordinator.last_import_success_at
-            ),
-            "last_imported_rows": self.coordinator.last_imported_rows,
-            "last_import_source_rows": self.coordinator.last_import_source_rows,
-            "last_import_partial": self.coordinator.last_import_partial,
-            "last_import_skipped_windows": self.coordinator.last_import_skipped_windows,
-            "last_import_skipped_runtime_sensor_windows": (
-                self.coordinator.last_import_skipped_runtime_sensor_windows
-            ),
-            "last_import_skipped_runtime_thermostat_windows": (
-                self.coordinator.last_import_skipped_runtime_thermostat_windows
-            ),
-            "last_import_skipped_window_examples": list(
-                self.coordinator.last_import_skipped_window_examples
-            ),
-            "last_import_summary_mode": self.coordinator.last_import_summary_mode,
-            "last_import_summary_window_start": (
-                self.coordinator.last_import_summary_window_start
-            ),
-            "last_import_summary_window_end": self.coordinator.last_import_summary_window_end,
-            "last_import_summary_overlap_days": (
-                self.coordinator.last_import_summary_overlap_days
-            ),
-            "last_import_summary_fallback_reason": (
-                self.coordinator.last_import_summary_fallback_reason
-            ),
-            "last_import_cumulative_seed_count": (
-                self.coordinator.last_import_cumulative_seed_count
-            ),
-            "last_import_writers": (
-                dict(self.coordinator.last_import_writers)
-                if self.coordinator.last_import_writers is not None
-                else None
-            ),
-            "hourly_history_revision": self.coordinator.hourly_history_revision,
-            "hourly_history_status": self.coordinator.hourly_history_status,
-            "last_filter_alert_dismiss_attempt_at": isoformat_or_none(
-                self.coordinator.last_filter_alert_dismiss_attempt_at
-            ),
-            "last_filter_alert_dismiss_matched": (
-                self.coordinator.last_filter_alert_dismiss_matched
-            ),
-            "last_filter_alert_dismissed": self.coordinator.last_filter_alert_dismissed,
-            "last_filter_alert_dismiss_error": (
-                self.coordinator.last_filter_alert_dismiss_error
-            ),
-            **_mapping_summary_attributes(data),
-        }
+        return None
 
 
 def _thermostat_sensor_descriptions(
@@ -1235,23 +1238,3 @@ def _active_alert_category_attributes(
         "alert_category": classify_active_alerts(metadata.active_alerts),
         "active_alerts": active_alert_examples(metadata.active_alerts),
     }
-
-
-def _mapping_summary_attributes(
-    data: BeestatRuntimeData | None,
-) -> Mapping[str, int | None]:
-    """Return compact HomeKit mapping counts for the status sensor."""
-
-    if data is None:
-        return {
-            "thermostat_count": None,
-            "mapped_thermostat_count": None,
-            "unmapped_thermostat_count": None,
-            "local_thermostat_count": None,
-            "room_sensor_count": None,
-            "mapped_room_sensor_count": None,
-            "unmapped_room_sensor_count": None,
-            "local_room_sensor_count": None,
-        }
-
-    return mapping_summary(data)

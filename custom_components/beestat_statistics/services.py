@@ -186,16 +186,28 @@ def async_register_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.ONLY,
     )
 
-    for service, schema in (
-        (SERVICE_STAGE_HOURLY_SOURCE, STAGE_HISTORY_SCHEMA),
-        (SERVICE_STAGE_HOURLY_CORRECTION, STAGE_CORRECTION_SCHEMA),
-        (SERVICE_PLAN_HOURLY_HISTORY, PLAN_HISTORY_SCHEMA),
-        (SERVICE_APPLY_HOURLY_HISTORY, APPLY_HISTORY_SCHEMA),
+    for service, method, schema in (
+        (
+            SERVICE_STAGE_HOURLY_SOURCE,
+            "async_stage_hourly_source",
+            STAGE_HISTORY_SCHEMA,
+        ),
+        (
+            SERVICE_STAGE_HOURLY_CORRECTION,
+            "async_stage_hourly_correction",
+            STAGE_CORRECTION_SCHEMA,
+        ),
+        (SERVICE_PLAN_HOURLY_HISTORY, "async_plan_hourly_history", PLAN_HISTORY_SCHEMA),
+        (
+            SERVICE_APPLY_HOURLY_HISTORY,
+            "async_apply_hourly_history",
+            APPLY_HISTORY_SCHEMA,
+        ),
     ):
         hass.services.async_register(
             DOMAIN,
             service,
-            partial(_async_handle_history_service, hass),
+            partial(_async_handle_history_service, hass, method),
             schema=schema,
             supports_response=SupportsResponse.ONLY,
         )
@@ -349,21 +361,16 @@ async def _admin_required(hass: HomeAssistant, call: ServiceCall, key: str) -> N
 
 
 async def _async_handle_history_service(
-    hass: HomeAssistant, call: ServiceCall
+    hass: HomeAssistant, method: str, call: ServiceCall
 ) -> ServiceResponse:
     """Keep evidence admission and history effects behind an active admin."""
     await _admin_required(hass, call, "hourly_history_admin_required")
     _entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
-    importer = runtime.importer
     try:
-        request = dict(call.data)
-        if call.service == SERVICE_STAGE_HOURLY_SOURCE:
-            return await importer.async_stage_hourly_source(request)
-        if call.service == SERVICE_STAGE_HOURLY_CORRECTION:
-            return await importer.async_stage_hourly_correction(request)
-        if call.service == SERVICE_PLAN_HOURLY_HISTORY:
-            return await importer.async_plan_hourly_history(request)
-        return await importer.async_apply_hourly_history(request)
+        response: ServiceResponse = await getattr(runtime.importer, method)(
+            dict(call.data)
+        )
+        return response
     except Exception as err:  # noqa: BLE001 - no private payload or raw errors in output
         if str(err) == ROUTINE_QUANTITIES_EXCEEDED:
             raise ServiceValidationError(

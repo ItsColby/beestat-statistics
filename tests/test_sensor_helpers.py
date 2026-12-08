@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from custom_components.beestat_statistics import (
     config_model,
+    entity,
     filter_forecast,
     filter_runtime,
     profile,
@@ -74,7 +75,7 @@ class SensorHelpersTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            self.sensor._mapping_summary_attributes(data),
+            entity.mapping_summary(data),
             {
                 "thermostat_count": 2,
                 "mapped_thermostat_count": 1,
@@ -89,7 +90,7 @@ class SensorHelpersTest(unittest.TestCase):
 
     def test_mapping_summary_uses_none_when_runtime_data_is_not_ready(self) -> None:
         self.assertEqual(
-            self.sensor._mapping_summary_attributes(None),
+            entity.mapping_summary(None),
             {
                 "thermostat_count": None,
                 "mapped_thermostat_count": None,
