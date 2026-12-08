@@ -18,6 +18,7 @@ from typing import Any, Literal, TypedDict
 CONTRACT_VERSION = 3
 METHOD_VERSION = "five_minute_complete_hour_v3"
 DAILY_POLICY = "complete_points_else_legacy_day"
+NATIVE_VERIFICATION = "bounded_readback"
 MAX_QUANTITIES = 64
 ROUTINE_QUANTITIES_EXCEEDED = "history_routine_quantities_exceeded"
 MAX_DAYS = 366
@@ -170,7 +171,7 @@ def capabilities() -> dict[str, Any]:
             "source_chunks": MAX_SOURCE_CHUNKS,
             "source_resources": MAX_SOURCE_RESOURCES,
         },
-        "native_verification": "bounded_readback",
+        "native_verification": NATIVE_VERIFICATION,
         "source_settlement": "not_inferred",
         "pagination": "view_token_and_offset",
         "runtime_amount": "component_hours",

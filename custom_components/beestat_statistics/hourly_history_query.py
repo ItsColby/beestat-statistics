@@ -23,6 +23,7 @@ from .hourly_history_contract import (
     MAX_QUANTITIES,
     METADATA_FIELDS,
     METHOD_VERSION,
+    NATIVE_VERIFICATION,
     bounds,
     digest,
     utc,
@@ -117,7 +118,7 @@ def history_response(
         "end": query.end.isoformat(),
         "evaluated_at": query.evaluated_at.isoformat(),
         "timezone": query.timezone,
-        "native_verification": material.get("native_verification", "bounded_readback"),
+        "native_verification": NATIVE_VERIFICATION,
         "operation": material.get("operation"),
         "view_token": view_token,
         "pagination": {
