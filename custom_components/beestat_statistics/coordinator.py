@@ -117,10 +117,15 @@ class ThermostatMetadata:
     next_scheduled_at: datetime | None
     schedule_profiles: tuple[ScheduleProfile, ...]
     active_sensor_count: int | None
-    current_profile_sensor_names: tuple[str, ...]
     active_alert_count: int
     active_alerts: tuple[dict[str, Any], ...]
     current_profile_sensors: tuple[ProfileSensorReference, ...] = ()
+
+    @property
+    def current_profile_sensor_names(self) -> tuple[str, ...]:
+        return tuple(
+            sensor.name or "Unnamed sensor" for sensor in self.current_profile_sensors
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1430,9 +1435,6 @@ def _build_thermostat_metadata(
             next_scheduled_at=schedule["next_at"],
             schedule_profiles=schedule["profiles"],
             active_sensor_count=active_sensor_count,
-            current_profile_sensor_names=tuple(
-                sensor.name or "Unnamed sensor" for sensor in current_profile_sensors
-            ),
             active_alert_count=len(active_alerts),
             active_alerts=active_alerts,
             current_profile_sensors=current_profile_sensors,
@@ -1534,12 +1536,7 @@ def _temperature_state_value(
     state: Any,
     target_unit: str | None,
 ) -> tuple[float, str] | None:
-    if state is None or str(getattr(state, "state", "")).lower() in {
-        "unknown",
-        "unavailable",
-        "none",
-        "",
-    }:
+    if state is None:
         return None
     value = finite_float_or_none(getattr(state, "state", None))
     attributes = getattr(state, "attributes", None)

@@ -95,7 +95,9 @@ class BinarySensorHelpersTest(unittest.TestCase):
                     next_scheduled_at=None,
                     schedule_profiles=(),
                     active_sensor_count=1,
-                    current_profile_sensor_names=("Room Sensor C",),
+                    current_profile_sensors=(
+                        coordinator.ProfileSensorReference("rs:1:1", "Room Sensor C"),
+                    ),
                     active_alert_count=1,
                     active_alerts=(
                         {
