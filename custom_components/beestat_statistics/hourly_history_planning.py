@@ -318,7 +318,6 @@ class WriterPlanning(WriterSources):
         self,
         request: dict[str, Any],
         context: dict[str, Any],
-        provider_order: dict[str, Any] | None = None,
         provider_supersedes: dict[str, Any] | None = None,
         *,
         changed_only: bool = False,
@@ -338,7 +337,7 @@ class WriterPlanning(WriterSources):
         ):
             raise HourlyImportError("history_operation_pending")
         built, merged = await self.built(
-            normalized, state, context, provider_order, provider_supersedes
+            normalized, state, context, provider_supersedes
         )
         history = (
             state["history"] if state and state["version"] in _ROOT_VERSIONS else {}
@@ -406,11 +405,8 @@ class WriterPlanning(WriterSources):
             "contract_version": 3,
             "request": normalized,
             "binding": self.binding(context),
-            "provider_order": deepcopy(
-                provider_order
-                if provider_order is not None
-                else history.get("provider_order", {})
-            ),
+            # Retired input kept so sealed plan digests stay valid.
+            "provider_order": {},
             "provider_supersedes": deepcopy(merged["provider_supersedes"]),
             "routine_policy": {
                 "lookback_days": ROUTINE_LOOKBACK_DAYS,

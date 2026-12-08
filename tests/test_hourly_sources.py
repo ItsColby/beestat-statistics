@@ -143,13 +143,10 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             self.store, [item["source_id"] for item in receipts], identity()
         )
 
-    async def merged(
-        self, receipts, *, archive=False, provider_order=None, provider_supersedes=None
-    ):
+    async def merged(self, receipts, *, archive=False, provider_supersedes=None):
         return sources.merge_source_bundle(
             await self.load(receipts),
             archive_policy=archive,
-            provider_order=provider_order,
             provider_supersedes=provider_supersedes,
         )
 
@@ -368,7 +365,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         merged = await self.merged(
             [old, archive, new],
             archive=True,
-            provider_order={"runtime_sensor:10": ["read-one", "read-two"]},
+            provider_supersedes={"runtime_sensor:10": {"read-two": ["read-one"]}},
         )
         resource = merged["resources"]["runtime_sensor:10"]
         self.assertTrue(resource["rows"][0]["deleted"])
@@ -1010,12 +1007,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
                 await self.merged(
                     [receipt], provider_supersedes={"runtime_sensor:10": relation}
                 )
-        with self.assertRaisesRegex(ValueError, "supersedes_cycle"):
-            await self.merged(
-                [receipt],
-                provider_order={"runtime_sensor:10": ["original", "latest"]},
-                provider_supersedes={"runtime_sensor:10": {"original": ["latest"]}},
-            )
 
     async def test_supersession_declarations_change_revision_without_inventing_rows(
         self,
@@ -1045,7 +1036,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         loaded = await self.load(receipts)
         start = datetime(2026, 9, 1, tzinfo=UTC)
         options = {
-            "provider_order": None,
             "provider_supersedes": {"runtime_sensor:10": supersedes},
             "window": window or (start, start + timedelta(days=1)),
             "protected": set(),
@@ -1147,7 +1137,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         for item in loaded[2:]:
             item["manifest"]["thermostat_id"] = 2
         options = {
-            "provider_order": None,
             "provider_supersedes": None,
             "window": (
                 datetime(2026, 9, 1, tzinfo=UTC),
@@ -1186,11 +1175,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         later = {"latest": ["early"]}
         cases = {
             "protected": ([early], later, {"protected": {early["source_id"]}}),
-            "reviewed order": (
-                [early],
-                later,
-                {"provider_order": {"runtime_sensor:10": ["early", "latest"]}},
-            ),
             "outside window": (
                 [early],
                 later,
@@ -1243,10 +1227,8 @@ class SupersessionContractionTest(unittest.TestCase):
         kept = {
             name: older - {"b", "c"}
             for name, older in sources._provider_precedence(
-                {}, relation, {resource: {"a", "b", "c", "d", "e"}}
+                relation, {resource: {"a", "b", "c", "d", "e"}}
             )[resource].items()
             if name in roots[resource]
         }
-        self.assertEqual(
-            sources._provider_precedence({}, result, roots)[resource], kept
-        )
+        self.assertEqual(sources._provider_precedence(result, roots)[resource], kept)

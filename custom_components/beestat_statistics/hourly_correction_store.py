@@ -264,7 +264,6 @@ class Corrections:
         request: dict[str, Any],
         state: dict[str, Any] | None,
         index: dict[str, Any],
-        provider_order: Any,
         provider_supersedes: Any,
         context: dict[str, Any],
     ) -> None:
@@ -275,16 +274,9 @@ class Corrections:
         prior = await self.writer.read_object(
             "operation", state["operation"]["object"], context
         )
-        changed = (
-            request["archive_policy"] != prior["request"]["archive_policy"]
-            or (
-                provider_order is not None
-                and provider_order != history.get("provider_order", {})
-            )
-            or (
-                provider_supersedes is not None
-                and provider_supersedes != history.get("provider_supersedes", {})
-            )
+        changed = request["archive_policy"] != prior["request"]["archive_policy"] or (
+            provider_supersedes is not None
+            and provider_supersedes != history.get("provider_supersedes", {})
         )
         if not changed:
             return
@@ -322,7 +314,7 @@ class Corrections:
                     dependency, history, context
                 )
                 after_sources, after = await self.writer.source_view(
-                    dependency, history, context, provider_order, provider_supersedes
+                    dependency, history, context, provider_supersedes
                 )
                 args = (descriptor, dependency["start"], dependency["end"])
                 old = await self.writer.cpu(

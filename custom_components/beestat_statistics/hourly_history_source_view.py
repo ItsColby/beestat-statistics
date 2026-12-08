@@ -95,7 +95,6 @@ class WriterSources(WriterHolds):
         request: dict[str, Any],
         state: dict[str, Any] | None,
         context: dict[str, Any],
-        provider_order: dict[str, Any] | None,
         provider_supersedes: dict[str, Any] | None,
     ) -> tuple[Any, dict[str, Any]]:
         history = (
@@ -108,7 +107,6 @@ class WriterSources(WriterHolds):
             request,
             state,
             correction_index,
-            provider_order,
             provider_supersedes,
             context,
         )
@@ -126,7 +124,6 @@ class WriterSources(WriterHolds):
             source_request,
             {**history, "corrections": correction_index},
             context,
-            provider_order,
             provider_supersedes,
         )
         thermostats: dict[int, list[dict[str, Any]]] = {}
@@ -193,7 +190,6 @@ class WriterSources(WriterHolds):
         request: dict[str, Any],
         history: dict[str, Any],
         context: dict[str, Any],
-        provider_order: dict[str, Any] | None = None,
         provider_supersedes: dict[str, Any] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         first, end = bounds(request["start"], request["end"])
@@ -216,11 +212,6 @@ class WriterSources(WriterHolds):
         anchors = dict(history.get("first_provider", {}))
         for key, value in first_provider_points(declarations).items():
             anchors[key] = min(anchors.get(key, value), value)
-        order = (
-            provider_order
-            if provider_order is not None
-            else history.get("provider_order", {})
-        )
         supersedes = (
             provider_supersedes
             if provider_supersedes is not None
@@ -235,7 +226,6 @@ class WriterSources(WriterHolds):
             merge_source_bundle,
             sources,
             archive_policy=archive_policy,
-            provider_order=order,
             first_provider=anchors,
             provider_supersedes=supersedes,
             context=context,
@@ -247,7 +237,6 @@ class WriterSources(WriterHolds):
         redundancy = await self.cpu(
             source_redundancy,
             sources,
-            provider_order=order,
             provider_supersedes=supersedes,
             window=(first, end),
             protected=held | (requested - cataloged) | correction_sources,
@@ -261,7 +250,6 @@ class WriterSources(WriterHolds):
                 merge_source_bundle,
                 kept,
                 archive_policy=archive_policy,
-                provider_order=order,
                 first_provider=anchors,
                 provider_supersedes=contracted,
                 context=context,
@@ -325,7 +313,7 @@ class WriterSources(WriterHolds):
             {
                 "catalog": references,
                 "first_provider": anchors,
-                "provider_order": order,
+                "provider_order": {},
                 "provider_supersedes": supersedes,
             }
         )
@@ -405,7 +393,7 @@ class WriterSources(WriterHolds):
             "evaluation_version": "beestat_points_delta_v1",
             "identity": self.binding(context)["identity"],
             "resources": resources,
-            "provider_order": history.get("provider_order", {}),
+            "provider_order": {},
             "provider_supersedes": history.get("provider_supersedes", {}),
             "acquisitions": self.acquisitions(sources),
             "first_provider": history.get("first_provider", {}),

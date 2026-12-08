@@ -459,8 +459,8 @@ precedence closure among the rest. The resolution digest must verify that the
 remaining acquisitions preserve observations, conflicts, blocked windows and
 the horizon. Otherwise nothing retires and a warning is logged. Each thermostat
 retains a deterministic horizon witness, preferring an acquisition already
-needed for its observations. Retirement protects reviewed orders and
-out-of-window observations and conflicts. It also retains sources being
+needed for its observations. Retirement protects out-of-window
+observations and conflicts. It also retains sources being
 admitted, sources under a hold, and acquisitions that overlap an active
 correction's dependency window for the same resource. Retired sources' hours
 are re-proved in the same operation.

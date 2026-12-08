@@ -725,9 +725,7 @@ def test_supersession_keeps_only_nearest_predecessors_with_the_same_closure():
     assert result == {resource: {"b": ["a"], "c": ["b"], "d": ["c"]}}
     full = {resource: {**existing[resource], "d": ["a", "b", "c"]}}
     roots = {resource: {"a", "b", "c", "d"}}
-    assert _provider_precedence({}, result, roots) == _provider_precedence(
-        {}, full, roots
-    )
+    assert _provider_precedence(result, roots) == _provider_precedence(full, roots)
 
 
 def _series(since, until):

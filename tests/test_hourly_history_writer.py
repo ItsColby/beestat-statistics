@@ -1522,7 +1522,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             {
                 "catalog": history["source_catalog"],
                 "first_provider": history["first_provider"],
-                "provider_order": history["provider_order"],
+                "provider_order": {},
                 "provider_supersedes": history["provider_supersedes"],
             }
         )

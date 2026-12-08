@@ -17,7 +17,6 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
-from itertools import pairwise
 from typing import Any, Protocol
 
 from .config_rows import as_bool, isoformat_or_none
@@ -998,7 +997,6 @@ def merge_source_bundle(
     sources: Sequence[dict[str, Any]],
     *,
     archive_policy: bool | str = False,
-    provider_order: Mapping[str, Sequence[str]] | None = None,
     provider_supersedes: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
     first_provider: Mapping[str, str | datetime] | None = None,
 ) -> dict[str, Any]:
@@ -1020,7 +1018,6 @@ def merge_source_bundle(
         manifest = item["manifest"]
         key = f"{manifest['resource']}:{manifest['resource_id']}"
         acquisitions[key].append(item)
-    orders = _provider_orders(provider_order)
     supersedes = _provider_supersessions(provider_supersedes)
     roots = {
         resource: {
@@ -1030,7 +1027,7 @@ def merge_source_bundle(
         }
         for resource, items in acquisitions.items()
     }
-    precedence = _provider_precedence(orders, supersedes, roots)
+    precedence = _provider_precedence(supersedes, roots)
     provider_starts = {
         key: utc(stamp).isoformat() for key, stamp in (first_provider or {}).items()
     }
@@ -1100,32 +1097,13 @@ def merge_source_bundle(
             {
                 "source_ids": source_ids,
                 "archive_policy": archive_policy,
-                "provider_order": orders,
+                # Retired input kept so persisted source revisions stay valid.
+                "provider_order": {},
                 "provider_supersedes": supersedes,
                 "first_provider": provider_starts,
             }
         ),
     }
-
-
-def _provider_orders(
-    order: Mapping[str, Sequence[str]] | None,
-) -> dict[str, list[str]]:
-    """Validate an explicit reviewed correction chain; timestamps are no grant."""
-    if order is None:
-        return {}
-    checked: dict[str, list[str]] = {}
-    for resource, names in order.items():
-        if _RESOURCE_KEY.fullmatch(resource) is None or isinstance(names, str):
-            raise ValueError("history_source_provider_order_invalid")
-        if (
-            not names
-            or any(not isinstance(name, str) or not name for name in names)
-            or len(names) != len(set(names))
-        ):
-            raise ValueError("history_source_provider_order_invalid")
-        checked[resource] = list(names)
-    return checked
 
 
 def _provider_supersessions(
@@ -1153,21 +1131,17 @@ def _provider_supersessions(
 
 
 def _provider_precedence(
-    orders: Mapping[str, list[str]],
     supersedes: Mapping[str, dict[str, list[str]]],
     roots: Mapping[str, set[str]],
 ) -> dict[str, dict[str, set[str]]]:
-    """Combine explicit order/relations, reject cycles and retain their closure."""
-    result: dict[str, dict[str, set[str]]] = {}
-    for resource in orders.keys() | supersedes.keys():
-        edges = {
-            newer: set(older) for newer, older in supersedes.get(resource, {}).items()
-        }
-        chain = orders.get(resource, [])
-        for older, newer in pairwise(chain):
-            edges.setdefault(newer, set()).add(older)
-        result[resource] = _predecessor_closure(edges, roots.get(resource, set()))
-    return result
+    """Reject supersession cycles and retain each resource's closure."""
+    return {
+        resource: _predecessor_closure(
+            {newer: set(older) for newer, older in relation.items()},
+            roots.get(resource, set()),
+        )
+        for resource, relation in supersedes.items()
+    }
 
 
 def _predecessor_closure(
@@ -1194,7 +1168,6 @@ def _predecessor_closure(
 def source_redundancy(
     sources: Sequence[dict[str, Any]],
     *,
-    provider_order: Mapping[str, Sequence[str]] | None,
     provider_supersedes: Mapping[str, Mapping[str, Sequence[str]]] | None,
     window: tuple[datetime, datetime],
     protected: AbstractSet[str],
@@ -1206,7 +1179,7 @@ def source_redundancy(
     every slot's winners, observation, conflicts and blocked windows, because
     precedence is acyclic; only lineage loses their source IDs. Conflicted
     slots keep every acquisition. So do staged archive/provider originals,
-    reviewed provider orders, points outside the loaded window, the
+    points outside the loaded window, the
     acquisition setting a thermostat's horizon and the protected source IDs.
     """
     groups: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
@@ -1220,22 +1193,18 @@ def source_redundancy(
         resources[f"{manifest['resource']}:{manifest['resource_id']}"].append(key)
         owner, end = manifest["thermostat_id"], utc(manifest["source_end"])
         horizons[owner] = max(horizons.get(owner, end), end)
-    orders = _provider_orders(provider_order)
     precedence = _provider_precedence(
-        orders,
         _provider_supersessions(provider_supersedes),
         {
             resource: {key[3] for key in keys if key[2] == "provider"}
             for resource, keys in resources.items()
         },
     )
-    named = {name for names in orders.values() for name in names}
     first, stop = window
     needed = {
         key
         for key, group in groups.items()
         if key[2] != "provider"
-        or key[3] in named
         or any(
             source["delta"] is None or source["source_id"] in protected
             for source in group

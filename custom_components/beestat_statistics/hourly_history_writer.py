@@ -55,7 +55,6 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         self,
         request: dict[str, Any],
         context: dict[str, Any],
-        provider_order: dict[str, Any] | None = None,
         provider_supersedes: dict[str, Any] | None = None,
         *,
         changed_only: bool = False,
@@ -93,7 +92,6 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         manifest, batches, state = await self.plan(
             request,
             context,
-            provider_order,
             provider_supersedes,
             changed_only=changed_only,
         )
@@ -148,7 +146,6 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         root["history"]["source_generation"] = (
             root["history"].get("source_generation", 0) + 1
         )
-        root["history"]["provider_order"] = manifest["provider_order"]
         root["history"]["provider_supersedes"] = manifest["provider_supersedes"]
         root["history"]["routine_policy"] = manifest["routine_policy"]
         root["operation"] = {
@@ -214,12 +211,11 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
             baseline = await self.source_points(request, context)
             self.validate_deltas(deltas, baseline, first, end, context)
             supersedes = self.supersession(supersedes, fresh, baseline)
-        order = request.get("provider_order", root["history"].get("provider_order", {}))
         normalized = self.routine_request(request, root, prior, context)
         if not normalized["quantity_ids"]:
             return status(root)
         manifest, batches, _ = await self.plan(
-            normalized, context, order, supersedes, changed_only=True
+            normalized, context, supersedes, changed_only=True
         )
         await self.validate_native_rows(root, batches, context)
         if blocked := await self.block_disputed_source(
@@ -232,7 +228,6 @@ class HistoryWriter(WriterPlanning, WriterCollection, WriterMaterial):
         return await self.accept(
             {**normalized, "plan_digest": digest(manifest)},
             context,
-            order,
             supersedes,
             changed_only=True,
         )
