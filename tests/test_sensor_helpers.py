@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from custom_components.beestat_statistics import (
     config_model,
+    coordinator,
     entity,
     filter_forecast,
     filter_runtime,
@@ -17,6 +18,42 @@ from custom_components.beestat_statistics import (
     sensor,
     thermostat_settings,
 )
+
+
+def _summary(
+    changed_date: date,
+    hours: float | None,
+    rate: float | None,
+    *,
+    source: str = "home_assistant",
+    observation: filter_runtime.FilterRuntimeObservation | None = None,
+    threshold_date: date | None = None,
+) -> coordinator.ThermostatRuntimeSummary:
+    """Build the runtime summary the coordinator builds, with a real observation."""
+
+    if observation is None:
+        observation = (
+            filter_runtime.FilterRuntimeObservation(
+                hours * 3600, "complete", 0, 0, "finalized", None
+            )
+            if hours is not None
+            else filter_runtime.FilterRuntimeObservation(
+                None, "unknown", None, 0, "pending_data", None
+            )
+        )
+    return coordinator.ThermostatRuntimeSummary(
+        latest_date=None,
+        lag_days=None,
+        filter_changed_date=changed_date,
+        filter_changed_source=source,
+        filter_runtime_hours=hours,
+        recent_runtime_hours_per_day=rate,
+        filter_runtime_threshold_date=threshold_date,
+        filter_runtime_observation=observation,
+        recent_runtime_rate=filter_runtime.RecentRuntimeRate(
+            rate, date(2026, 6, 5), date(2026, 7, 4), 29, 1
+        ),
+    )
 
 
 class SensorHelpersTest(unittest.TestCase):
@@ -107,12 +144,8 @@ class SensorHelpersTest(unittest.TestCase):
             filter_max_age_days=90,
             filter_notice_days=7,
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 8, 3),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=397.6,
-            recent_runtime_hours_per_day=18.3,
-            filter_runtime_threshold_date=date(2026, 8, 15),
+        summary = _summary(
+            date(2026, 8, 3), 397.6, 18.3, threshold_date=date(2026, 8, 15)
         )
 
         forecast = filter_forecast.build_filter_forecast(
@@ -136,20 +169,16 @@ class SensorHelpersTest(unittest.TestCase):
             name="Main",
             filter_lifetime_runtime_hours=100000,
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 7, 1),
-            filter_changed_source="native",
-            filter_runtime_hours=0,
-            recent_runtime_hours_per_day=0.01,
-        )
+        summary = _summary(date(2026, 7, 1), 0, 0.01, source="native")
         forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(forecast.runtime_due_date)
         self.assertEqual(forecast.due_date, date(2026, 9, 29))
 
-        summary.filter_changed_date = date.max
-        summary.recent_runtime_hours_per_day = 0
+        summary = replace(
+            summary, filter_changed_date=date.max, recent_runtime_hours_per_day=0
+        )
         forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
@@ -162,12 +191,7 @@ class SensorHelpersTest(unittest.TestCase):
         thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1, slug="main", name="Main"
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 7, 1),
-            filter_changed_source="native",
-            filter_runtime_hours=250,
-            recent_runtime_hours_per_day=0,
-        )
+        summary = _summary(date(2026, 7, 1), 250, 0, source="native")
         forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
@@ -232,12 +256,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_max_age_days=90,
             filter_notice_days=7,
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 6, 18),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=200,
-            recent_runtime_hours_per_day=10,
-        )
+        summary = _summary(date(2026, 6, 18), 200, 10)
         data = types.SimpleNamespace(
             config=config_model.BeestatConfig(
                 thermostats=(thermostat,),
@@ -267,12 +286,7 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertTrue(snapshot["due_soon"])
         original_revision = snapshot["forecast_revision"]
 
-        data.thermostats[1] = types.SimpleNamespace(
-            filter_changed_date=date(2026, 6, 18),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=201,
-            recent_runtime_hours_per_day=10,
-        )
+        data.thermostats[1] = _summary(date(2026, 6, 18), 201, 10)
         changed = sensor._filter_forecast_snapshot_attributes(coordinator, 1)
 
         assert changed is not None
@@ -297,16 +311,7 @@ class SensorHelpersTest(unittest.TestCase):
             "finalized",
             datetime(2026, 7, 4, 23, 55, tzinfo=UTC),
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 6, 18),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=200,
-            recent_runtime_hours_per_day=10,
-            filter_runtime_observation=observation,
-            recent_runtime_rate=filter_runtime.RecentRuntimeRate(
-                10, date(2026, 6, 5), date(2026, 7, 4), 29, 1
-            ),
-        )
+        summary = _summary(date(2026, 6, 18), 200, 10, observation=observation)
         forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
@@ -316,11 +321,16 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertFalse(forecast.runtime_threshold_reached)
         self.assertEqual(forecast.recent_runtime_complete_days, 29)
         before = filter_forecast.filter_forecast_revision(forecast)
-        summary.filter_runtime_observation = replace(
-            observation,
-            coverage="partial",
-            unknown_interval_seconds=86400,
-            boundary_status="source_gap",
+        summary = _summary(
+            date(2026, 6, 18),
+            200,
+            10,
+            observation=replace(
+                observation,
+                coverage="partial",
+                unknown_interval_seconds=86400,
+                boundary_status="source_gap",
+            ),
         )
         after = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
@@ -344,24 +354,22 @@ class SensorHelpersTest(unittest.TestCase):
             name="Zone",
             filter_lifetime_runtime_hours=0.01,
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 7, 5),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=0.0,
-            recent_runtime_hours_per_day=1,
-            filter_runtime_observation=filter_runtime.FilterRuntimeObservation(
-                35, "complete", 1, 0, "finalized", None
-            ),
+        observation = filter_runtime.FilterRuntimeObservation(
+            35, "complete", 1, 0, "finalized", None
         )
+        summary = _summary(date(2026, 7, 5), 0.0, 1, observation=observation)
         before = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 6)
         )
         self.assertEqual(before.remaining_runtime_hours, 0.1)
         self.assertTrue(before.runtime_is_lower_bound)
-        summary.filter_runtime_observation = replace(
-            summary.filter_runtime_observation, observed_seconds=36
+        summary = _summary(
+            date(2026, 7, 5),
+            0.0,
+            1,
+            observation=replace(observation, observed_seconds=36),
+            threshold_date=date(2026, 7, 5),
         )
-        summary.filter_runtime_threshold_date = date(2026, 7, 5)
         after = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 6)
         )
@@ -396,12 +404,11 @@ class SensorHelpersTest(unittest.TestCase):
                 evaluated_at=at,
                 local_tz=ZoneInfo("UTC"),
             )
-            summary = types.SimpleNamespace(
-                filter_changed_date=changed.date(),
-                filter_changed_source="home_assistant",
-                filter_runtime_hours=observation.observed_hours,
-                recent_runtime_hours_per_day=None,
-                filter_runtime_observation=observation,
+            summary = _summary(
+                changed.date(),
+                observation.observed_hours,
+                None,
+                observation=observation,
             )
             return filter_forecast.build_filter_forecast(
                 thermostat, summary, today=at.date()
@@ -461,15 +468,10 @@ class SensorHelpersTest(unittest.TestCase):
             filter_lifetime_runtime_hours=250,
             filter_max_age_days=90,
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 6, 18),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=249.9,
-            recent_runtime_hours_per_day=10,
-            filter_runtime_observation=filter_runtime.FilterRuntimeObservation(
-                249.99 * 3600, "partial", None, 180, "source_gap", None
-            ),
+        observation = filter_runtime.FilterRuntimeObservation(
+            249.99 * 3600, "partial", None, 180, "source_gap", None
         )
+        summary = _summary(date(2026, 6, 18), 249.9, 10, observation=observation)
         forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
@@ -480,8 +482,11 @@ class SensorHelpersTest(unittest.TestCase):
             thermostat, summary, today=date(2026, 9, 16)
         )
         self.assertTrue(at_cap.due)
-        summary.filter_runtime_observation = replace(
-            summary.filter_runtime_observation, observed_seconds=250 * 3600
+        summary = _summary(
+            date(2026, 6, 18),
+            249.9,
+            10,
+            observation=replace(observation, observed_seconds=250 * 3600),
         )
         proven = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
@@ -502,16 +507,11 @@ class SensorHelpersTest(unittest.TestCase):
         observation = filter_runtime.FilterRuntimeObservation(
             500 * 3600, "complete", 0, 0, "finalized", None
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 7, 1),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=500,
-            recent_runtime_hours_per_day=10,
-            filter_runtime_observation=observation,
-        )
 
         def forecast(**changes):
-            summary.filter_runtime_observation = replace(observation, **changes)
+            summary = _summary(
+                date(2026, 7, 1), 500, 10, observation=replace(observation, **changes)
+            )
             return filter_forecast.build_filter_forecast(
                 thermostat, summary, today=date(2026, 7, 5)
             )
@@ -558,12 +558,11 @@ class SensorHelpersTest(unittest.TestCase):
             filter_lifetime_runtime_hours=1000,
             filter_max_age_days=90,
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 6, 18),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=100,
-            recent_runtime_hours_per_day=10,
-            filter_runtime_observation=filter_runtime.FilterRuntimeObservation(
+        summary = _summary(
+            date(2026, 6, 18),
+            100,
+            10,
+            observation=filter_runtime.FilterRuntimeObservation(
                 100 * 3600, "partial", 7 * 3600, 0, "source_gap", None
             ),
         )
@@ -584,13 +583,12 @@ class SensorHelpersTest(unittest.TestCase):
             filter_lifetime_runtime_hours=250,
             filter_max_age_days=90,
         )
-        summary = types.SimpleNamespace(
-            filter_changed_date=date(2026, 6, 18),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=250,
-            recent_runtime_hours_per_day=10,
-            filter_runtime_threshold_date=date(2026, 7, 2),
-            filter_runtime_observation=filter_runtime.FilterRuntimeObservation(
+        summary = _summary(
+            date(2026, 6, 18),
+            250,
+            10,
+            threshold_date=date(2026, 7, 2),
+            observation=filter_runtime.FilterRuntimeObservation(
                 250 * 3600, "partial", 3600, 0, "source_gap", None
             ),
         )
@@ -601,20 +599,19 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertEqual(reached.earliest_due_date, date(2026, 7, 2))
         self.assertEqual(reached.earliest_due_date, reached.due_date)
 
-        summary.filter_runtime_hours = None
-        summary.filter_runtime_observation = filter_runtime.FilterRuntimeObservation(
-            None, "partial", None, 0, "source_gap", None
+        summary = _summary(
+            date(2026, 6, 18),
+            None,
+            10,
+            threshold_date=date(2026, 7, 2),
+            observation=filter_runtime.FilterRuntimeObservation(
+                None, "partial", None, 0, "source_gap", None
+            ),
         )
         unavailable = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(unavailable.earliest_due_date)
-        del summary.filter_runtime_observation
-        self.assertIsNone(
-            filter_forecast.build_filter_forecast(
-                thermostat, summary, today=date(2026, 7, 5)
-            ).earliest_due_date
-        )
 
     def test_filter_forecast_preserves_runtime_on_replacement_date(self) -> None:
         thermostat = config_model.ConfiguredThermostat(
@@ -626,26 +623,12 @@ class SensorHelpersTest(unittest.TestCase):
             filter_notice_days=7,
         )
         today = date(2026, 7, 5)
-        pending = filter_runtime.FilterRuntimeObservation(
-            None, "unknown", None, 0, "pending_data", None
-        )
-        for source, runtime, extra, expected in (
-            (
-                "native",
-                None,
-                {"filter_runtime_observation": pending},
-                (None, None, None, None),
-            ),
-            ("home_assistant", 2.0, {}, (2.0, 248.0, date(2026, 7, 21), False)),
+        for source, runtime, expected in (
+            ("native", None, (None, None, None, None)),
+            ("home_assistant", 2.0, (2.0, 248.0, date(2026, 7, 21), False)),
         ):
             with self.subTest(source=source):
-                summary = types.SimpleNamespace(
-                    filter_changed_date=today,
-                    filter_changed_source=source,
-                    filter_runtime_hours=runtime,
-                    recent_runtime_hours_per_day=15.4,
-                    **extra,
-                )
+                summary = _summary(today, runtime, 15.4, source=source)
                 forecast = filter_forecast.build_filter_forecast(
                     thermostat, summary, today=today
                 )
