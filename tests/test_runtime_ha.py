@@ -1721,12 +1721,7 @@ async def test_daily_summary_excludes_frozen_inventory_seeds_and_new_stages(
     async def seeds(statistic_ids, *, seed_day, window_start, local_tz):
         assert set(statistic_ids) == allowed
         assert seed_day == window_start - timedelta(days=1)
-        return {
-            key: CumulativeStatisticSeed(
-                datetime.combine(seed_day, datetime.min.time(), local_tz), 10.0, 10.0
-            )
-            for key in statistic_ids
-        }
+        return {key: CumulativeStatisticSeed(10.0, 10.0) for key in statistic_ids}
 
     monkeypatch.setattr(
         importer, "_async_latest_cumulative_starts", AsyncMock(side_effect=latest)

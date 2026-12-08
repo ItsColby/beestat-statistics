@@ -423,7 +423,6 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
         link_entity_to_device(self, coordinator.hass, device_id)
         self.entity_description = description
         self._attr_device_info = device_info
-        self._attr_translation_key = description.translation_key
         self._attr_unique_id = description.key
 
     @property

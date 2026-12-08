@@ -14,7 +14,6 @@ import aiohttp
 from .url_validation import normalize_api_base
 
 _FINGERPRINT_COMPONENT_MAX = 48
-_FINGERPRINT_MAX = 160
 _DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 _RESPONSE_CHUNK_BYTES = 64 * 1024
 _RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429})
@@ -82,15 +81,6 @@ class BeestatRawReadError(BeestatApiError):
         self.attempts = attempts
 
 
-def _reject_http_redirect(status: int, resource: str, method: str) -> None:
-    """Fail closed instead of forwarding API-key query parameters."""
-
-    if 300 <= status < 400:
-        raise BeestatPermanentError(
-            f"{resource}.{method} refused HTTP redirect {status}"
-        )
-
-
 def _check_http_status(status: int, resource: str, method: str) -> None:
     if status in (401, 403):
         raise BeestatAuthError(
@@ -98,7 +88,11 @@ def _check_http_status(status: int, resource: str, method: str) -> None:
         )
     if 400 <= status < 500 and status not in _RETRYABLE_HTTP_STATUSES:
         raise BeestatPermanentError(f"{resource}.{method} returned HTTP {status}")
-    _reject_http_redirect(status, resource, method)
+    # Fail closed on redirects instead of forwarding API-key query parameters.
+    if 300 <= status < 400:
+        raise BeestatPermanentError(
+            f"{resource}.{method} refused HTTP redirect {status}"
+        )
     if status >= 400:
         raise BeestatApiError(f"{resource}.{method} returned HTTP {status}")
 
@@ -106,20 +100,19 @@ def _check_http_status(status: int, resource: str, method: str) -> None:
 def exception_fingerprint(err: BaseException) -> str:
     """Return a bounded private-safe location for an unexpected exception."""
 
-    exception_type = _fingerprint_component(type(err).__name__, "Exception")
+    exception_type = _fingerprint_component(type(err).__name__)
     for frame in reversed(traceback.extract_tb(err.__traceback__)):
         normalized = frame.filename.replace("\\", "/")
         marker = "/custom_components/beestat_statistics/"
         if marker not in normalized:
             continue
-        module = _fingerprint_component(Path(normalized).stem, "module")
-        function = _fingerprint_component(frame.name, "function")
-        fingerprint = f"{exception_type}@{module}:{function}:{frame.lineno}"
-        return fingerprint[:_FINGERPRINT_MAX]
+        module = _fingerprint_component(Path(normalized).stem)
+        function = _fingerprint_component(frame.name)
+        return f"{exception_type}@{module}:{function}:{frame.lineno}"
     return exception_type
 
 
-def _fingerprint_component(value: str, fallback: str) -> str:
+def _fingerprint_component(value: str) -> str:
     """Return one conservative fixed-size fingerprint component."""
 
     sanitized = "".join(
@@ -128,7 +121,7 @@ def _fingerprint_component(value: str, fallback: str) -> str:
         else "_"
         for character in value
     )
-    return sanitized[:_FINGERPRINT_COMPONENT_MAX] or fallback
+    return sanitized[:_FINGERPRINT_COMPONENT_MAX]
 
 
 def _is_auth_error(value: Any) -> bool:
@@ -141,7 +134,6 @@ def _is_auth_error(value: Any) -> bool:
             "auth",
             "credential",
             "forbidden",
-            "unauthorized",
             "permission",
             "token",
         )
@@ -320,7 +312,7 @@ class BeestatClient:
 
         if isinstance(err, BeestatApiError):
             return _redact_text(str(err), self._redactions)
-        if isinstance(err, asyncio.TimeoutError):
+        if isinstance(err, TimeoutError):
             return "Beestat request timed out"
         if isinstance(err, aiohttp.ClientError):
             return "Beestat network request failed"

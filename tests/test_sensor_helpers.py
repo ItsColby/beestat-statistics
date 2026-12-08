@@ -119,7 +119,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_threshold_date=date(2026, 8, 15),
         )
 
-        forecast = self.sensor.build_filter_forecast(
+        forecast = self.filter_forecast.build_filter_forecast(
             thermostat,
             summary,
             today=date(2026, 8, 24),
@@ -146,7 +146,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=0,
             recent_runtime_hours_per_day=0.01,
         )
-        forecast = self.sensor.build_filter_forecast(
+        forecast = self.filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(forecast.runtime_due_date)
@@ -154,7 +154,7 @@ class SensorHelpersTest(unittest.TestCase):
 
         summary.filter_changed_date = date.max
         summary.recent_runtime_hours_per_day = 0
-        forecast = self.sensor.build_filter_forecast(
+        forecast = self.filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(forecast.max_age_due_date)
@@ -172,7 +172,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=250,
             recent_runtime_hours_per_day=0,
         )
-        forecast = self.sensor.build_filter_forecast(
+        forecast = self.filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertEqual(forecast.runtime_due_date, date(2026, 7, 5))
@@ -660,7 +660,7 @@ class SensorHelpersTest(unittest.TestCase):
                     recent_runtime_hours_per_day=15.4,
                     **extra,
                 )
-                forecast = self.sensor.build_filter_forecast(
+                forecast = self.filter_forecast.build_filter_forecast(
                     thermostat, summary, today=today
                 )
                 self.assertEqual(

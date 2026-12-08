@@ -90,7 +90,6 @@ def _mapped_source_device_ids(data: BeestatRuntimeData | None) -> set[str]:
     }
 
 
-@callback
 def _room_temperature_entity_ids(data: BeestatRuntimeData | None) -> set[str]:
     """Return mapped temperature sources used by profile-aware projections."""
 
