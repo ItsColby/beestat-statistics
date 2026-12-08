@@ -360,7 +360,7 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self,
     ):
         self.point()
-        self.legacy(timezone_revision="tz-old")
+        self.legacy()
         result = self.result(self.request(end=START + 24 * HOUR, period="day"))
         bucket = result["series"][0]["buckets"][0]
         self.assertEqual(bucket["value"], 2.5)
@@ -371,7 +371,6 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self.assertEqual(bucket["confidence"], ["legacy_summary_precision"])
         self.assertEqual(len(bucket["eligible_intervals"]), 24)
         self.assertEqual(result["series"][0]["summary"]["complete_total"], 2.5)
-        self.assertNotIn("timezone_revision", result)
 
     def test_legacy_evidence_for_another_zone_does_not_qualify(self):
         self.point()

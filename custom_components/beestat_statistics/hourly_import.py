@@ -13,7 +13,13 @@ from typing import Any
 
 from .const import HOURLY_V2_SUFFIX
 from .hourly_history_contract import canonical_json, digest
-from .hourly_history_root import _ROOT_VERSIONS, partition, status, validate_root
+from .hourly_history_root import (
+    _ROOT_VERSIONS,
+    partition,
+    sealed,
+    status,
+    validate_root,
+)
 from .hourly_history_writer import HistoryWriter
 from .hourly_import_core import (
     MARKER,
@@ -273,9 +279,7 @@ class HourlyImportManager:
 
     async def _save(self, value: dict[str, Any]) -> None:
         self._admit()
-        state = deepcopy(value)
-        state.pop("integrity", None)
-        state["integrity"] = digest(state)
+        state = sealed(value)
         self._validate(state)
         # A new intent must suppress before yielding. Completion, including
         # removal of that suppression, is visible only after verified persistence.

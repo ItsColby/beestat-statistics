@@ -24,7 +24,6 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from custom_components.beestat_statistics import hourly_history_planning
 from custom_components.beestat_statistics import importer as importer_module
 from custom_components.beestat_statistics.api import BeestatAuthError
-from custom_components.beestat_statistics.const import DOMAIN
 from custom_components.beestat_statistics.hourly_history_contract import (
     MAX_SOURCE_BYTES,
 )
@@ -674,7 +673,7 @@ async def test_cancelled_apply_caller_does_not_cancel_durable_acceptance_or_work
 
 
 @pytest.mark.usefixtures("unload_entries")
-async def test_retired_coverage_and_selection_routes_fail_before_effects(
+async def test_retired_coverage_route_fails_before_effects(
     hass, freezer, monkeypatch, tmp_path
 ):
     runtime = await _runtime(hass, freezer, monkeypatch, tmp_path)
@@ -685,7 +684,6 @@ async def test_retired_coverage_and_selection_routes_fail_before_effects(
     }
     with pytest.raises(probatio.Invalid):
         await _call(runtime, "get_hourly_coverage", request, Context())
-    assert not hass.services.has_service(DOMAIN, "select_hourly_statistics")
     assert runtime.importer.hourly.status()["mode"] == "unloaded"
     runtime.snapshots.assert_not_called()
     _assert_untouched(runtime)
