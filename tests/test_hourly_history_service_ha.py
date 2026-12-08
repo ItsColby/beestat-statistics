@@ -439,6 +439,19 @@ def test_plan_correction_ids_are_bounded_distinct_digests():
         )
 
 
+def test_plan_consumer_ids_must_be_distinct():
+    request = _plan_request("fixture", "a" * 64)
+    contract_ = request["consumer_contract"]
+    consumer = contract_["consumers"][0]
+    PLAN_HISTORY_SCHEMA(request)
+    twice = {**contract_, "consumers": [consumer, {**consumer, "version": "other"}]}
+    with pytest.raises(probatio.Invalid):
+        PLAN_HISTORY_SCHEMA({**request, "consumer_contract": twice})
+    other = {**consumer, "consumer_id": "second"}
+    both = {**contract_, "consumers": [consumer, other]}
+    assert PLAN_HISTORY_SCHEMA({**request, "consumer_contract": both})
+
+
 @pytest.mark.usefixtures("unload_entries")
 @pytest.mark.parametrize(
     "rejected", ["identity", "window", "incomplete", "shape", "hash", "size"]

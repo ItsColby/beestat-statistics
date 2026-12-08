@@ -34,6 +34,14 @@ _QUANTITIES = probatio.All(
 )
 _REVISION = probatio.All(integer, probatio.Range(min=0))
 _SHORT_TEXT = probatio.All(cv.string, probatio.Length(min=1, max=256))
+
+
+def distinct_consumers(consumers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if len({item["consumer_id"] for item in consumers}) != len(consumers):
+        raise probatio.Invalid("consumer_id values must be distinct")
+    return consumers
+
+
 _CONSUMERS = probatio.Schema(
     {
         probatio.Required("contract_version"): CONTRACT_VERSION,
@@ -47,6 +55,7 @@ _CONSUMERS = probatio.Schema(
                 }
             ],
             probatio.Length(min=1, max=16),
+            distinct_consumers,
         ),
     }
 )

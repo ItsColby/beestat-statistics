@@ -12,8 +12,7 @@ from typing import Any, Literal, cast
 class FilterChangeEvent:
     """One saved mutation, not a history or proof of physical work by itself."""
 
-    action: Literal["replacement", "correction"]
-    source: Literal["button", "service", "repair", "date", "configuration"]
+    source: Literal["button", "service", "repair", "date"]
     request_id: str
     prior_request_id: str | None
     prior_changed_at: str | None
@@ -23,10 +22,14 @@ class FilterChangeEvent:
     recorded_at: str
     schema_version: int = 1
 
+    @property
+    def action(self) -> Literal["replacement", "correction"]:
+        return "replacement" if self.source in {"button", "service"} else "correction"
+
     def as_dict(self) -> dict[str, Any]:
         """Return a detached public entity/action projection."""
 
-        return asdict(self)
+        return {**asdict(self), "action": self.action}
 
 
 def parse_filter_change_event(value: Any) -> FilterChangeEvent | None:
@@ -45,13 +48,7 @@ def parse_filter_change_event(value: Any) -> FilterChangeEvent | None:
         "service",
         "repair",
         "date",
-        "configuration",
     }:
-        return None
-    action: Literal["replacement", "correction"] = (
-        "replacement" if source in {"button", "service"} else "correction"
-    )
-    if value.get("action") != action:
         return None
     request_id = value.get("request_id")
     if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
@@ -71,15 +68,10 @@ def parse_filter_change_event(value: Any) -> FilterChangeEvent | None:
         recorded_at = _timestamp(value["recorded_at"])
     except KeyError, TypeError, ValueError, OverflowError:
         return None
-    if recorded_at is None or (
-        source not in {"date", "configuration"} and changed_at is None
-    ):
+    if recorded_at is None or (source != "date" and changed_at is None):
         return None
     return FilterChangeEvent(
-        action=action,
-        source=cast(
-            Literal["button", "service", "repair", "date", "configuration"], source
-        ),
+        source=cast(Literal["button", "service", "repair", "date"], source),
         request_id=request_id,
         prior_request_id=prior_request_id,
         prior_changed_at=prior_at,

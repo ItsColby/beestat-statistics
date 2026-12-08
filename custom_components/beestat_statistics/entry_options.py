@@ -187,7 +187,6 @@ def _filter_change_event(
     request_id: str | None = None,
 ) -> FilterChangeEvent:
     return FilterChangeEvent(
-        action="replacement" if source in {"button", "service"} else "correction",
         source=source,
         request_id=request_id or uuid4().hex,
         prior_request_id=prior_event.request_id if prior_event is not None else None,

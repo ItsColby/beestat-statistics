@@ -1094,7 +1094,7 @@ def merge_source_bundle(
             {
                 "source_ids": source_ids,
                 "archive_policy": archive_policy,
-                # Retired input kept so persisted source revisions stay valid.
+                # Constant {} kept only so the source digest stays stable.
                 "provider_order": {},
                 "provider_supersedes": supersedes,
                 "first_provider": provider_starts,

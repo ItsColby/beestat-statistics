@@ -370,7 +370,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event["action"], "correction")
         self.assertEqual(event["source"], "repair")
 
-    def test_event_parser_rejects_incomplete_or_contradictory_provenance(self):
+    def test_event_parser_rejects_incomplete_provenance(self):
         parse = entry_options.parse_filter_change_event
         base = {
             "schema_version": 1,
@@ -386,7 +386,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(parse(base).as_dict(), base)
         for updates in (
-            {"source": "repair"},
+            {"source": "configuration"},
             {"request_id": "x" * 129},
             {"recorded_at": "unknown"},
             {"schema_version": 2},
