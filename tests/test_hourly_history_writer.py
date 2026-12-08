@@ -28,29 +28,92 @@ from custom_components.beestat_statistics import hourly_history_writer as writer
 from custom_components.beestat_statistics import hourly_import as manager
 from custom_components.beestat_statistics import hourly_import_core as core
 from custom_components.beestat_statistics import hourly_sources as sources
+from custom_components.beestat_statistics import hourly_statistics as builder
 from custom_components.beestat_statistics.hourly_history_query import history_response
 from custom_components.beestat_statistics.hourly_rows import (
     HourlyStatisticRow,
     RecorderSnapshot,
 )
 from tests import history_contract as contract
-from tests.history_support import Recorder as FixtureRecorder
-from tests.history_support import Store as FixtureStore
-from tests.history_support import identity, source
 from tests.real_time_wait import wait_within
 
 HOUR = timedelta(hours=1)
 START = datetime(2026, 1, 31, 23, tzinfo=UTC)
 KEY = "thermostat:1:fan_runtime_hours"
 NATIVE = "beestat:zone_fan_runtime_rate_hourly_v3"
+ID = "beestat:zone_fan_runtime_hours_hourly_v2"
+SOURCE_START = datetime(2026, 9, 10, tzinfo=UTC)
 
 
-class Store(FixtureStore):
+def source(values=(0.25, 0.5), *, start=SOURCE_START, cumulative=True, statistic_id=ID):
+    metadata = {
+        "statistic_id": statistic_id,
+        "source": "beestat",
+        "name": "Fixture",
+        "unit_of_measurement": "h" if cumulative else "°F",
+        "unit_class": "duration" if cumulative else "temperature",
+        "mean_type": 0 if cumulative else 1,
+        "has_sum": cumulative,
+    }
+    hours = tuple(
+        builder.HourlyBucket(
+            start + i * HOUR,
+            None
+            if value is None
+            else (
+                {"increment": value}
+                if cumulative
+                else {"mean": value, "min": value, "max": value}
+            ),
+            0 if value is None else 12,
+            12 if value is None else 0,
+            0,
+            0,
+            "missing_slots" if value is None else "ready",
+        )
+        for i, value in enumerate(values)
+    )
+    return builder.HourlySeries(metadata, hours, 12 * len(values))
+
+
+def identity(statistic_id=ID):
+    return {
+        "entry_id": "test-entry",
+        "api_base": "https://api.beestat.io/",
+        "account_anchors": ["anchor-one"],
+        "resources": {
+            statistic_id: {
+                "thermostat_id": 1,
+                "sensor_id": None,
+                "quantity": "fan_runtime_hours",
+            }
+        },
+    }
+
+
+class Store:
     def __init__(self):
-        super().__init__()
+        self.value = None
+        self.calls = 0
+        self.fail = None
+        self.gate = None
+        self.gate_call = None
+        self.gate_entered = asyncio.Event()
         self.objects = {}
         self.fail_object_kind = None
         self.fail_read_kind = None
+
+    async def async_load(self):
+        return deepcopy(self.value)
+
+    async def async_save(self, value):
+        self.calls += 1
+        if self.gate is not None and self.gate_call in (None, self.calls):
+            self.gate_entered.set()
+            await self.gate.wait()
+        if self.calls == self.fail:
+            raise OSError("synthetic disk failure")
+        self.value = deepcopy(value)
 
     async def async_write_object(self, kind, content):
         if kind == self.fail_object_kind:
@@ -71,11 +134,25 @@ class Store(FixtureStore):
         return await asyncio.to_thread(function, *args)
 
 
-class Recorder(FixtureRecorder):
+class Recorder:
     def __init__(self):
-        super().__init__()
+        self.metadata = {}
+        self.rows = {}
+        self.submissions = []
+        self.partial = None
         self.reads = []
         self.on_read = None
+
+    def submit(self, metadata, rows):
+        self.submissions.append(rows)
+        statistic_id = metadata["statistic_id"]
+        self.metadata[statistic_id] = deepcopy(metadata)
+        target = self.rows.setdefault(statistic_id, {})
+        for index, row in enumerate(rows):
+            if index == self.partial:
+                self.partial = None
+                raise RuntimeError("synthetic partial queue effect")
+            target[row.start] = row
 
     async def async_snapshot_range(self, statistic_id, start, end):
         self.reads.append((statistic_id, start, end))
