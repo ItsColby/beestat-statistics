@@ -317,10 +317,6 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertEqual(forecast.runtime_due_date, date(2026, 7, 10))
         self.assertEqual(forecast.runtime_coverage, "complete")
         self.assertTrue(forecast.runtime_is_lower_bound)
-        self.assertEqual(
-            forecast.runtime_forecast_basis, "observed_lower_bound_projection"
-        )
-        self.assertTrue(forecast.remaining_runtime_hours_is_upper_bound)
         self.assertFalse(forecast.runtime_threshold_reached)
         self.assertEqual(forecast.recent_runtime_complete_days, 29)
         before = self.filter_forecast.filter_forecast_revision(forecast)
@@ -367,7 +363,7 @@ class SensorHelpersTest(unittest.TestCase):
             thermostat, summary, today=date(2026, 7, 6)
         )
         self.assertEqual(before.remaining_runtime_hours, 0.1)
-        self.assertTrue(before.remaining_runtime_hours_is_upper_bound)
+        self.assertTrue(before.runtime_is_lower_bound)
         summary.filter_runtime_observation = replace(
             summary.filter_runtime_observation, observed_seconds=36
         )
@@ -485,7 +481,6 @@ class SensorHelpersTest(unittest.TestCase):
         )
         self.assertIsNone(forecast.runtime_threshold_reached)
         self.assertIsNone(forecast.due)
-        self.assertTrue(forecast.runtime_due_date_is_projection)
         self.assertEqual(forecast.max_age_due_date, date(2026, 9, 16))
         at_cap = self.filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 9, 16)
@@ -499,7 +494,6 @@ class SensorHelpersTest(unittest.TestCase):
         )
         self.assertTrue(proven.runtime_threshold_reached)
         self.assertTrue(proven.due)
-        self.assertFalse(proven.runtime_due_date_is_projection)
 
     def test_earliest_due_date_bounds_unknown_runtime_by_calendar_and_hours(
         self,

@@ -28,7 +28,7 @@ class ConfigurationResponseTest(unittest.TestCase):
         quality = {
             "boundary_status": "source_gap",
             "runtime_coverage": "partial",
-            "runtime_observed_hours": 12.3,
+            "runtime_unknown_interval_minutes": 12.3,
         }
         response = configuration.configuration_response(
             entry_id="entry",
@@ -41,7 +41,7 @@ class ConfigurationResponseTest(unittest.TestCase):
         )
         effective = response["effective_configuration"]["thermostats"][0]
         self.assertEqual(effective["filter_boundary_status"], "source_gap")
-        self.assertEqual(effective["runtime_observed_hours"], 12.3)
+        self.assertEqual(effective["runtime_unknown_interval_minutes"], 12.3)
         self.assertEqual(response["saved_overrides"]["thermostats"]["items"], [saved])
         self.assertNotIn("runtime_coverage", saved)
         self.assertEqual(quality["runtime_coverage"], "partial")

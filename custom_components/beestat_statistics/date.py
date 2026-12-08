@@ -31,6 +31,7 @@ from .runtime import (
 )
 
 PARALLEL_UPDATES = 0
+_BOUNDARY_PRECISION_MINUTES = 5
 
 
 async def async_setup_entry(
@@ -146,7 +147,7 @@ class BeestatFilterChangedDate(
                 thermostat.filter_change_boundary_source_data_end
             ),
             "boundary_precision_minutes": (
-                forecast.runtime_boundary_precision_minutes
+                _BOUNDARY_PRECISION_MINUTES
                 if thermostat.filter_changed_at is not None
                 else None
             ),

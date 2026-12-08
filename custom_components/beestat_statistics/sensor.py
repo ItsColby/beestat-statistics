@@ -771,7 +771,7 @@ def _thermostat_sensor_descriptions(
                 field="remaining_runtime_hours",
             ),
             extra_attributes_fn=partial(
-                _filter_forecast_attributes,
+                _filter_quality_attributes,
                 thermostat_id=thermostat_id,
             ),
         ),
@@ -792,7 +792,7 @@ def _thermostat_sensor_descriptions(
                 field="runtime_due_date",
             ),
             extra_attributes_fn=partial(
-                _filter_forecast_attributes,
+                _filter_quality_attributes,
                 thermostat_id=thermostat_id,
             ),
         ),
@@ -813,7 +813,7 @@ def _thermostat_sensor_descriptions(
                 field="max_age_due_date",
             ),
             extra_attributes_fn=partial(
-                _filter_forecast_attributes,
+                _filter_quality_attributes,
                 thermostat_id=thermostat_id,
             ),
         ),
@@ -853,7 +853,7 @@ def _thermostat_sensor_descriptions(
                 field="days_remaining",
             ),
             extra_attributes_fn=partial(
-                _filter_forecast_attributes,
+                _filter_quality_attributes,
                 thermostat_id=thermostat_id,
             ),
         ),
@@ -1096,25 +1096,6 @@ def _filter_forecast_available(
     field: str,
 ) -> bool:
     return _filter_forecast_value(coordinator, thermostat_id, field) is not None
-
-
-def _filter_forecast_attributes(
-    coordinator: BeestatRuntimeDataCoordinator,
-    thermostat_id: int,
-) -> dict[str, Any] | None:
-    forecast = _filter_forecast(coordinator, thermostat_id)
-    if forecast is None:
-        return None
-    return {
-        **filter_forecast_quality_attributes(forecast),
-        "changed_source": forecast.changed_source,
-        "lifetime_runtime_hours": forecast.lifetime_runtime_hours,
-        "max_age_days": forecast.max_age_days,
-        "notice_days": forecast.notice_days,
-        "remaining_runtime_hours": forecast.remaining_runtime_hours,
-        "runtime_due_date": isoformat_or_none(forecast.runtime_due_date),
-        "due_date": isoformat_or_none(forecast.due_date),
-    }
 
 
 def _filter_forecast_snapshot_attributes(
