@@ -19,12 +19,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .api import BeestatAuthError, BeestatClient, exception_fingerprint
-from .const import (
-    CONF_API_BASE,
-    CONFIG_ENTRY_MINOR_VERSION,
-    CONFIG_ENTRY_VERSION,
-    DOMAIN,
-)
+from .const import CONF_API_BASE, DOMAIN
 from .coordinator import BeestatRuntimeDataCoordinator
 from .entity import (
     async_register_service_device,
@@ -229,25 +224,21 @@ def _validated_entry_api_base(
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reject config entries older than the supported storage version."""
+    """Reject entries outside the supported schema; Core skips this at the current one."""
 
-    if (
-        entry.version != CONFIG_ENTRY_VERSION
-        or entry.minor_version < CONFIG_ENTRY_MINOR_VERSION
-    ):
-        _LOGGER.error(
-            "Cannot migrate Beestat Statistics config entry from version %s.%s; "
-            "install an earlier release to migrate it first",
-            entry.version,
-            entry.minor_version,
-        )
-        raise ConfigEntryError(
-            translation_domain=DOMAIN,
-            translation_key="unsupported_entry_version",
-            translation_placeholders={
-                "version": f"{entry.version}.{entry.minor_version}",
-            },
-        )
+    _LOGGER.error(
+        "Cannot migrate Beestat Statistics config entry from version %s.%s; "
+        "install an earlier release to migrate it first",
+        entry.version,
+        entry.minor_version,
+    )
+    raise ConfigEntryError(
+        translation_domain=DOMAIN,
+        translation_key="unsupported_entry_version",
+        translation_placeholders={
+            "version": f"{entry.version}.{entry.minor_version}",
+        },
+    )
 
 
 async def async_unload_entry(
