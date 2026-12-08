@@ -721,30 +721,42 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertEqual(
             -0.5,
             self.sensor._thermostat_setting_value(
-                coordinator, 1, "tempCorrection", "temperature"
+                coordinator,
+                1,
+                "tempCorrection",
+                self.thermostat_settings.temperature_fahrenheit,
             ),
         )
         self.assertEqual(
             70,
             self.sensor._thermostat_setting_value(
-                coordinator, 1, "humidityHighAlert", "nonnegative_integer"
+                coordinator,
+                1,
+                "humidityHighAlert",
+                self.thermostat_settings.nonnegative_integer_setting,
             ),
         )
         self.assertIsNone(
             self.sensor._thermostat_setting_value(
-                coordinator, 1, "humidityLowAlert", "nonnegative_integer"
+                coordinator,
+                1,
+                "humidityLowAlert",
+                self.thermostat_settings.nonnegative_integer_setting,
             )
         )
         self.assertEqual(
             date(2026, 6, 18),
             self.sensor._thermostat_setting_value(
-                coordinator, 1, "lastServiceDate", "date"
+                coordinator, 1, "lastServiceDate", self.thermostat_settings.date_setting
             ),
         )
         self.assertEqual(
             55,
             self.sensor._thermostat_setting_value(
-                coordinator, 1, "playbackVolume", "audio_integer"
+                coordinator,
+                1,
+                "playbackVolume",
+                self.thermostat_settings.audio_integer_setting,
             ),
         )
 

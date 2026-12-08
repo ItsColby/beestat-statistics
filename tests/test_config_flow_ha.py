@@ -1868,6 +1868,10 @@ async def test_repair_filter_change_boundary_service_uses_verified_timestamp(
         "dismiss_alerts": False,
         "source": "repair",
         "expected_boundary": (None, repair_at.date(), None),
+        "accepted_interval": (
+            datetime(2026, 7, 6, 18, tzinfo=UTC) - timedelta(days=31),
+            datetime(2026, 7, 6, 18, tzinfo=UTC),
+        ),
     }
 
 

@@ -21,6 +21,7 @@ from .entity import (
     thermostat_device_info,
 )
 from .entry_options import async_mark_filter_changed
+from .filter_forecast import configured_thermostat
 from .runtime import (
     BeestatStatisticsConfigEntry,
     BeestatStatisticsRuntime,
@@ -162,7 +163,7 @@ class BeestatFilterChangedButton(
         """Return whether the thermostat is currently configured."""
 
         data = self.coordinator.data
-        return data is not None and any(
-            thermostat.thermostat_id == self._thermostat_id
-            for thermostat in data.config.thermostats
+        return (
+            data is not None
+            and configured_thermostat(data.config, self._thermostat_id) is not None
         )

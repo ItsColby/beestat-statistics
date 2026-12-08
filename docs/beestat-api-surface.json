@@ -53,18 +53,6 @@
     "branch": "master",
     "repo": "beestat/app"
   },
-  "watch_paths": [
-    "api/cora/api.php",
-    "api/cora/crud.php",
-    "api/ecobee_thermostat.php",
-    "api/index.php",
-    "api/runtime.php",
-    "api/runtime_sensor.php",
-    "api/runtime_thermostat.php",
-    "api/runtime_thermostat_summary.php",
-    "api/sensor.php",
-    "api/thermostat.php"
-  ],
   "watched_files": {
     "api/cora/api.php": {
       "blob_sha": "d53eb4186ac57c90028cf21df9cf00d879728cb2",

@@ -180,7 +180,7 @@ class ApiSurfaceCheckerTest(unittest.TestCase):
     def test_snapshot_inventory_and_schema_fail_closed(self) -> None:
         baseline = json.loads(self.checker.DEFAULT_SNAPSHOT.read_text(encoding="utf-8"))
         self.checker.validate_surface(baseline)
-        self.assertEqual(list(self.checker.WATCH_PATHS), baseline["watch_paths"])
+        self.assertEqual(set(self.checker.WATCH_PATHS), set(baseline["watched_files"]))
         self.assertEqual(
             list(self.checker.INTEGRATION_DECISIONS), baseline["integration_decisions"]
         )
@@ -188,7 +188,6 @@ class ApiSurfaceCheckerTest(unittest.TestCase):
             [],
             {},
             {**baseline, "watched_files": {}},
-            {**baseline, "watch_paths": []},
         ]
         for snapshot in invalid:
             with self.subTest(snapshot=snapshot), self.assertRaises(ValueError):

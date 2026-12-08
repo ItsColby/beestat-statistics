@@ -14,13 +14,14 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import datetime
 from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
 from itertools import pairwise
 from typing import Any, Protocol
 
 from .config_rows import as_bool, isoformat_or_none
+from .filter_runtime import parse_source_datetime
 from .hourly_history_contract import (
     CONTRACT_VERSION,
     DELTA_FORMAT,
@@ -271,16 +272,9 @@ def _rows(value: Any) -> list[dict[str, Any]]:
 
 
 def _row_stamp(row: Mapping[str, Any]) -> datetime | None:
-    value = row.get("timestamp")
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-        # The existing Beestat point contract defines offsetless source stamps
-        # as UTC; manifest/envelope timestamps must remain explicitly zoned.
-        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else utc(parsed)
-    except ValueError, OverflowError:
-        return None
+    # The existing Beestat point contract defines offsetless source stamps
+    # as UTC; manifest/envelope timestamps must remain explicitly zoned.
+    return parse_source_datetime(row.get("timestamp"))
 
 
 def _delta_envelope(

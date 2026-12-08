@@ -33,7 +33,7 @@ from .entity import (
     service_device_info,
     thermostat_device_info,
 )
-from .filter_forecast import FilterForecast, build_filter_forecast
+from .filter_forecast import FilterForecast, configured_thermostat, forecast_for
 from .runtime import BeestatStatisticsConfigEntry
 from .thermostat_settings import audio_boolean_setting, boolean_setting
 
@@ -46,32 +46,20 @@ if TYPE_CHECKING:
 
 PARALLEL_UPDATES = 0
 
-_THERMOSTAT_SETTING_BINARY_SENSORS: tuple[tuple[str, str, bool], ...] = (
-    ("auto_away_enabled", "autoAway", False),
-    ("follow_me_enabled", "followMeComfort", False),
-    (
-        "smart_circulation_enabled",
-        "smartCirculation",
-        False,
-    ),
-    ("preheating_enabled", "disablePreHeating", True),
-    ("precooling_enabled", "disablePreCooling", True),
-    (
-        "hot_temperature_alert_enabled",
-        "hotTempAlertEnabled",
-        False,
-    ),
-    (
-        "cold_temperature_alert_enabled",
-        "coldTempAlertEnabled",
-        False,
-    ),
-    (
-        "wifi_offline_alert_enabled",
-        "wifiOfflineAlert",
-        False,
-    ),
-    ("service_reminder_enabled", "serviceRemindMe", False),
+_THERMOSTAT_SETTING_BINARY_SENSORS: tuple[
+    tuple[str, str, bool, Callable[[ThermostatSettingsSnapshot, str], bool | None]],
+    ...,
+] = (
+    ("auto_away_enabled", "autoAway", False, boolean_setting),
+    ("follow_me_enabled", "followMeComfort", False, boolean_setting),
+    ("smart_circulation_enabled", "smartCirculation", False, boolean_setting),
+    ("preheating_enabled", "disablePreHeating", True, boolean_setting),
+    ("precooling_enabled", "disablePreCooling", True, boolean_setting),
+    ("hot_temperature_alert_enabled", "hotTempAlertEnabled", False, boolean_setting),
+    ("cold_temperature_alert_enabled", "coldTempAlertEnabled", False, boolean_setting),
+    ("wifi_offline_alert_enabled", "wifiOfflineAlert", False, boolean_setting),
+    ("service_reminder_enabled", "serviceRemindMe", False, boolean_setting),
+    ("microphone_enabled", "microphoneEnabled", False, audio_boolean_setting),
 )
 
 
@@ -99,31 +87,17 @@ def _build_entities(
         BeestatSensorInUseBinarySensor(coordinator, sensor)
         for sensor in data.config.sensors
     )
-    entities.extend(
-        BeestatThermostatAlertProblemBinarySensor(
-            coordinator,
-            thermostat,
-        )
-        for thermostat in data.config.thermostats
+    thermostat_sensors: tuple[type[_ThermostatBinarySensor], ...] = (
+        BeestatThermostatAlertProblemBinarySensor,
+        BeestatEquipmentAlertProblemBinarySensor,
+        BeestatFilterDueProblemBinarySensor,
+        BeestatFilterDueSoonProblemBinarySensor,
+        BeestatRuntimeStaleProblemBinarySensor,
+        BeestatCloudDataStaleProblemBinarySensor,
     )
     entities.extend(
-        BeestatEquipmentAlertProblemBinarySensor(coordinator, thermostat)
-        for thermostat in data.config.thermostats
-    )
-    entities.extend(
-        BeestatFilterDueProblemBinarySensor(coordinator, thermostat)
-        for thermostat in data.config.thermostats
-    )
-    entities.extend(
-        BeestatFilterDueSoonProblemBinarySensor(coordinator, thermostat)
-        for thermostat in data.config.thermostats
-    )
-    entities.extend(
-        BeestatRuntimeStaleProblemBinarySensor(coordinator, thermostat)
-        for thermostat in data.config.thermostats
-    )
-    entities.extend(
-        BeestatCloudDataStaleProblemBinarySensor(coordinator, thermostat)
+        sensor_class(coordinator, thermostat)
+        for sensor_class in thermostat_sensors
         for thermostat in data.config.thermostats
     )
     entities.extend(
@@ -133,21 +107,10 @@ def _build_entities(
             translation_key=key,
             setting_key=setting_key,
             inverted=inverted,
-            read_setting=boolean_setting,
+            read_setting=read_setting,
         )
         for thermostat in data.config.thermostats
-        for key, setting_key, inverted in _THERMOSTAT_SETTING_BINARY_SENSORS
-    )
-    entities.extend(
-        BeestatThermostatSettingBinarySensor(
-            coordinator,
-            thermostat,
-            translation_key="microphone_enabled",
-            setting_key="microphoneEnabled",
-            inverted=False,
-            read_setting=audio_boolean_setting,
-        )
-        for thermostat in data.config.thermostats
+        for key, setting_key, inverted, read_setting in _THERMOSTAT_SETTING_BINARY_SENSORS
     )
     return entities
 
@@ -558,22 +521,10 @@ class BeestatFilterDueProblemBinarySensor(_ThermostatBinarySensor):
         data: BeestatRuntimeData | None = self.coordinator.data
         if data is None:
             return None
-        thermostat = next(
-            (
-                current
-                for current in data.config.thermostats
-                if current.thermostat_id == self._thermostat.thermostat_id
-            ),
-            None,
-        )
+        thermostat = configured_thermostat(data.config, self._thermostat.thermostat_id)
         if thermostat is None:
             return None
-        today = data.projected_at.astimezone(self.coordinator.local_tz).date()
-        return build_filter_forecast(
-            thermostat,
-            data.thermostats.get(self._thermostat.thermostat_id),
-            today=today,
-        )
+        return forecast_for(data, thermostat, self.coordinator.local_tz)
 
 
 class BeestatFilterDueSoonProblemBinarySensor(BeestatFilterDueProblemBinarySensor):

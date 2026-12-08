@@ -14,7 +14,12 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -38,17 +43,20 @@ from .entity import (
 from .filter_forecast import (
     FILTER_FORECAST_QUALITY_FIELDS,
     FilterForecast,
-    build_filter_forecast,
+    configured_thermostat,
     filter_forecast_quality_attributes,
     filter_forecast_revision,
+    forecast_for,
 )
 from .profile import schedule_profile_payload
 from .runtime import BeestatStatisticsConfigEntry
 from .thermostat_settings import (
+    ThermostatSettingsSnapshot,
     absolute_temperature_fahrenheit,
     audio_integer_setting,
     date_setting,
     integer_setting,
+    nonnegative_integer_setting,
     temperature_fahrenheit,
     text_setting,
 )
@@ -82,7 +90,7 @@ class ThermostatSettingSensorSpec:
 
     key: str
     setting_key: str
-    value_type: str
+    read: Callable[[ThermostatSettingsSnapshot, str], SensorValue]
     device_class: SensorDeviceClass | None = None
     unit: str | None = None
 
@@ -91,117 +99,117 @@ THERMOSTAT_SETTING_SENSOR_SPECS = (
     ThermostatSettingSensorSpec(
         "compressor_minimum_off_time",
         "compressorProtectionMinTime",
-        "integer",
+        integer_setting,
         SensorDeviceClass.DURATION,
-        "s",
+        UnitOfTime.SECONDS,
     ),
     ThermostatSettingSensorSpec(
         "compressor_minimum_outdoor_temperature",
         "compressorProtectionMinTemp",
-        "absolute_temperature",
+        absolute_temperature_fahrenheit,
         SensorDeviceClass.TEMPERATURE,
-        "°F",
+        UnitOfTemperature.FAHRENHEIT,
     ),
     ThermostatSettingSensorSpec(
         "heat_cool_minimum_delta",
         "heatCoolMinDelta",
-        "temperature",
+        temperature_fahrenheit,
         SensorDeviceClass.TEMPERATURE_DELTA,
-        "°F",
+        UnitOfTemperature.FAHRENHEIT,
     ),
     ThermostatSettingSensorSpec(
         "hold_action",
         "holdAction",
-        "text",
+        text_setting,
     ),
     ThermostatSettingSensorSpec(
         "temperature_correction",
         "tempCorrection",
-        "temperature",
+        temperature_fahrenheit,
         SensorDeviceClass.TEMPERATURE_DELTA,
         UnitOfTemperature.FAHRENHEIT,
     ),
     ThermostatSettingSensorSpec(
         "heating_differential",
         "stage1HeatingDifferentialTemp",
-        "temperature",
+        temperature_fahrenheit,
         SensorDeviceClass.TEMPERATURE_DELTA,
         UnitOfTemperature.FAHRENHEIT,
     ),
     ThermostatSettingSensorSpec(
         "cooling_differential",
         "stage1CoolingDifferentialTemp",
-        "temperature",
+        temperature_fahrenheit,
         SensorDeviceClass.TEMPERATURE_DELTA,
         UnitOfTemperature.FAHRENHEIT,
     ),
     ThermostatSettingSensorSpec(
         "heating_dissipation_time",
         "stage1HeatingDissipationTime",
-        "integer",
+        integer_setting,
         SensorDeviceClass.DURATION,
-        "s",
+        UnitOfTime.SECONDS,
     ),
     ThermostatSettingSensorSpec(
         "cooling_dissipation_time",
         "stage1CoolingDissipationTime",
-        "integer",
+        integer_setting,
         SensorDeviceClass.DURATION,
-        "s",
+        UnitOfTime.SECONDS,
     ),
     ThermostatSettingSensorSpec(
         "hot_temperature_alert",
         "hotTempAlert",
-        "absolute_temperature",
+        absolute_temperature_fahrenheit,
         SensorDeviceClass.TEMPERATURE,
         UnitOfTemperature.FAHRENHEIT,
     ),
     ThermostatSettingSensorSpec(
         "cold_temperature_alert",
         "coldTempAlert",
-        "absolute_temperature",
+        absolute_temperature_fahrenheit,
         SensorDeviceClass.TEMPERATURE,
         UnitOfTemperature.FAHRENHEIT,
     ),
     ThermostatSettingSensorSpec(
         "high_humidity_alert",
         "humidityHighAlert",
-        "nonnegative_integer",
+        nonnegative_integer_setting,
         SensorDeviceClass.HUMIDITY,
-        "%",
+        PERCENTAGE,
     ),
     ThermostatSettingSensorSpec(
         "low_humidity_alert",
         "humidityLowAlert",
-        "nonnegative_integer",
+        nonnegative_integer_setting,
         SensorDeviceClass.HUMIDITY,
-        "%",
+        PERCENTAGE,
     ),
     ThermostatSettingSensorSpec(
         "last_service_date",
         "lastServiceDate",
-        "date",
+        date_setting,
         SensorDeviceClass.DATE,
     ),
     ThermostatSettingSensorSpec(
         "service_reminder_date",
         "remindMeDate",
-        "date",
+        date_setting,
         SensorDeviceClass.DATE,
     ),
     ThermostatSettingSensorSpec(
         "service_reminder_interval",
         "monthsBetweenService",
-        "integer",
+        integer_setting,
         None,
         "months",
     ),
     ThermostatSettingSensorSpec(
         "playback_volume",
         "playbackVolume",
-        "audio_integer",
+        audio_integer_setting,
         None,
-        "%",
+        PERCENTAGE,
     ),
 )
 
@@ -873,13 +881,13 @@ def _thermostat_sensor_descriptions(
                 _thermostat_setting_available,
                 thermostat_id=thermostat_id,
                 key=spec.setting_key,
-                value_type=spec.value_type,
+                read=spec.read,
             ),
             value_fn=partial(
                 _thermostat_setting_value,
                 thermostat_id=thermostat_id,
                 key=spec.setting_key,
-                value_type=spec.value_type,
+                read=spec.read,
             ),
         )
         for spec in THERMOSTAT_SETTING_SENSOR_SPECS
@@ -938,23 +946,6 @@ def _thermostat_metadata_value(
     if metadata is None:
         return None
     return cast(SensorValue, getattr(metadata, field))
-
-
-def _thermostat_config(
-    coordinator: BeestatRuntimeDataCoordinator,
-    thermostat_id: int,
-) -> ConfiguredThermostat | None:
-    data: BeestatRuntimeData | None = coordinator.data
-    if data is None:
-        return None
-    return next(
-        (
-            thermostat
-            for thermostat in data.config.thermostats
-            if thermostat.thermostat_id == thermostat_id
-        ),
-        None,
-    )
 
 
 def _room_temperature_spread_value(
@@ -1023,7 +1014,7 @@ def _thermostat_setting_value(
     coordinator: BeestatRuntimeDataCoordinator,
     thermostat_id: int,
     key: str,
-    value_type: str,
+    read: Callable[[ThermostatSettingsSnapshot, str], SensorValue],
 ) -> SensorValue:
     data = coordinator.data
     if (
@@ -1031,39 +1022,16 @@ def _thermostat_setting_value(
         or (snapshot := data.thermostat_settings.get(thermostat_id)) is None
     ):
         return None
-    if value_type == "absolute_temperature":
-        return absolute_temperature_fahrenheit(snapshot, key)
-    if value_type == "temperature":
-        return temperature_fahrenheit(snapshot, key)
-    if value_type == "integer":
-        return integer_setting(snapshot, key)
-    if value_type == "nonnegative_integer":
-        value = integer_setting(snapshot, key)
-        return value if value is not None and value >= 0 else None
-    if value_type == "audio_integer":
-        return audio_integer_setting(snapshot, key)
-    if value_type == "date":
-        return date_setting(snapshot, key)
-    if value_type == "text":
-        return text_setting(snapshot, key)
-    return None
+    return read(snapshot, key)
 
 
 def _thermostat_setting_available(
     coordinator: BeestatRuntimeDataCoordinator,
     thermostat_id: int,
     key: str,
-    value_type: str,
+    read: Callable[[ThermostatSettingsSnapshot, str], SensorValue],
 ) -> bool:
-    return (
-        _thermostat_setting_value(
-            coordinator,
-            thermostat_id,
-            key,
-            value_type,
-        )
-        is not None
-    )
+    return _thermostat_setting_value(coordinator, thermostat_id, key, read) is not None
 
 
 def _filter_forecast(
@@ -1071,15 +1039,12 @@ def _filter_forecast(
     thermostat_id: int,
 ) -> FilterForecast | None:
     data: BeestatRuntimeData | None = coordinator.data
-    thermostat = _thermostat_config(coordinator, thermostat_id)
-    if data is None or thermostat is None:
+    if data is None:
         return None
-    today = data.projected_at.astimezone(coordinator.local_tz).date()
-    return build_filter_forecast(
-        thermostat,
-        data.thermostats.get(thermostat_id),
-        today=today,
-    )
+    thermostat = configured_thermostat(data.config, thermostat_id)
+    if thermostat is None:
+        return None
+    return forecast_for(data, thermostat, coordinator.local_tz)
 
 
 def _filter_forecast_value(

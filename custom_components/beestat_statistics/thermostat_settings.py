@@ -292,6 +292,15 @@ def integer_setting(snapshot: ThermostatSettingsSnapshot, key: str) -> int | Non
     return exact_int_or_none(snapshot.setting(key))
 
 
+def nonnegative_integer_setting(
+    snapshot: ThermostatSettingsSnapshot, key: str
+) -> int | None:
+    """Return one integer setting, treating a negative (disabled) value as absent."""
+
+    value = integer_setting(snapshot, key)
+    return value if value is not None and value >= 0 else None
+
+
 def boolean_setting(snapshot: ThermostatSettingsSnapshot, key: str) -> bool | None:
     """Return one exact boolean setting."""
 

@@ -6,6 +6,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import probatio
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -53,7 +54,11 @@ from .entry_options import (
     resolve_filter_change_timestamp,
     saved_filter_boundary,
 )
-from .filter_forecast import build_filter_forecast, filter_forecast_quality_attributes
+from .filter_forecast import (
+    configured_thermostat,
+    filter_forecast_quality_attributes,
+    forecast_for,
+)
 from .hourly_history_contract import (
     MAX_QUANTITIES,
     ROUTINE_QUANTITIES_EXCEEDED,
@@ -310,13 +315,7 @@ async def _async_handle_get_configuration(
         thermostat_settings=data.thermostat_settings,
         runtime_quality={
             thermostat.thermostat_id: filter_forecast_quality_attributes(
-                build_filter_forecast(
-                    thermostat,
-                    data.thermostats.get(thermostat.thermostat_id),
-                    today=data.projected_at.astimezone(
-                        runtime.coordinator.local_tz
-                    ).date(),
-                )
+                forecast_for(data, thermostat, runtime.coordinator.local_tz)
             )
             for thermostat in data.config.thermostats
         },
@@ -476,6 +475,18 @@ async def _async_mark_filter_changed_or_raise(
         ) from None
 
 
+def _resolve_changed_at(value: datetime, local_tz: ZoneInfo) -> datetime:
+    """Resolve a service timestamp, mapping unrepresentable local times."""
+
+    try:
+        return resolve_filter_change_timestamp(value, local_tz)
+    except ValueError, OverflowError:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="filter_change_boundary_local_time_invalid",
+        ) from None
+
+
 async def _async_handle_repair_filter_change_boundary(
     hass: HomeAssistant, call: ServiceCall
 ) -> None:
@@ -485,23 +496,8 @@ async def _async_handle_repair_filter_change_boundary(
     coordinator = _loaded_filter_coordinator(
         hass, call.data[ATTR_CONFIG_ENTRY_ID], thermostat_id
     )
-    changed_at = call.data[ATTR_CHANGED_AT]
-    try:
-        changed_at = resolve_filter_change_timestamp(
-            changed_at,
-            coordinator.local_tz,
-        )
-    except ValueError, OverflowError:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="filter_change_boundary_local_time_invalid",
-        ) from None
+    changed_at = _resolve_changed_at(call.data[ATTR_CHANGED_AT], coordinator.local_tz)
     now = datetime.now(UTC)
-    if changed_at > now or changed_at < now - timedelta(days=31):
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="filter_change_boundary_out_of_range",
-        )
     prior_boundary = saved_filter_boundary(coordinator, thermostat_id)
     saved_date = prior_boundary[1]
     repair_date = changed_at.astimezone(coordinator.local_tz).date()
@@ -517,6 +513,7 @@ async def _async_handle_repair_filter_change_boundary(
         dismiss_alerts=False,
         source="repair",
         expected_boundary=prior_boundary,
+        accepted_interval=(now - timedelta(days=31), now),
     )
 
 
@@ -528,20 +525,10 @@ async def _async_handle_record_filter_change(
     coordinator = _loaded_filter_coordinator(
         hass, call.data[ATTR_CONFIG_ENTRY_ID], call.data[CONF_THERMOSTAT_ID]
     )
-    try:
-        changed_at = resolve_filter_change_timestamp(
-            call.data[ATTR_CHANGED_AT], coordinator.local_tz
-        )
-        expected_at = call.data[ATTR_EXPECTED_CHANGED_AT]
-        if expected_at is not None:
-            expected_at = resolve_filter_change_timestamp(
-                expected_at, coordinator.local_tz
-            )
-    except ValueError, OverflowError:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="filter_change_boundary_local_time_invalid",
-        ) from None
+    changed_at = _resolve_changed_at(call.data[ATTR_CHANGED_AT], coordinator.local_tz)
+    expected_at = call.data[ATTR_EXPECTED_CHANGED_AT]
+    if expected_at is not None:
+        expected_at = _resolve_changed_at(expected_at, coordinator.local_tz)
     now = datetime.now(UTC)
     return await _async_mark_filter_changed_or_raise(
         coordinator,
@@ -562,10 +549,7 @@ def _loaded_filter_coordinator(
     hass: HomeAssistant, entry_id: str, thermostat_id: int
 ) -> BeestatRuntimeDataCoordinator:
     _entry, runtime = _loaded_entry(hass, entry_id, require_data=True)
-    if not any(
-        item.thermostat_id == thermostat_id
-        for item in runtime.coordinator.data.config.thermostats
-    ):
+    if configured_thermostat(runtime.coordinator.data.config, thermostat_id) is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="unknown_thermostat_id",

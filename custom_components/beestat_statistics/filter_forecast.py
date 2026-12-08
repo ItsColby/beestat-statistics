@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from hashlib import sha256
 from math import ceil
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .config_model import ConfiguredThermostat
-    from .coordinator import ThermostatRuntimeSummary
+    from .config_model import BeestatConfig, ConfiguredThermostat
+    from .coordinator import BeestatRuntimeData, ThermostatRuntimeSummary
 
 FILTER_FORECAST_QUALITY_FIELDS = frozenset(
     {
@@ -64,6 +64,29 @@ class FilterForecast:
     earliest_due_date: date | None = None
     # Revision input; the published uncertainty also includes the unreported tail.
     runtime_source_unknown_interval_minutes: float | None = None
+
+
+def configured_thermostat(
+    config: BeestatConfig, thermostat_id: int
+) -> ConfiguredThermostat | None:
+    """Return the configured thermostat with this id, if any."""
+
+    return next(
+        (item for item in config.thermostats if item.thermostat_id == thermostat_id),
+        None,
+    )
+
+
+def forecast_for(
+    data: BeestatRuntimeData, thermostat: ConfiguredThermostat, local_tz: tzinfo
+) -> FilterForecast:
+    """Return today's forecast for a configured thermostat from runtime data."""
+
+    return build_filter_forecast(
+        thermostat,
+        data.thermostats.get(thermostat.thermostat_id),
+        today=data.projected_at.astimezone(local_tz).date(),
+    )
 
 
 def build_filter_forecast(
