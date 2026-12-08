@@ -594,17 +594,8 @@ def _day(
     ):
         return _legacy_day(bucket, descriptor, first, end, legacy, fallback)
     if legacy is not None:
-        bucket["legacy_reason"] = _legacy_reason(query, legacy)
+        bucket["legacy_reason"] = "legacy_day_not_eligible"
     return bucket
-
-
-def _legacy_reason(query: _Query, legacy: Mapping[str, Any]) -> str:
-    if (
-        legacy.get("timezone") != query.timezone
-        or legacy.get("calendar_verified") is not True
-    ):
-        return "legacy_calendar_mismatch"
-    return "legacy_day_not_eligible"
 
 
 def _point_day(

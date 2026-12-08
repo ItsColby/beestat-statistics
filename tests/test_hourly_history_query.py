@@ -373,14 +373,6 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self.assertEqual(result["series"][0]["summary"]["complete_total"], 2.5)
         self.assertNotIn("timezone_revision", result)
 
-    def test_legacy_evidence_for_another_zone_does_not_qualify(self):
-        self.point()
-        self.legacy(timezone="America/Chicago")
-        result = self.result(self.request(end=START + 24 * HOUR, period="day"))
-        bucket = result["series"][0]["buckets"][0]
-        self.assertNotEqual(bucket["source_basis"], "legacy_daily")
-        self.assertEqual(bucket["legacy_reason"], "legacy_calendar_mismatch")
-
     def test_unproven_legacy_day_does_not_fill_gaps(self):
         modifications = (
             {"predecessor_valid": False},
@@ -400,13 +392,7 @@ class HourlyHistoryQueryTest(unittest.TestCase):
                 bucket = self.bucket(self.request(end=START + 24 * HOUR, period="day"))
                 self.assertIsNone(bucket["value"])
                 self.assertEqual(bucket["eligible_intervals"], [])
-                calendar_changed = changes.keys() & {"calendar_verified", "timezone"}
-                self.assertEqual(
-                    bucket["legacy_reason"],
-                    "legacy_calendar_mismatch"
-                    if calendar_changed
-                    else "legacy_day_not_eligible",
-                )
+                self.assertEqual(bucket["legacy_reason"], "legacy_day_not_eligible")
 
     def test_missing_legacy_adoption_evidence_is_not_treated_as_false(self):
         evidence = self.legacy()

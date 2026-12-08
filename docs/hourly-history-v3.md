@@ -174,8 +174,7 @@ the verified point hours even on a partial day. A qualified legacy day's
 `eligible_intervals` lists its actual UTC hours under the legacy method basis
 for daily comparisons, without reconstructing hourly values. `verified_hours`
 and slot counts always describe point proof. Rejected available
-legacy evidence adds `legacy_reason: legacy_calendar_mismatch` or
-`legacy_day_not_eligible`.
+legacy evidence adds `legacy_reason: legacy_day_not_eligible`.
 
 For amount days, `value` and `observed_amount` are the point sum when points are
 chosen, or the single legacy daily amount when fallback is chosen.
