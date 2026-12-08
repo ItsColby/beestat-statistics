@@ -27,8 +27,7 @@ from .const import (
     SUMMARY_MEAN_STATISTICS,
     SUMMARY_SUM_STATISTICS,
     THERMOSTAT_POINT_STATISTICS,
-    SummaryMeanStatistic,
-    ThermostatPointStatistic,
+    StatisticSpec,
 )
 from .filter_runtime import parse_source_datetime
 from .temperature import absolute_temperature_value
@@ -299,7 +298,7 @@ def _thermostat_quantities(slug: str, name: str) -> tuple[_Quantity, ...]:
         )
         for spec in SUMMARY_SUM_STATISTICS
     )
-    measurement_specs: tuple[SummaryMeanStatistic | ThermostatPointStatistic, ...] = (
+    measurement_specs: tuple[StatisticSpec, ...] = (
         *SUMMARY_MEAN_STATISTICS,
         *THERMOSTAT_POINT_STATISTICS,
     )
