@@ -655,7 +655,6 @@ class BeestatStatisticsImporter:
         assert prepared is not None
 
         imported_rows = 0
-        latest_start_by_id: dict[str, str | None] = {}
         for item in prepared.series:
             async_add_external_statistics(
                 self._hass,
@@ -663,7 +662,6 @@ class BeestatStatisticsImporter:
                 cast(Iterable[StatisticData], item.statistics),
             )
             imported_rows += len(item.statistics)
-            latest_start_by_id[item.statistic_id] = isoformat_or_none(item.latest_start)
 
         return ImportResult(
             imported_series=len(prepared.series),
@@ -677,7 +675,6 @@ class BeestatStatisticsImporter:
                 prepared.skipped_windows.runtime_sensor_count
             ),
             skipped_window_examples=prepared.skipped_windows.examples,
-            latest_start_by_statistic_id=latest_start_by_id,
             summary_mode=prepared.summary_plan.mode,
             summary_window_start=isoformat_or_none(prepared.summary_plan.window_start),
             summary_window_end=isoformat_or_none(prepared.summary_plan.window_end),

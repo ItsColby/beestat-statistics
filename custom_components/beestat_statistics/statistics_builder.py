@@ -6,7 +6,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from math import fsum, isfinite
-from typing import Any, cast
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from .config_model import BeestatConfig
@@ -45,14 +45,6 @@ class StatisticsSeries:
         """Return the external statistic ID."""
 
         return str(self.metadata["statistic_id"])
-
-    @property
-    def latest_start(self) -> datetime | None:
-        """Return the latest imported start timestamp."""
-
-        if not self.statistics:
-            return None
-        return cast(datetime, self.statistics[-1]["start"])
 
 
 @dataclass(frozen=True, slots=True)
