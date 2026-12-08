@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date
 from math import isfinite
 from typing import Any
@@ -13,15 +13,8 @@ from .const import CONF_ID
 def positive_resource_id(value: Any) -> int | None:
     """Normalize an exact positive source identity without numeric truncation."""
 
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        return None
-    if isinstance(value, float) and not value.is_integer():
-        return None
-    try:
-        parsed = int(value)
-    except OverflowError, ValueError:
-        return None
-    return parsed if parsed > 0 else None
+    parsed = exact_int_or_none(value)
+    return parsed if parsed is not None and parsed > 0 else None
 
 
 def row_resource_id(row: Mapping[str, Any], *fields: str) -> int | None:
@@ -31,6 +24,18 @@ def row_resource_id(row: Mapping[str, Any], *fields: str) -> int | None:
         if (value := positive_resource_id(row.get(field))) is not None:
             return value
     return None
+
+
+def rows_by_thermostat_id(
+    rows: Iterable[dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    """Index rows by their thermostat identity (`thermostat_id`, else `id`)."""
+
+    return {
+        thermostat_id: row
+        for row in rows
+        if (thermostat_id := row_resource_id(row, "thermostat_id", "id")) is not None
+    }
 
 
 def override_id(item: Mapping[str, Any]) -> int | None:
@@ -135,6 +140,13 @@ def finite_float_or_none(value: Any) -> float | None:
     except OverflowError, TypeError, ValueError:
         return None
     return parsed if isfinite(parsed) else None
+
+
+def finite_nonnegative(value: Any, maximum: float | None = None) -> float | None:
+    result = finite_float_or_none(value)
+    if result is None or result < 0 or (maximum is not None and result > maximum):
+        return None
+    return result
 
 
 def exact_int_or_none(value: Any) -> int | None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from math import fsum, isfinite
 from typing import Any
 
@@ -27,10 +27,10 @@ from .const import (
     SUMMARY_MEAN_STATISTICS,
     SUMMARY_SUM_STATISTICS,
     THERMOSTAT_POINT_STATISTICS,
-    SummaryMeanStatistic,
-    ThermostatPointStatistic,
+    StatisticSpec,
 )
 from .filter_runtime import parse_source_datetime
+from .hourly_history_contract import bounds, utc
 from .temperature import absolute_temperature_value
 
 _HOUR = timedelta(hours=1)
@@ -112,8 +112,6 @@ def build_hourly_statistics(
     evaluated_at: datetime,
     source_end_by_thermostat: Mapping[int, datetime],
     existing_statistic_ids: Collection[str] = (),
-    start_by_statistic_id: Mapping[str, datetime] | None = None,
-    measurement_end: datetime | None = None,
 ) -> tuple[HourlySeries, ...]:
     """Plan complete closed UTC hours, bounded to at most 366 elapsed days.
 
@@ -121,51 +119,27 @@ def build_hourly_statistics(
     The source horizon is the last observed interval *start*, not acquisition
     time. A missing horizon blocks eligibility. Misrouted resource identities block the
     affected series instead of being silently assigned to the mapping key.
-    Per-series bounds restrict quality evidence as well as hourly values;
-    measurement_end does not shorten cumulative source windows.
     """
-    start, end, evaluated_at = _bounds(start, end, evaluated_at)
-    starts = {
-        statistic_id: _window_bound(value, start, end)
-        for statistic_id, value in (start_by_statistic_id or {}).items()
-    }
-    measurement_stop = (
-        end if measurement_end is None else _window_bound(measurement_end, start, end)
-    )
-    point_cache: dict[tuple[str, int, datetime, datetime], _Points] = {}
-
-    def quantity_points(
-        quantity: _Quantity,
-        rows: list[dict[str, Any]],
-        id_field: str,
-        resource_id: int,
-    ) -> tuple[_Points, datetime, datetime]:
-        quantity_end = end if quantity.cumulative else measurement_stop
-        quantity_start = min(starts.get(quantity.statistic_id, start), quantity_end)
-        key = (id_field, resource_id, quantity_start, quantity_end)
-        if key not in point_cache:
-            point_cache[key] = _points(
-                rows, id_field, resource_id, quantity_start, quantity_end
-            )
-        return point_cache[key], quantity_start, quantity_end
-
+    start, end = bounds(start, end)
+    evaluated_at = utc(evaluated_at)
     series: list[HourlySeries] = []
     for thermostat in config.thermostats:
         horizon = source_end_by_thermostat.get(thermostat.thermostat_id)
         for quantity in _thermostat_quantities(thermostat.slug, thermostat.name):
-            points, quantity_start, quantity_end = quantity_points(
-                quantity,
+            points = _points(
                 thermostat_rows_by_id.get(thermostat.thermostat_id, []),
                 "thermostat_id",
                 thermostat.thermostat_id,
+                start,
+                end,
             )
             if _retain_quantity(quantity, points, existing_statistic_ids):
                 series.append(
                     _series(
                         quantity,
                         points,
-                        quantity_start,
-                        quantity_end,
+                        start,
+                        end,
                         evaluated_at,
                         horizon,
                     )
@@ -188,53 +162,24 @@ def build_hourly_statistics(
             (spec.field,),
             "occupancy" if spec.field == "occupancy" else "measurement",
         )
-        points, quantity_start, quantity_end = quantity_points(
-            quantity,
+        points = _points(
             sensor_rows_by_id.get(spec.sensor_id, []),
             "sensor_id",
             spec.sensor_id,
+            start,
+            end,
         )
         series.append(
             _series(
                 quantity,
                 points,
-                quantity_start,
-                quantity_end,
+                start,
+                end,
                 evaluated_at,
                 horizon,
             )
         )
     return tuple(series)
-
-
-def _window_bound(value: datetime, start: datetime, end: datetime) -> datetime:
-    value = _aware_utc(value)
-    if value.minute or value.second or value.microsecond or not start <= value <= end:
-        raise ValueError("Series bounds must be exact UTC hours within acquired bounds")
-    return value
-
-
-def _bounds(
-    start: datetime, end: datetime, evaluated_at: datetime
-) -> tuple[datetime, datetime, datetime]:
-    start, end, evaluated_at = (
-        _aware_utc(value) for value in (start, end, evaluated_at)
-    )
-    if any(value.minute or value.second or value.microsecond for value in (start, end)):
-        raise ValueError("Hourly bounds must be exact UTC hours")
-    if end <= start or end - start > timedelta(days=366):
-        raise ValueError("Hourly bounds must cover more than zero and at most 366 days")
-    return start, end, evaluated_at
-
-
-def _aware_utc(value: datetime) -> datetime:
-    if (
-        not isinstance(value, datetime)
-        or value.tzinfo is None
-        or value.utcoffset() is None
-    ):
-        raise ValueError("An aware datetime is required")
-    return value.astimezone(UTC)
 
 
 def _points(
@@ -299,7 +244,7 @@ def _thermostat_quantities(slug: str, name: str) -> tuple[_Quantity, ...]:
         )
         for spec in SUMMARY_SUM_STATISTICS
     )
-    measurement_specs: tuple[SummaryMeanStatistic | ThermostatPointStatistic, ...] = (
+    measurement_specs: tuple[StatisticSpec, ...] = (
         *SUMMARY_MEAN_STATISTICS,
         *THERMOSTAT_POINT_STATISTICS,
     )
@@ -321,7 +266,6 @@ def _retain_quantity(
 ) -> bool:
     return (
         not quantity.optional_runtime
-        or quantity.statistic_id in existing
         or quantity.statistic_id.removesuffix(HOURLY_V2_SUFFIX) in existing
         or any(
             not as_bool(row.get("deleted"))
@@ -442,7 +386,7 @@ def _series(
             "resource_identity_mismatch",
         )
     if horizon is not None:
-        horizon = _aware_utc(horizon)
+        horizon = utc(horizon)
     hours: list[HourlyBucket] = []
     cursor = start
     while cursor < end:

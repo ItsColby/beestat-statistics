@@ -2,8 +2,7 @@
 
 Recorder identifiers describe storage representation. Consumers select explicit
 physical quantity identities from configuration and never derive an identifier.
-This module defines the current v3 contract (docs/hourly-history-v3.md); the v2
-routes are retired.
+This module defines the current v3 contract (docs/hourly-history-v3.md).
 """
 
 from __future__ import annotations
@@ -18,9 +17,13 @@ from typing import Any, Literal, TypedDict
 CONTRACT_VERSION = 3
 METHOD_VERSION = "five_minute_complete_hour_v3"
 DAILY_POLICY = "complete_points_else_legacy_day"
+NATIVE_VERIFICATION = "bounded_readback"
 MAX_QUANTITIES = 64
 ROUTINE_QUANTITIES_EXCEEDED = "history_routine_quantities_exceeded"
 MAX_DAYS = 366
+DELTA_FORMAT = "integration_delta_v1"
+EVALUATION_VERSION = "beestat_points_delta_v1"
+HOLD_REASONS = frozenset({"source_conflict", "source_timestamp_unplaced"})
 MAX_BUCKETS = 4096
 MAX_BATCH_HOURS = 744
 ROUTINE_LOOKBACK_DAYS = 45
@@ -170,7 +173,7 @@ def capabilities() -> dict[str, Any]:
             "source_chunks": MAX_SOURCE_CHUNKS,
             "source_resources": MAX_SOURCE_RESOURCES,
         },
-        "native_verification": "bounded_readback",
+        "native_verification": NATIVE_VERIFICATION,
         "source_settlement": "not_inferred",
         "pagination": "view_token_and_offset",
         "runtime_amount": "component_hours",

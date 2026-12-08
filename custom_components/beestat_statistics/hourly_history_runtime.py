@@ -18,6 +18,7 @@ from uuid import uuid4
 from .config_rows import row_resource_id
 from .const import MAX_WINDOW_DAYS
 from .hourly_history_contract import (
+    CONTRACT_VERSION,
     MAX_SOURCE_BYTES,
     ROUTINE_LOOKBACK_DAYS,
     utc,
@@ -157,7 +158,7 @@ async def _capture(
                 {
                     "original_bytes": content,
                     "manifest": {
-                        "contract_version": 3,
+                        "contract_version": CONTRACT_VERSION,
                         "config_entry_id": context["identity"]["entry_id"],
                         "api_base": context["identity"]["api_base"],
                         "account_anchors": context["identity"]["account_anchors"],

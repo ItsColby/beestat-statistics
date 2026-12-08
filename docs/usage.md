@@ -217,7 +217,8 @@ in **Filter due** advances it.
 **Filter due date**, **Filter days remaining**, and **Filter changed date** are
 enabled by default. **Filter due**, **Filter due soon**, and the runtime, recent
 rate, remaining-runtime, runtime due date, and maximum-age due date sensors are
-disabled by default; the **Filter due date** attributes carry the same values.
+disabled by default. The sibling sensors publish only the quality attributes
+above; the full snapshot is on **Filter due date**.
 
 For automations, read the complete **Filter due date** attribute snapshot and
 `forecast_revision` rather than joining sibling sensors during sequential updates.

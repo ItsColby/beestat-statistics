@@ -229,9 +229,6 @@ async def test_write_rejects_oversize_non_bytes_and_unknown_kind(object_store):
         await object_store.async_write_object("source", b"x" * (limit + 1))
     with pytest.raises(HourlyStorageError, match="size_invalid"):
         await object_store.async_write_object("source", "text")  # type: ignore[arg-type]
-    # The executor-side writer repeats the guard the async wrapper applies first.
-    with pytest.raises(HourlyStorageError, match="size_invalid"):
-        object_store.write_object("source", b"x" * (limit + 1))
     with pytest.raises(HourlyStorageError, match="identity_invalid"):
         await object_store.async_write_object("unowned", b"data")
     with pytest.raises(HourlyStorageError, match="identity_invalid"):

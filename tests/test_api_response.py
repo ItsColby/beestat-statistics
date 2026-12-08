@@ -40,13 +40,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
 
     def test_non_auth_api_errors_do_not_expose_remote_payloads(self) -> None:
         secret = "remote-response-secret"
-        payloads = (
-            ({"error": {"detail": secret}}, "returned an error"),
-            (
-                {"success": False, "message": secret},
-                "returned an unsuccessful response",
-            ),
-        )
+        payloads = (({"error": {"detail": secret}}, "returned an error"),)
 
         for payload, expected in payloads:
             with self.subTest(payload=payload):

@@ -22,8 +22,8 @@ from .entity import (
 from .entry_options import async_set_filter_changed_date
 from .filter_forecast import (
     FILTER_FORECAST_QUALITY_FIELDS,
-    build_filter_forecast,
     filter_forecast_quality_attributes,
+    forecast_for,
 )
 from .runtime import (
     BeestatStatisticsConfigEntry,
@@ -31,6 +31,7 @@ from .runtime import (
 )
 
 PARALLEL_UPDATES = 0
+_BOUNDARY_PRECISION_MINUTES = 5
 
 
 async def async_setup_entry(
@@ -125,11 +126,7 @@ class BeestatFilterChangedDate(
         thermostat = self._thermostat
         if summary is None or thermostat is None:
             return None
-        forecast = build_filter_forecast(
-            thermostat,
-            summary,
-            today=data.projected_at.astimezone(self.coordinator.local_tz).date(),
-        )
+        forecast = forecast_for(data, thermostat, self.coordinator.local_tz)
         return {
             "source": summary.filter_changed_source,
             "home_assistant_override_date": isoformat_or_none(
@@ -146,7 +143,7 @@ class BeestatFilterChangedDate(
                 thermostat.filter_change_boundary_source_data_end
             ),
             "boundary_precision_minutes": (
-                forecast.runtime_boundary_precision_minutes
+                _BOUNDARY_PRECISION_MINUTES
                 if thermostat.filter_changed_at is not None
                 else None
             ),
@@ -170,11 +167,4 @@ class BeestatFilterChangedDate(
         data = self.coordinator.data
         if data is None:
             return None
-        return next(
-            (
-                thermostat
-                for thermostat in data.config.thermostats
-                if thermostat.thermostat_id == self._thermostat_id
-            ),
-            None,
-        )
+        return data.config.thermostat(self._thermostat_id)

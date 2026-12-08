@@ -45,16 +45,26 @@ from tests.hourly_history_support import (
     _logical_hour,
     _objects,
     _provider,
+    _refresh_pass,
 )
 from tests.real_time_wait import wait_for_event
 
 _FENCE = canonical_json({"kind": "history_invalidated_root", "token": "0" * 64})
 
 
-async def _collect(store, keep, *, prefix=HISTORY_FENCE_PREFIX, closed=lambda: False):
+async def _collect(
+    store, keep, *, prefix=HISTORY_FENCE_PREFIX, closed=lambda: False, **kwargs
+):
     return await store.async_collect_objects(
-        keep, retained_prefix=prefix, closed=closed
+        keep, retained_prefix=prefix, closed=closed, **kwargs
     )
+
+
+async def _restart(hass, runtime):
+    runtime.importer.hourly = HourlyImportManager(
+        hass, runtime.entry, store=runtime.store, recorder=runtime.recorder
+    )
+    await runtime.importer.hourly._load()
 
 
 async def _write(store, kind, *contents):
@@ -252,23 +262,13 @@ async def test_collection_deletes_named_retired_objects_in_order(object_store):
     retired = [("source", original), ("manifest", manifest), ("source", "e" * 64)]
     keep = {"proof": set(), "operation": set()}
     assert await object_store.async_object_ids("manifest") == {manifest}
-    removed = await object_store.async_collect_objects(
-        keep,
-        retained_prefix=HISTORY_FENCE_PREFIX,
-        closed=lambda: False,
-        retired=retired,
-    )
+    removed = await _collect(object_store, keep, retired=retired)
     assert removed == 2
     assert _kind(object_store, "source") == [kept]
     assert _kind(object_store, "manifest") == []
     for invalid in (("proof", kept), ("source", "not-a-digest")):
         with pytest.raises(HourlyStorageError, match="scope_invalid"):
-            await object_store.async_collect_objects(
-                keep,
-                retained_prefix=HISTORY_FENCE_PREFIX,
-                closed=lambda: False,
-                retired=[invalid],
-            )
+            await _collect(object_store, keep, retired=[invalid])
 
 
 async def test_collection_keeps_the_manifest_of_an_original_it_cannot_delete(
@@ -284,10 +284,9 @@ async def test_collection_keeps_the_manifest_of_an_original_it_cannot_delete(
         return unlink(path, *args, **kwargs)
 
     with patch.object(Path, "unlink", refuse), pytest.raises(PermissionError):
-        await object_store.async_collect_objects(
+        await _collect(
+            object_store,
             {"proof": set(), "operation": set()},
-            retained_prefix=HISTORY_FENCE_PREFIX,
-            closed=lambda: False,
             retired=[("source", original), ("manifest", manifest)],
         )
     assert _kind(object_store, "source") == [original]
@@ -319,13 +318,6 @@ def _horizon(runtime, at):
     )
 
 
-async def _pass(runtime):
-    async with runtime.importer._lock:
-        return await runtime.importer._async_refresh_hourly_history(
-            lookback_days=1, rebuilding=False
-        )
-
-
 def _by_kind(objects):
     return Counter(Path(path).parts[0] for path in objects)
 
@@ -333,7 +325,7 @@ def _by_kind(objects):
 async def _accepted_pass(runtime, monkeypatch, *, rows):
     revision = (await runtime.store.async_load())["revision"]
     _provider(runtime, monkeypatch, rows=rows)
-    assert await _pass(runtime) is None
+    assert await _refresh_pass(runtime) is None
     root = await runtime.store.async_load()
     assert root["operation"]["status"] == "completed"
     assert root["revision"] > revision
@@ -404,10 +396,7 @@ async def test_same_horizon_corrections_retire_deltas_and_recover_after_restart(
         assert bucket["reason"] == "ready"
         assert bucket["value"] == pytest.approx(fan / 300)
     assert generations[0] - generations[-1]
-    runtime.importer.hourly = HourlyImportManager(
-        hass, runtime.entry, store=runtime.store, recorder=runtime.recorder
-    )
-    await runtime.importer.hourly._load()
+    await _restart(hass, runtime)
     bucket = await _logical_hour(runtime, start=END, end=END + timedelta(hours=1))
     assert (bucket["reason"], bucket["value"]) == ("ready", 0.5)
 
@@ -430,7 +419,7 @@ async def test_collection_waits_for_pending_operations_and_backups(
         )
     assert _objects(runtime) == objects
     await backup.async_pre_backup(hass)
-    assert await _pass(runtime) == "history_operation_pending"
+    assert await _refresh_pass(runtime) == "history_operation_pending"
     await runtime.importer._history_worker
     assert runtime.importer.hourly.history_status()["status"] == "completed"
     assert f"proof/{garbage}" in _objects(runtime)
@@ -479,13 +468,7 @@ async def test_interrupted_collection_is_inert_and_finishes_on_the_next_pass(
 async def _routine(runtime, monkeypatch, rows, *, days=12):
     # Twelve days span two UTC months in one provider request.
     _provider(runtime, monkeypatch, rows=rows)
-    async with runtime.importer._lock:
-        assert (
-            await runtime.importer._async_refresh_hourly_history(
-                lookback_days=days, rebuilding=False
-            )
-            is None
-        )
+    assert await _refresh_pass(runtime, days=days) is None
     return await runtime.store.async_load()
 
 
@@ -589,10 +572,7 @@ async def test_saved_intent_of_either_form_resumes(
     root.update(pending=pending, revision=root["revision"] + 1)
     root["operation"]["status"] = "in_progress"
     await _reseal(runtime, root)
-    runtime.importer.hourly = HourlyImportManager(
-        hass, runtime.entry, store=runtime.store, recorder=runtime.recorder
-    )
-    await runtime.importer.hourly._load()
+    await _restart(hass, runtime)
     await _finish(runtime)
     assert (await _logical_hour(runtime))["value"] == 0.25
 
@@ -668,10 +648,7 @@ async def test_batches_that_embed_their_proof_still_replay(
         root["operation"]["status"] = "in_progress"
     root["revision"] += 1
     await _reseal(runtime, root)
-    runtime.importer.hourly = HourlyImportManager(
-        hass, runtime.entry, store=runtime.store, recorder=runtime.recorder
-    )
-    await runtime.importer.hourly._load()
+    await _restart(hass, runtime)
     await _finish(runtime)
     assert _proofs(await runtime.store.async_load()) == expected
     assert {f"proof/{reference}" for reference in expected.values()} <= set(
@@ -700,10 +677,7 @@ async def test_proofs_from_earlier_releases_are_reproved_once(
         )
     root["revision"] += 1
     await _reseal(runtime, root)
-    runtime.importer.hourly = HourlyImportManager(
-        hass, runtime.entry, store=runtime.store, recorder=runtime.recorder
-    )
-    await runtime.importer.hourly._load()
+    await _restart(hass, runtime)
     assert (await _logical_hour(runtime))["value"] == 0.25
     freezer.move_to(END + timedelta(hours=1, minutes=59))
     _horizon(runtime, END + timedelta(hours=1, minutes=55))
@@ -721,8 +695,7 @@ async def test_proofs_from_earlier_releases_are_reproved_once(
 
 def test_supersession_keeps_only_nearest_predecessors_with_the_same_closure():
     resource = "runtime_thermostat:1"
-    # Earlier releases listed every predecessor, growing quadratically.
-    existing = {resource: {"b": ["a"], "c": ["a", "b"]}}
+    existing = {resource: {"b": ["a"], "c": ["b"]}}
     fresh = [
         {
             "manifest": {
@@ -737,11 +710,9 @@ def test_supersession_keeps_only_nearest_predecessors_with_the_same_closure():
     writer = HistoryWriter.__new__(HistoryWriter)
     result = writer.supersession(existing, fresh, baseline)
     assert result == {resource: {"b": ["a"], "c": ["b"], "d": ["c"]}}
-    full = {resource: {**existing[resource], "d": ["a", "b", "c"]}}
+    full = {resource: {"b": ["a"], "c": ["a", "b"], "d": ["a", "b", "c"]}}
     roots = {resource: {"a", "b", "c", "d"}}
-    assert _provider_precedence({}, result, roots) == _provider_precedence(
-        {}, full, roots
-    )
+    assert _provider_precedence(result, roots) == _provider_precedence(full, roots)
 
 
 def _series(since, until):

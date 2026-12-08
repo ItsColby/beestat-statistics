@@ -10,6 +10,9 @@ from hashlib import sha256
 from unittest.mock import patch
 
 from custom_components.beestat_statistics import config_model
+from custom_components.beestat_statistics import (
+    hourly_history_source_view as source_view,
+)
 from custom_components.beestat_statistics import hourly_sources as sources
 from custom_components.beestat_statistics import hourly_statistics as hourly
 
@@ -140,13 +143,10 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             self.store, [item["source_id"] for item in receipts], identity()
         )
 
-    async def merged(
-        self, receipts, *, archive=False, provider_order=None, provider_supersedes=None
-    ):
+    async def merged(self, receipts, *, archive="reject", provider_supersedes=None):
         return sources.merge_source_bundle(
             await self.load(receipts),
             archive_policy=archive,
-            provider_order=provider_order,
             provider_supersedes=provider_supersedes,
         )
 
@@ -360,12 +360,12 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         archive = await self.stage(
             [row()], manifest(source_kind="archive", acquisition_id="old-cache")
         )
-        held = await self.merged([old, archive, new], archive=True)
+        held = await self.merged([old, archive, new], archive="before_first_provider")
         self.assertTrue(held["resources"]["runtime_sensor:10"]["conflict_hours"])
         merged = await self.merged(
             [old, archive, new],
-            archive=True,
-            provider_order={"runtime_sensor:10": ["read-one", "read-two"]},
+            archive="before_first_provider",
+            provider_supersedes={"runtime_sensor:10": {"read-two": ["read-one"]}},
         )
         resource = merged["resources"]["runtime_sensor:10"]
         self.assertTrue(resource["rows"][0]["deleted"])
@@ -378,8 +378,10 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         )
         provider = await self.stage([row(10)])
         denied = await self.merged([archive, provider])
-        admitted = await self.merged([archive, provider], archive=True)
-        alone = await self.merged([archive], archive=True)
+        admitted = await self.merged(
+            [archive, provider], archive="before_first_provider"
+        )
+        alone = await self.merged([archive], archive="before_first_provider")
         self.assertEqual(len(denied["resources"]["runtime_sensor:10"]["rows"]), 1)
         result = admitted["resources"]["runtime_sensor:10"]
         self.assertEqual(result["rows"], [row(0), row(5), row(10)])
@@ -394,7 +396,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             [row(5), row(15), row(20)],
             manifest(source_kind="archive", acquisition_id="cache"),
         )
-        legacy = await self.merged([provider, archive], archive=True)
+        legacy = await self.merged([provider, archive], archive="before_first_provider")
         gaps = await self.merged([provider, archive], archive="provider_gaps")
         result = gaps["resources"]["runtime_sensor:10"]
         self.assertEqual(
@@ -495,7 +497,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             [row(runtime_sensor_id=987)],
             manifest(source_kind="archive", acquisition_id="cache"),
         )
-        merged = await self.merged([provider, archive], archive=True)
+        merged = await self.merged([provider, archive], archive="before_first_provider")
         slot = merged["resources"]["runtime_sensor:10"]["slots"][row()["timestamp"]]
         self.assertEqual(
             set(slot["source_ids"]), {provider["source_id"], archive["source_id"]}
@@ -508,7 +510,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             [row(temperature=70), row(temperature=71)],
             manifest(source_kind="archive", acquisition_id="cache"),
         )
-        merged = await self.merged([provider, archive], archive=True)
+        merged = await self.merged([provider, archive], archive="before_first_provider")
         self.assertEqual(
             merged["resources"]["runtime_sensor:10"]["conflict_hours"],
             [row()["timestamp"]],
@@ -614,7 +616,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         changed = [b" " + chunks[0].replace(b": ", b":", 1), chunks[1]]
         receipts = await self.original_chunks(changed, original=original)
         with self.assertRaisesRegex(ValueError, "original_digest_mismatch"):
-            await self.merged(receipts, archive=True)
+            await self.merged(receipts, archive="before_first_provider")
 
     async def test_both_bundle_loaders_read_each_selected_payload_once(self):
         chunks = [
@@ -643,7 +645,9 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
                     [item for item in self.store.reads if item[0] == "source"],
                     [("source", item["sha256"]) for item in receipts],
                 )
-                merged = sources.merge_source_bundle(loaded, archive_policy=True)
+                merged = sources.merge_source_bundle(
+                    loaded, archive_policy="before_first_provider"
+                )
                 self.assertEqual(
                     merged["resources"]["runtime_sensor:10"]["rows"][0]["temperature"],
                     73,
@@ -678,10 +682,10 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
                     changes={1: {"chunk_byte_offset": len(chunks[0]) + difference}},
                 )
                 with self.assertRaisesRegex(ValueError, "original_chunk_sequence"):
-                    await self.merged(receipts, archive=True)
+                    await self.merged(receipts, archive="before_first_provider")
         receipts = await self.original_chunks(chunks)
         with self.assertRaisesRegex(ValueError, "chunks_incomplete"):
-            await self.merged(receipts[:2], archive=True)
+            await self.merged(receipts[:2], archive="before_first_provider")
 
     async def test_chunk_order_cannot_reorder_original_bytes(self):
         chunks = [
@@ -692,7 +696,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
             chunks, changes={0: {"chunk_index": 1}, 1: {"chunk_index": 0}}
         )
         with self.assertRaisesRegex(ValueError, "original_chunk_sequence"):
-            await self.merged(receipts, archive=True)
+            await self.merged(receipts, archive="before_first_provider")
 
     async def test_partial_line_or_split_json_original_is_rejected_during_staging(self):
         line = json.dumps(row(label="\u00e9"), ensure_ascii=False).encode() + b"\n"
@@ -761,7 +765,7 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["source_id"] for item in loaded], [archive["source_id"]])
         self.assertNotIn(("source", provider["sha256"]), self.store.reads)
         merged = sources.merge_source_bundle(
-            loaded, archive_policy=True, first_provider=anchors
+            loaded, archive_policy="before_first_provider", first_provider=anchors
         )
         self.assertEqual(len(merged["resources"]["runtime_sensor:10"]["rows"]), 1)
         self.assertEqual(merged["first_provider"], anchors)
@@ -1007,12 +1011,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
                 await self.merged(
                     [receipt], provider_supersedes={"runtime_sensor:10": relation}
                 )
-        with self.assertRaisesRegex(ValueError, "supersedes_cycle"):
-            await self.merged(
-                [receipt],
-                provider_order={"runtime_sensor:10": ["original", "latest"]},
-                provider_supersedes={"runtime_sensor:10": {"original": ["latest"]}},
-            )
 
     async def test_supersession_declarations_change_revision_without_inventing_rows(
         self,
@@ -1042,7 +1040,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         loaded = await self.load(receipts)
         start = datetime(2026, 9, 1, tzinfo=UTC)
         options = {
-            "provider_order": None,
             "provider_supersedes": {"runtime_sensor:10": supersedes},
             "window": window or (start, start + timedelta(days=1)),
             "protected": set(),
@@ -1144,7 +1141,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         for item in loaded[2:]:
             item["manifest"]["thermostat_id"] = 2
         options = {
-            "provider_order": None,
             "provider_supersedes": None,
             "window": (
                 datetime(2026, 9, 1, tzinfo=UTC),
@@ -1183,11 +1179,6 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         later = {"latest": ["early"]}
         cases = {
             "protected": ([early], later, {"protected": {early["source_id"]}}),
-            "reviewed order": (
-                [early],
-                later,
-                {"provider_order": {"runtime_sensor:10": ["early", "latest"]}},
-            ),
             "outside window": (
                 [early],
                 later,
@@ -1223,3 +1214,25 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "delta_commitment"):
             await self.stage(value)
         self.assertFalse(self.store.objects)
+
+
+class SupersessionContractionTest(unittest.TestCase):
+    def test_retired_acquisitions_leave_the_closure_among_the_rest(self):
+        resource = "runtime_thermostat:1"
+        relation = {
+            resource: {"b": ["a"], "c": ["b"], "d": ["c"], "e": ["b"]},
+            "runtime_sensor:2": {"y": ["x"]},
+        }
+        retired = {resource: ["b", "c"], "runtime_sensor:2": ["x"]}
+        result = source_view._contract(relation, retired)
+        self.assertEqual(result, {resource: {"d": ["a"], "e": ["a"]}})
+        self.assertEqual(relation[resource]["c"], ["b"])
+        roots = {resource: {"a", "d", "e"}}
+        kept = {
+            name: older - {"b", "c"}
+            for name, older in sources._provider_precedence(
+                relation, {resource: {"a", "b", "c", "d", "e"}}
+            )[resource].items()
+            if name in roots[resource]
+        }
+        self.assertEqual(sources._provider_precedence(result, roots)[resource], kept)

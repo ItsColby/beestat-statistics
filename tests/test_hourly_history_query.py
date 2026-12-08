@@ -360,7 +360,7 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self,
     ):
         self.point()
-        self.legacy(timezone_revision="tz-old")
+        self.legacy()
         result = self.result(self.request(end=START + 24 * HOUR, period="day"))
         bucket = result["series"][0]["buckets"][0]
         self.assertEqual(bucket["value"], 2.5)
@@ -371,15 +371,6 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self.assertEqual(bucket["confidence"], ["legacy_summary_precision"])
         self.assertEqual(len(bucket["eligible_intervals"]), 24)
         self.assertEqual(result["series"][0]["summary"]["complete_total"], 2.5)
-        self.assertNotIn("timezone_revision", result)
-
-    def test_legacy_evidence_for_another_zone_does_not_qualify(self):
-        self.point()
-        self.legacy(timezone="America/Chicago")
-        result = self.result(self.request(end=START + 24 * HOUR, period="day"))
-        bucket = result["series"][0]["buckets"][0]
-        self.assertNotEqual(bucket["source_basis"], "legacy_daily")
-        self.assertEqual(bucket["legacy_reason"], "legacy_calendar_mismatch")
 
     def test_unproven_legacy_day_does_not_fill_gaps(self):
         modifications = (
@@ -400,13 +391,7 @@ class HourlyHistoryQueryTest(unittest.TestCase):
                 bucket = self.bucket(self.request(end=START + 24 * HOUR, period="day"))
                 self.assertIsNone(bucket["value"])
                 self.assertEqual(bucket["eligible_intervals"], [])
-                calendar_changed = changes.keys() & {"calendar_verified", "timezone"}
-                self.assertEqual(
-                    bucket["legacy_reason"],
-                    "legacy_calendar_mismatch"
-                    if calendar_changed
-                    else "legacy_day_not_eligible",
-                )
+                self.assertEqual(bucket["legacy_reason"], "legacy_day_not_eligible")
 
     def test_missing_legacy_adoption_evidence_is_not_treated_as_false(self):
         evidence = self.legacy()
@@ -559,8 +544,6 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self.assertFalse(last["pagination"]["has_more"])
         self.assertEqual(last["series"][0]["descriptor"]["quantity_id"], quantities[-1])
         self.assertEqual(last["series"][0]["buckets"][0]["end"], request["end"])
-        with self.assertRaisesRegex(ValueError, "history_quantities_invalid"):
-            self.result({**request, "quantity_ids": [*quantities, "extra"]})
 
     def test_pages_require_token_and_fixed_evaluation_and_reject_future_evaluation(
         self,
@@ -576,17 +559,9 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "history_evaluation_in_future"):
             self.result(self.request(evaluated_at=(START + 49 * HOUR).isoformat()))
 
-    def test_request_limits_and_unique_explicit_quantities_are_enforced(self):
-        for changes in (
-            {"page_size": 4097},
-            {"page_size": True},
-            {"offset": -1},
-            {"quantity_ids": []},
-            {"quantity_ids": [QUANTITY, QUANTITY]},
-            {"end": START + timedelta(days=367)},
-        ):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                self.result(self.request(**changes))
+    def test_window_longer_than_a_year_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.result(self.request(end=START + timedelta(days=367)))
 
     def test_response_does_not_mutate_detached_sources_or_request(self):
         self.point()

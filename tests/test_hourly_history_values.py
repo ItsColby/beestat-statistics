@@ -151,8 +151,6 @@ class HourlyHistoryValuesTest(unittest.TestCase):
             * item.descriptor["representation"]["logical_multiplier"],
             0.5,
         )
-        self.assertFalse(item.metadata["has_sum"])
-        self.assertEqual(item.metadata["mean_type"], 1)
 
     def test_heat_can_exceed_one_hour_and_zero_is_a_valid_observation(self):
         result = self.convert(

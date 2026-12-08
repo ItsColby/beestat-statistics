@@ -1,15 +1,12 @@
 import_statistics:
   fields:
     point_lookback_days:
-      required: false
       selector:
         number:
           min: 1
           max: 366
-          step: 1
           mode: box
     skip_sync:
-      required: false
       default: false
       selector:
         boolean: {}
@@ -39,7 +36,6 @@ get_raw_points:
       selector:
         number:
           min: 1
-          step: 1
           mode: box
     start:
       required: true
@@ -70,7 +66,6 @@ get_hourly_coverage:
         number:
           min: 3
           max: 3
-          step: 1
           mode: box
     quantity_ids:
       required: true
@@ -93,13 +88,11 @@ get_hourly_coverage:
         number:
           min: 1
           max: 4096
-          step: 1
           mode: box
     offset:
       selector:
         number:
           min: 0
-          step: 1
           mode: box
     view_token:
       selector:
@@ -195,7 +188,6 @@ plan_hourly_history:
       selector:
         number:
           min: 0
-          step: 1
           mode: box
     consumer_contract:
       required: true
@@ -213,7 +205,6 @@ plan_hourly_history:
       selector:
         number:
           min: 0
-          step: 1
           mode: box
     detail_limit:
       default: 100
@@ -221,7 +212,6 @@ plan_hourly_history:
         number:
           min: 1
           max: 100
-          step: 1
           mode: box
 apply_hourly_history:
   fields:
@@ -250,7 +240,6 @@ repair_filter_change_boundary:
       selector:
         number:
           min: 1
-          step: 1
           mode: box
     changed_at:
       required: true
@@ -268,7 +257,6 @@ record_filter_change:
       selector:
         number:
           min: 1
-          step: 1
           mode: box
     changed_at:
       required: true
@@ -293,22 +281,17 @@ record_filter_change:
 rebuild_statistics:
   fields:
     thermostat_id:
-      required: false
       selector:
         number:
           min: 1
-          step: 1
           mode: box
     start_date:
-      required: false
       selector:
         date: {}
     end_date:
-      required: false
       selector:
         date: {}
     skip_sync:
-      required: false
       default: false
       selector:
         boolean: {}

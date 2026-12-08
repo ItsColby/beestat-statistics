@@ -174,8 +174,7 @@ the verified point hours even on a partial day. A qualified legacy day's
 `eligible_intervals` lists its actual UTC hours under the legacy method basis
 for daily comparisons, without reconstructing hourly values. `verified_hours`
 and slot counts always describe point proof. Rejected available
-legacy evidence adds `legacy_reason: legacy_calendar_mismatch` or
-`legacy_day_not_eligible`.
+legacy evidence adds `legacy_reason: legacy_day_not_eligible`.
 
 For amount days, `value` and `observed_amount` are the point sum when points are
 chosen, or the single legacy daily amount when fallback is chosen.
@@ -439,8 +438,7 @@ The manager rechecks the baseline before acceptance; stale input requires a new
 comparison, never substitution under an existing operation identity. Each
 accepted acquisition supersedes the provider acquisitions in its baseline. The
 root records only its nearest predecessors, since precedence uses the
-transitive closure; lists saved in full by earlier releases are reduced on the
-next accepted delta.
+transitive closure.
 
 Routine planning includes every adopted quantity whose resource is still enabled
 in one request. An adoption exceeding `MAX_QUANTITIES` produces the blocking reason
@@ -459,8 +457,8 @@ precedence closure among the rest. The resolution digest must verify that the
 remaining acquisitions preserve observations, conflicts, blocked windows and
 the horizon. Otherwise nothing retires and a warning is logged. Each thermostat
 retains a deterministic horizon witness, preferring an acquisition already
-needed for its observations. Retirement protects reviewed orders and
-out-of-window observations and conflicts. It also retains sources being
+needed for its observations. Retirement protects out-of-window
+observations and conflicts. It also retains sources being
 admitted, sources under a hold, and acquisitions that overlap an active
 correction's dependency window for the same resource. Retired sources' hours
 are re-proved in the same operation.

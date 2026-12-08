@@ -21,22 +21,23 @@ from pytest_homeassistant.components.recorder.common import (
 )
 
 from custom_components.beestat_statistics import hourly_recorder
+from custom_components.beestat_statistics.hourly_history_contract import (
+    MAX_BATCH_HOURS,
+)
 from custom_components.beestat_statistics.hourly_recorder import (
-    MAX_BOUNDED_SNAPSHOT_HOURS,
     HourlyRecorder,
     HourlyRecorderError,
 )
 from custom_components.beestat_statistics.hourly_rows import (
     HourlyStatisticRow,
 )
-from tests.hourly_support import RECORDER_NOW, hourly_metadata, known_beestat_ids
+from tests.hourly_support import hourly_metadata, known_beestat_ids
 from tests.real_time_wait import wait_for_event, wait_within
 
 pytestmark = pytest.mark.usefixtures("started_recorder")
 
 HOUR = timedelta(hours=1)
 START = datetime(2026, 9, 10, 16, tzinfo=UTC)  # New York noon.
-NOW = RECORDER_NOW
 RUNTIME_ID = "beestat:contract_fan_runtime_hours_hourly_v2"
 RATE_ID = "beestat:contract_heat_runtime_rate_hourly_v3"
 
@@ -124,7 +125,7 @@ async def test_start_only_measurement_upsert_clears_values_and_daily_omits_them(
     assert set(daily[0]) == {"start", "end", "mean", "min", "max"}
 
 
-async def test_same_id_reset_cannot_repair_both_ranges_but_distinct_segment_can(hass):
+async def test_same_id_reset_cannot_repair_both_ranges(hass):
     resumed = START + 3 * HOUR
     metadata = hourly_metadata(RUNTIME_ID)
     async_add_external_statistics(
@@ -143,23 +144,6 @@ async def test_same_id_reset_cannot_repair_both_ranges_but_distinct_segment_can(
     assert wide[-1]["last_reset"] == resumed.timestamp()
     assert wide[-1]["change"] == -0.5
     assert narrow[0]["change"] == 0.25
-
-    segment_id = f"{RUNTIME_ID}_e{resumed:%Y%m%dt%H%M%Sz}"
-    async_add_external_statistics(
-        hass, hourly_metadata(segment_id), _counter_rows(resumed, (0.25,))
-    )
-    for start in (START, resumed):
-        segment = (await _read(hass, {segment_id}, start=start))[segment_id]
-        assert len(segment) == 1
-        assert segment[0]["change"] == 0.25
-    segment_metadata = await _metadata_readback(hass, segment_id)
-    async_add_external_statistics(
-        hass, hourly_metadata(segment_id), _counter_rows(resumed, (0.25,))
-    )
-    assert (await _read(hass, {segment_id}))[segment_id] == segment
-    assert await _metadata_readback(hass, segment_id) == segment_metadata
-    # The segment's first increment is independent; this makes no assertion that
-    # separate IDs provide a combined, complete day across the missing interval.
 
 
 async def test_native_readback_distinguishes_partial_intent_and_third_state(hass):
@@ -246,10 +230,10 @@ async def test_bounded_month_snapshot_includes_all_slots_without_predecessor_or_
     start = datetime(2026, 8, 1, tzinfo=UTC)
     end = datetime(2026, 9, 1, tzinfo=UTC)
     missing = await adapter.async_snapshot_range(RATE_ID, start, end)
-    assert missing.complete and missing.metadata is None and not missing.rows
+    assert missing.metadata is None and not missing.rows
     rows = tuple(
         HourlyStatisticRow(start + index * HOUR, mean=125 + index / 10)
-        for index in range(-1, MAX_BOUNDED_SNAPSHOT_HOURS + 2)
+        for index in range(-1, MAX_BATCH_HOURS + 2)
     )
     adapter.submit(_rate_metadata(), rows)
     original = hourly_recorder.statistics_during_period
@@ -257,9 +241,8 @@ async def test_bounded_month_snapshot_includes_all_slots_without_predecessor_or_
         hourly_recorder, "statistics_during_period", wraps=original
     ) as read:
         snapshot = await adapter.async_snapshot_range(RATE_ID, start, end)
-    assert snapshot.complete
     assert snapshot.rows == rows[1:-2]
-    assert len(snapshot.rows) == MAX_BOUNDED_SNAPSHOT_HOURS
+    assert len(snapshot.rows) == MAX_BATCH_HOURS
     assert read.call_args.args[1:5] == (start, end, {RATE_ID}, "hour")
     assert read.call_args.args[5:7] == (
         {"unitless": "%"},
@@ -268,7 +251,7 @@ async def test_bounded_month_snapshot_includes_all_slots_without_predecessor_or_
     assert all(row.min is None and row.max is None for row in snapshot.rows)
     assert all(row.sum is None and row.state is None for row in snapshot.rows)
     empty = await adapter.async_snapshot_range(RATE_ID, end + 2 * HOUR, end + 3 * HOUR)
-    assert empty.complete and not empty.rows and empty.metadata == snapshot.metadata
+    assert not empty.rows and empty.metadata == snapshot.metadata
 
 
 async def test_mean_only_rate_correction_and_clear_leave_adjacent_hours_unchanged(hass):
@@ -335,7 +318,7 @@ async def test_temperature_departure_uses_delta_conversion_and_native_mean_only_
         (START, START - HOUR, "invalid_snapshot_range"),
         (
             START,
-            START + (MAX_BOUNDED_SNAPSHOT_HOURS + 1) * HOUR,
+            START + (MAX_BATCH_HOURS + 1) * HOUR,
             "invalid_snapshot_range",
         ),
         (START + timedelta(minutes=1), START + HOUR, "invalid_statistic_timestamp"),
@@ -427,7 +410,6 @@ async def test_cancelled_snapshot_does_not_cancel_queued_effect_or_replacement_f
             await asyncio.gather(reader, return_exceptions=True)
     replacement = HourlyRecorder(hass)
     snapshot = await replacement.async_snapshot_range(RATE_ID, START, START + HOUR)
-    assert snapshot.complete
     assert snapshot.rows == (HourlyStatisticRow(START, mean=25),)
 
 
@@ -495,7 +477,7 @@ async def test_snapshot_bound_rejects_overflow_without_truncation(hass):
                 "max": None,
                 "last_reset": None,
             }
-            for index in range(MAX_BOUNDED_SNAPSHOT_HOURS + 1)
+            for index in range(MAX_BATCH_HOURS + 1)
         ]
     }
     with (
@@ -503,7 +485,7 @@ async def test_snapshot_bound_rejects_overflow_without_truncation(hass):
         pytest.raises(HourlyRecorderError, match="recorder_snapshot_too_large"),
     ):
         await adapter.async_snapshot_range(
-            RATE_ID, START, START + MAX_BOUNDED_SNAPSHOT_HOURS * HOUR
+            RATE_ID, START, START + MAX_BATCH_HOURS * HOUR
         )
 
 

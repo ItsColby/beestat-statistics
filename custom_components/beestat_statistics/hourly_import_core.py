@@ -8,11 +8,10 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
 from typing import Any
 
 from .const import HOURLY_V2_SUFFIX, THERMOSTAT_QUANTITIES
-from .hourly_history_contract import METADATA_FIELDS
+from .hourly_history_contract import METADATA_FIELDS, utc
 from .hourly_rows import HourlyStatisticRow
 
 MARKER = "hourly_import_contract"
@@ -56,22 +55,12 @@ class WriterPartition:
     hourly_blocked_reason: str | None = None
 
 
-def _time(value: str | datetime) -> datetime:
-    instant = datetime.fromisoformat(value) if isinstance(value, str) else value
-    if not isinstance(instant, datetime) or instant.tzinfo is None:
-        raise HourlyImportError("An aware whole UTC hour is required")
-    instant = instant.astimezone(UTC)
-    if instant.minute or instant.second or instant.microsecond:
-        raise HourlyImportError("An aware whole UTC hour is required")
-    return instant
-
-
 def _row(row: HourlyStatisticRow) -> dict[str, Any]:
-    return {**asdict(row), "start": _time(row.start).isoformat()}
+    return {**asdict(row), "start": utc(row.start, whole_hour=True).isoformat()}
 
 
 def _native(row: dict[str, Any]) -> HourlyStatisticRow:
-    return HourlyStatisticRow(**{**row, "start": _time(row["start"])})
+    return HourlyStatisticRow(**{**row, "start": utc(row["start"], whole_hour=True)})
 
 
 def _metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:

@@ -16,8 +16,7 @@ pre-commit run --all-files
 
 The Home Assistant suite needs Linux and Python 3.14. In a virtual environment,
 run `python -m pip install --group ha-current`, `python -m mypy`, and
-`python -m pytest tests`. Name individual test modules while iterating.
-Maintain the Core, harness and mypy pins together.
+`python -m pytest tests`. Maintain the Core, harness and mypy pins together.
 
 [Upcoming Core](../.github/workflows/upcoming-core.yaml) is advisory.
 
@@ -27,9 +26,8 @@ Gitleaks combines its defaults and [repository rules](../.gitleaks.toml).
 Keep diagnostics, household configuration, databases, credentials and deployment
 records outside public source. Use synthetic identities in tests and examples.
 
-For documentation changes, verify claims against their implementation or schema,
-check relative links and examples, and preserve translated placeholders and
-stable labels. Avoid making prose layout or sentence wording a runtime
+For documentation changes, preserve translated placeholders and stable labels.
+Avoid making prose layout or sentence wording a runtime
 compatibility requirement.
 
 Run `python scripts/check_beestat_api_surface.py` to check the

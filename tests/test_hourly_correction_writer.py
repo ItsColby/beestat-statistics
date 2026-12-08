@@ -266,7 +266,7 @@ async def test_active_correction_survives_unrelated_sensor_rename(adopted):
         {"start": request["start"], "end": request["end"], "source_ids": []},
         context=helper.context,
     )
-    assert result == {"status": "unchanged", "changed_rows": 0}
+    assert result == {"status": "unchanged"}
     assert helper.store.value["history"]["corrections"] == index
     assert helper.recorder.rows == rows
     assert (
@@ -534,13 +534,12 @@ async def test_unrelated_resource_controls_do_not_fence_but_policy_change_does(a
         "evaluated_at": helper.context["evaluated_at"],
     }
     controls = {"runtime_thermostat:2": {"new": ["old"]}}
-    await writer.built(request, root, helper.context, None, controls)
+    await writer.built(request, root, helper.context, controls)
     with pytest.raises(HourlyImportError, match="correction_replan_required"):
         await writer.built(
             {**request, "archive_policy": "provider_gaps"},
             root,
             helper.context,
-            None,
             controls,
         )
 
@@ -560,7 +559,6 @@ async def test_relevant_precedence_change_fences_omitted_correction(adopted):
     history["source_catalog"][month] = await writer.write_object(
         "operation", catalog, helper.context
     )
-    history["provider_order"] = {"runtime_thermostat:1": ["read-one", "competing"]}
     request = {
         **request,
         "start": (fixture.START + 10 * fixture.HOUR).isoformat(),
@@ -572,6 +570,5 @@ async def test_relevant_precedence_change_fences_omitted_correction(adopted):
             request,
             state,
             helper.context,
-            {"runtime_thermostat:1": ["competing", "read-one"]},
-            None,
+            {"runtime_thermostat:1": {"read-one": ["competing"]}},
         )

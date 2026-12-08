@@ -18,11 +18,11 @@ from zoneinfo import ZoneInfo
 from .hourly_history_contract import (
     CONTRACT_VERSION,
     DAILY_POLICY,
+    HOLD_REASONS,
     MAX_BUCKETS,
-    MAX_DAYS,
-    MAX_QUANTITIES,
     METADATA_FIELDS,
     METHOD_VERSION,
+    NATIVE_VERIFICATION,
     bounds,
     digest,
     utc,
@@ -117,7 +117,7 @@ def history_response(
         "end": query.end.isoformat(),
         "evaluated_at": query.evaluated_at.isoformat(),
         "timezone": query.timezone,
-        "native_verification": material.get("native_verification", "bounded_readback"),
+        "native_verification": NATIVE_VERIFICATION,
         "operation": material.get("operation"),
         "view_token": view_token,
         "pagination": {
@@ -131,28 +131,13 @@ def history_response(
 
 
 def _query(request: Mapping[str, Any], context: Mapping[str, Any]) -> _Query:
-    if (
-        type(request.get("contract_version")) is not int
-        or request["contract_version"] != CONTRACT_VERSION
-    ):
-        raise ValueError("history_contract_invalid")
-    quantities = request.get("quantity_ids")
-    if (
-        not isinstance(quantities, list)
-        or not 1 <= len(quantities) <= MAX_QUANTITIES
-        or any(not isinstance(item, str) or not item for item in quantities)
-        or len(set(quantities)) != len(quantities)
-    ):
-        raise ValueError("history_quantities_invalid")
+    # COVERAGE_HISTORY_SCHEMA owns the request shape (contract, quantities, period,
+    # policy, page size and offset); only the window and evaluation are checked here.
+    quantities = request["quantity_ids"]
     start, end = bounds(request["start"], request["end"])
     period = request.get("period", "hour")
-    if (
-        period not in ("hour", "day")
-        or request.get("daily_policy", DAILY_POLICY) != DAILY_POLICY
-    ):
-        raise ValueError("history_policy_invalid")
-    page_size = _integer(request.get("page_size", MAX_BUCKETS), 1, MAX_BUCKETS)
-    offset = _integer(request.get("offset", 0), 0, MAX_QUANTITIES * MAX_DAYS * 24)
+    page_size = request.get("page_size", MAX_BUCKETS)
+    offset = request.get("offset", 0)
     evaluated_at = _evaluation(request, context, offset)
     timezone = context["timezone"]
     ZoneInfo(timezone)  # Validate the calendar owner even for an hourly response.
@@ -182,25 +167,12 @@ def _evaluation(
     return evaluation
 
 
-def _integer(value: Any, minimum: int, maximum: int) -> int:
-    if type(value) is not int or not minimum <= value <= maximum:
-        raise ValueError("history_page_invalid")
-    return value
-
-
 def _descriptors(
     material: Mapping[str, Any], quantities: tuple[str, ...]
 ) -> list[dict[str, Any]]:
     available: dict[str, dict[str, Any]] = {}
     for descriptor in material.get("descriptors", []):
-        identifier = descriptor["quantity_id"]
-        if identifier in available:
-            raise ValueError("history_duplicate_quantity")
-        if descriptor.get("kind") not in ("runtime", "degree_days", "measurement"):
-            raise ValueError("history_quantity_kind_invalid")
-        if descriptor.get("method_version") != METHOD_VERSION:
-            raise ValueError("history_quantity_method_invalid")
-        available[identifier] = descriptor
+        available[descriptor["quantity_id"]] = descriptor
     if any(identifier not in available for identifier in quantities):
         raise ValueError("history_quantity_unknown")
     return [available[identifier] for identifier in quantities]
@@ -314,7 +286,7 @@ def _source_holds(
         if start >= end:
             raise ValueError("history_source_hold_invalid")
         reason = hold.get("reason", "source_conflict")
-        if reason not in {"source_conflict", "source_timestamp_unplaced"}:
+        if reason not in HOLD_REASONS:
             raise ValueError("history_source_hold_invalid")
         result.append((start, end, _strings(hold.get("source_ids", [])), reason))
     return result
@@ -593,17 +565,8 @@ def _day(
     ):
         return _legacy_day(bucket, descriptor, first, end, legacy, fallback)
     if legacy is not None:
-        bucket["legacy_reason"] = _legacy_reason(query, legacy)
+        bucket["legacy_reason"] = "legacy_day_not_eligible"
     return bucket
-
-
-def _legacy_reason(query: _Query, legacy: Mapping[str, Any]) -> str:
-    if (
-        legacy.get("timezone") != query.timezone
-        or legacy.get("calendar_verified") is not True
-    ):
-        return "legacy_calendar_mismatch"
-    return "legacy_day_not_eligible"
 
 
 def _point_day(

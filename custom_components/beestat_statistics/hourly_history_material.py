@@ -8,10 +8,9 @@ that the durable root did not move while they were read.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime
 from typing import Any
 
-from .hourly_history_contract import MAX_QUANTITIES, bounds, capabilities, digest, utc
+from .hourly_history_contract import bounds, capabilities, digest, utc
 from .hourly_history_holds import WriterHolds
 from .hourly_history_io import _FIELDS
 from .hourly_history_legacy import async_read_legacy_days
@@ -25,9 +24,7 @@ class WriterMaterial(WriterHolds):
 
     def configuration(self, context: dict[str, Any]) -> dict[str, Any]:
         state = self.manager._state or {}
-        history = (
-            state.get("history", {}) if state.get("version") in _ROOT_VERSIONS else {}
-        )
+        history = state.get("history", {})
         descriptors = {
             item["quantity_id"]: deepcopy(item)
             for item in context.get("descriptors", ())
@@ -55,18 +52,8 @@ class WriterMaterial(WriterHolds):
     ) -> dict[str, Any]:
         first, end = bounds(request["start"], request["end"])
         requested = request["quantity_ids"]
-        if (
-            not isinstance(requested, list)
-            or not 1 <= len(requested) <= MAX_QUANTITIES
-            or len(set(requested)) != len(requested)
-        ):
-            raise HourlyImportError("history_query_quantities_invalid")
         state = await self.root(context)
-        history = (
-            state.get("history", {})
-            if state and state["version"] in _ROOT_VERSIONS
-            else {}
-        )
+        history = state.get("history", {}) if state else {}
         selected = history.get("selections", {})
         descriptors = {
             item["quantity_id"]: deepcopy(item)
@@ -123,18 +110,23 @@ class WriterMaterial(WriterHolds):
                 result["native_rows"][key].extend(_row(row) for row in snapshot.rows)
             result["native_metadata"][key] = deepcopy(metadata)
             if request.get("period", "hour") == "day":
-                result["legacy_days"][key] = await self.legacy_days(
-                    selection, first, end, context
+                result["legacy_days"][key] = await async_read_legacy_days(
+                    self.manager._recorder,
+                    selection["descriptor"],
+                    first,
+                    end,
+                    context=context,
+                    selection=selection,
+                    check_current=lambda: self.guard(context),
                 )
         result["pending_affected"] = await self.unfinished_windows(state, context)
-        await self.check_material(result, context)
         return result
 
     async def unfinished_windows(
         self, state: dict[str, Any] | None, context: dict[str, Any]
     ) -> dict[str, list[list[str]]]:
         """Suppress replaced proof until each accepted batch commits its successor."""
-        if not state or state.get("version") not in _ROOT_VERSIONS:
+        if not state:
             return {}
         operation = state["operation"]
         if operation["cursor"] == operation["batch_count"]:
@@ -168,20 +160,3 @@ class WriterMaterial(WriterHolds):
             or self.manager.has_pending_store_save()
         ):
             raise HourlyImportError("history_query_root_changed")
-
-    async def legacy_days(
-        self,
-        selection: dict[str, Any],
-        first: datetime,
-        end: datetime,
-        context: dict[str, Any],
-    ) -> list[dict[str, Any]]:
-        return await async_read_legacy_days(
-            self.manager._recorder,
-            selection["descriptor"],
-            first,
-            end,
-            context=context,
-            selection=selection,
-            check_current=lambda: self.guard(context),
-        )

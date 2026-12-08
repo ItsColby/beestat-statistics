@@ -1,8 +1,8 @@
 [tool.ruff]
 target-version = "py314"
-line-length = 88
 
 [tool.ruff.lint]
+ignore = ["S101"]
 extend-select = [
   "A001",
   "ASYNC",
@@ -28,32 +28,7 @@ extend-select = [
   "RET",
   "RSE",
   "RUF",
-  "S102",
-  "S103",
-  "S104",
-  "S107",
-  "S108",
-  "S113",
-  "S301",
-  "S306",
-  "S307",
-  "S310",
-  "S313",
-  "S314",
-  "S315",
-  "S316",
-  "S317",
-  "S318",
-  "S319",
-  "S324",
-  "S501",
-  "S506",
-  "S507",
-  "S601",
-  "S602",
-  "S604",
-  "S608",
-  "S609",
+  "S",
   "T100",
   "T20",
   "TID",
@@ -64,13 +39,12 @@ max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/**" = ["T20"]
-"tests/**" = ["ASYNC109", "ASYNC240", "PLW0108"]
+"tests/**" = ["ASYNC109", "ASYNC240", "PLW0108", "S105"]
 
 [tool.mypy]
 python_version = "3.14"
 strict = true
 warn_unused_configs = true
-show_error_codes = true
 files = ["custom_components", "scripts"]
 
 [tool.pytest.ini_options]

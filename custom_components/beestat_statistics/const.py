@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
 
 DOMAIN = "beestat_statistics"
 
@@ -61,8 +60,7 @@ CONF_THERMOSTATS = "thermostats"
 
 DEFAULT_POINT_LOOKBACK_DAYS = 45
 DEFAULT_SUMMARY_OVERLAP_DAYS = 7
-DEFAULT_SCAN_INTERVAL = timedelta(hours=6)
-DEFAULT_SCAN_INTERVAL_SECONDS = int(DEFAULT_SCAN_INTERVAL.total_seconds())
+DEFAULT_SCAN_INTERVAL_SECONDS = 6 * 3600
 DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS = 250.0
 DEFAULT_FILTER_MAX_AGE_DAYS = 90
 DEFAULT_FILTER_NOTICE_DAYS = 7
@@ -168,8 +166,8 @@ class SensorStatistic:
 
 
 @dataclass(frozen=True, slots=True)
-class SummaryMeanStatistic:
-    """A runtime_thermostat_summary average field imported as one statistic."""
+class StatisticSpec:
+    """A Beestat field imported as one statistic."""
 
     statistic_suffix: str
     name: str
@@ -180,37 +178,15 @@ class SummaryMeanStatistic:
     max_field: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class SummarySumStatistic:
-    """A runtime_thermostat_summary summed field imported as one statistic."""
-
-    statistic_suffix: str
-    name: str
-    field: str
-    unit: str
-    unit_class: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class ThermostatPointStatistic:
-    """A runtime_thermostat point-history field imported as one statistic."""
-
-    statistic_suffix: str
-    name: str
-    field: str
-    unit: str
-    unit_class: str | None
-
-
-SUMMARY_MEAN_STATISTICS: tuple[SummaryMeanStatistic, ...] = (
-    SummaryMeanStatistic(
+SUMMARY_MEAN_STATISTICS: tuple[StatisticSpec, ...] = (
+    StatisticSpec(
         "indoor_humidity",
         "Indoor Humidity",
         "avg_indoor_humidity",
         "%",
         STATISTIC_UNIT_CLASS_UNITLESS,
     ),
-    SummaryMeanStatistic(
+    StatisticSpec(
         "outdoor_temperature",
         "Outdoor Temperature",
         "avg_outdoor_temperature",
@@ -219,7 +195,7 @@ SUMMARY_MEAN_STATISTICS: tuple[SummaryMeanStatistic, ...] = (
         "min_outdoor_temperature",
         "max_outdoor_temperature",
     ),
-    SummaryMeanStatistic(
+    StatisticSpec(
         "outdoor_humidity",
         "Outdoor Humidity",
         "avg_outdoor_humidity",
@@ -229,15 +205,15 @@ SUMMARY_MEAN_STATISTICS: tuple[SummaryMeanStatistic, ...] = (
 )
 
 
-THERMOSTAT_POINT_STATISTICS: tuple[ThermostatPointStatistic, ...] = (
-    ThermostatPointStatistic(
+THERMOSTAT_POINT_STATISTICS: tuple[StatisticSpec, ...] = (
+    StatisticSpec(
         "heat_setpoint",
         "Heat Setpoint",
         "setpoint_heat",
         UNIT_FAHRENHEIT,
         STATISTIC_UNIT_CLASS_TEMPERATURE,
     ),
-    ThermostatPointStatistic(
+    StatisticSpec(
         "cool_setpoint",
         "Cool Setpoint",
         "setpoint_cool",
@@ -247,15 +223,15 @@ THERMOSTAT_POINT_STATISTICS: tuple[ThermostatPointStatistic, ...] = (
 )
 
 
-SUMMARY_SUM_STATISTICS: tuple[SummarySumStatistic, ...] = (
-    SummarySumStatistic(
+SUMMARY_SUM_STATISTICS: tuple[StatisticSpec, ...] = (
+    StatisticSpec(
         "heating_degree_days",
         "Heating Degree Days",
         "sum_heating_degree_days",
         "degree days",
         None,
     ),
-    SummarySumStatistic(
+    StatisticSpec(
         "cooling_degree_days",
         "Cooling Degree Days",
         "sum_cooling_degree_days",

@@ -11,7 +11,7 @@ from copy import deepcopy
 from datetime import timedelta
 from typing import Any
 
-from .hourly_history_contract import bounds, digest, require_digest, utc
+from .hourly_history_contract import HOLD_REASONS, bounds, digest, require_digest, utc
 from .hourly_history_io import WriterIO
 from .hourly_history_root import status
 from .hourly_import_core import MARKER, HourlyImportError
@@ -45,8 +45,7 @@ class WriterHolds(WriterIO):
             if (
                 start.strftime("%Y-%m") != month
                 or end - start > _HOUR
-                or interval["reason"]
-                not in {"source_conflict", "source_timestamp_unplaced"}
+                or interval["reason"] not in HOLD_REASONS
             ):
                 raise HourlyImportError("history_source_hold_invalid")
             for source_id in interval["source_ids"]:
@@ -64,9 +63,7 @@ class WriterHolds(WriterIO):
         reasons: set[str] = set()
         after = None
         for batch in batches:
-            if not {"source_conflict", "source_timestamp_unplaced"}.intersection(
-                batch["dispositions"]
-            ):
+            if not HOLD_REASONS.intersection(batch["dispositions"]):
                 continue
             committed_values = {
                 row["start"] for row in batch["before"] if row["mean"] is not None

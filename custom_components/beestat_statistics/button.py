@@ -97,7 +97,6 @@ class BeestatButton(ButtonEntity):
         self._coordinator = coordinator
         self._importer = importer
         self.entity_description = description
-        self._attr_translation_key = description.translation_key
         self._attr_unique_id = description.key
 
     async def async_press(self) -> None:
@@ -163,7 +162,6 @@ class BeestatFilterChangedButton(
         """Return whether the thermostat is currently configured."""
 
         data = self.coordinator.data
-        return data is not None and any(
-            thermostat.thermostat_id == self._thermostat_id
-            for thermostat in data.config.thermostats
+        return (
+            data is not None and data.config.thermostat(self._thermostat_id) is not None
         )

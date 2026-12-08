@@ -6,7 +6,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from math import fsum, isfinite
-from typing import Any, cast
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from .config_model import BeestatConfig
@@ -46,20 +46,11 @@ class StatisticsSeries:
 
         return str(self.metadata["statistic_id"])
 
-    @property
-    def latest_start(self) -> datetime | None:
-        """Return the latest imported start timestamp."""
-
-        if not self.statistics:
-            return None
-        return cast(datetime, self.statistics[-1]["start"])
-
 
 @dataclass(frozen=True, slots=True)
 class CumulativeStatisticSeed:
     """Existing Recorder cumulative values immediately before an import window."""
 
-    start: datetime
     state: float
     sum: float
 
@@ -554,18 +545,14 @@ def _parse_summary_day_or_none(row: dict[str, Any]) -> date | None:
     return parse_iso_date_prefix(row.get("date"))
 
 
-def _parse_timestamp(value: str, local_tz: ZoneInfo) -> datetime:
-    parsed = datetime.fromisoformat(value)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(local_tz)
-
-
 def _parse_timestamp_day(value: Any, local_tz: ZoneInfo) -> date | None:
     if value is None:
         return None
     try:
-        return _parse_timestamp(str(value), local_tz).date()
+        parsed = datetime.fromisoformat(str(value))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(local_tz).date()
     except OverflowError, ValueError:
         return None
 

@@ -8,6 +8,7 @@ import probatio
 from homeassistant.helpers import config_validation as cv
 
 from .hourly_history_contract import (
+    CONTRACT_VERSION,
     DAILY_POLICY,
     MAX_BUCKETS,
     MAX_QUANTITIES,
@@ -33,43 +34,43 @@ _QUANTITIES = probatio.All(
 )
 _REVISION = probatio.All(integer, probatio.Range(min=0))
 _SHORT_TEXT = probatio.All(cv.string, probatio.Length(min=1, max=256))
+
+
+def distinct_consumers(consumers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if len({item["consumer_id"] for item in consumers}) != len(consumers):
+        raise probatio.Invalid("consumer_id values must be distinct")
+    return consumers
+
+
 _CONSUMERS = probatio.Schema(
     {
-        probatio.Required("contract_version"): 3,
+        probatio.Required("contract_version"): CONTRACT_VERSION,
         probatio.Required("consumers"): probatio.All(
             [
                 {
                     probatio.Required("consumer_id"): _SHORT_TEXT,
                     probatio.Required("version"): _SHORT_TEXT,
-                    probatio.Required("history_contract"): 3,
+                    probatio.Required("history_contract"): CONTRACT_VERSION,
                     probatio.Required("daily_policy"): DAILY_POLICY,
                 }
             ],
             probatio.Length(min=1, max=16),
+            distinct_consumers,
         ),
     }
 )
 
+_STAGE_FILE = {
+    probatio.Required("config_entry_id"): cv.string,
+    probatio.Required("file_id"): probatio.All(
+        cv.string, probatio.Length(min=1, max=128)
+    ),
+    probatio.Required("sha256"): require_digest,
+}
 STAGE_HISTORY_SCHEMA = probatio.Schema(
-    {
-        probatio.Required("config_entry_id"): cv.string,
-        probatio.Required("file_id"): probatio.All(
-            cv.string, probatio.Length(min=1, max=128)
-        ),
-        probatio.Required("sha256"): require_digest,
-        probatio.Required("manifest"): dict,
-    }
+    {**_STAGE_FILE, probatio.Required("manifest"): dict}
 )
-
-STAGE_CORRECTION_SCHEMA = probatio.Schema(
-    {
-        probatio.Required("config_entry_id"): cv.string,
-        probatio.Required("file_id"): probatio.All(
-            cv.string, probatio.Length(min=1, max=128)
-        ),
-        probatio.Required("sha256"): require_digest,
-    }
-)
+STAGE_CORRECTION_SCHEMA = probatio.Schema(_STAGE_FILE)
 
 PLAN_HISTORY_SCHEMA = probatio.Schema(
     {
@@ -110,7 +111,7 @@ APPLY_HISTORY_SCHEMA = probatio.Schema(
 COVERAGE_HISTORY_SCHEMA = probatio.Schema(
     {
         probatio.Required("config_entry_id"): cv.string,
-        probatio.Required("contract_version"): 3,
+        probatio.Required("contract_version"): CONTRACT_VERSION,
         probatio.Required("quantity_ids"): _QUANTITIES,
         probatio.Required("start"): cv.datetime,
         probatio.Required("end"): cv.datetime,

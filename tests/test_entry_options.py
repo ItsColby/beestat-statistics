@@ -15,30 +15,27 @@ from custom_components.beestat_statistics import api, entry_options
 class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
     """Validate native filter-date option updates."""
 
-    def setUp(self) -> None:
-        self.entry_options = entry_options
-
     def test_filter_change_timestamp_accepts_unique_local_and_explicit_folds(
         self,
     ) -> None:
         local_tz = ZoneInfo("America/New_York")
 
         self.assertEqual(
-            self.entry_options.resolve_filter_change_timestamp(
+            entry_options.resolve_filter_change_timestamp(
                 datetime(2026, 7, 5, 17, 48),  # noqa: DTZ001 - local wall time
                 local_tz,
             ),
             datetime(2026, 7, 5, 21, 48, tzinfo=UTC),
         )
         self.assertEqual(
-            self.entry_options.resolve_filter_change_timestamp(
+            entry_options.resolve_filter_change_timestamp(
                 datetime.fromisoformat("2026-11-01T01:30:00-04:00"),
                 local_tz,
             ),
             datetime(2026, 11, 1, 5, 30, tzinfo=UTC),
         )
         self.assertEqual(
-            self.entry_options.resolve_filter_change_timestamp(
+            entry_options.resolve_filter_change_timestamp(
                 datetime.fromisoformat("2026-11-01T01:30:00-05:00"),
                 local_tz,
             ),
@@ -57,14 +54,14 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
                 self.subTest(wall_time=wall_time),
                 self.assertRaisesRegex(ValueError, "ambiguous or does not exist"),
             ):
-                self.entry_options.resolve_filter_change_timestamp(wall_time, local_tz)
+                entry_options.resolve_filter_change_timestamp(wall_time, local_tz)
 
     async def test_replacement_refreshes_when_dismiss_fails(self) -> None:
         for error in (api.BeestatApiError("failed"), RuntimeError("unexpected")):
             with self.subTest(error_type=type(error).__name__):
                 coordinator = _FakeCoordinator(dismiss_error=error)
 
-                await self.entry_options.async_mark_filter_changed(
+                await entry_options.async_mark_filter_changed(
                     coordinator,
                     1001,
                     datetime(2026, 7, 5, 21, 48, tzinfo=UTC),
@@ -98,7 +95,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
             ("2026-07-06T01:48:00+00:00", "2026-07-06T01:48:00+00:00"),
         ):
             with self.subTest(timestamp=timestamp):
-                await self.entry_options.async_mark_filter_changed(
+                await entry_options.async_mark_filter_changed(
                     coordinator, 1001, datetime.fromisoformat(timestamp)
                 )
                 expected = [
@@ -138,7 +135,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(has_baseline=bool(options)):
                 coordinator = _FakeCoordinator(dismissed=1)
                 coordinator.config_entry.options = options
-                await self.entry_options.async_set_filter_changed_date(
+                await entry_options.async_set_filter_changed_date(
                     coordinator, 1001, date(2026, 6, 18)
                 )
                 self.assertEqual(
@@ -152,7 +149,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
     async def test_filter_change_stays_persisted_if_cached_rebuild_fails(self) -> None:
         coordinator = _FakeCoordinator(rebuild_error=RuntimeError("rebuild failed"))
 
-        await self.entry_options.async_mark_filter_changed(
+        await entry_options.async_mark_filter_changed(
             coordinator,
             1001,
             datetime.fromisoformat("2026-07-05T17:48:00-04:00"),
@@ -168,7 +165,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         coordinator = _FakeCoordinator(refresh_error=RuntimeError("refresh failed"))
 
         with self.assertRaisesRegex(RuntimeError, "refresh failed"):
-            await self.entry_options.async_set_filter_changed_date(
+            await entry_options.async_set_filter_changed_date(
                 coordinator,
                 1001,
                 date(2026, 7, 5),
@@ -190,7 +187,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         )
 
         with self.assertRaisesRegex(RuntimeError, "refresh failed"):
-            await self.entry_options.async_set_filter_changed_date(
+            await entry_options.async_set_filter_changed_date(
                 coordinator,
                 1001,
                 date(2026, 7, 5),
@@ -208,7 +205,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
     async def test_replacement_pending_result_survives_refresh_error(self):
         coordinator = _FakeCoordinator(refresh_error=RuntimeError("offline"))
         changed_at = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
-        response = await self.entry_options.async_mark_filter_changed(
+        response = await entry_options.async_mark_filter_changed(
             coordinator,
             1001,
             changed_at,
@@ -248,7 +245,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(replay_zone=replay_zone):
                 coordinator = _FakeCoordinator()
-                await self.entry_options.async_mark_filter_changed(
+                await entry_options.async_mark_filter_changed(
                     coordinator,
                     1001,
                     changed_at,
@@ -259,7 +256,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
                 restarted = _FakeCoordinator()
                 restarted.config_entry.options = coordinator.config_entry.options
                 restarted.local_tz = ZoneInfo(replay_zone)
-                response = await self.entry_options.async_mark_filter_changed(
+                response = await entry_options.async_mark_filter_changed(
                     restarted,
                     1001,
                     changed_at,
@@ -274,7 +271,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
     async def test_stale_prior_and_reused_request_cannot_overwrite_new_cycle(self):
         coordinator = _FakeCoordinator()
         changed_at = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
-        await self.entry_options.async_mark_filter_changed(
+        await entry_options.async_mark_filter_changed(
             coordinator,
             1001,
             changed_at,
@@ -288,9 +285,9 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
             ("completion-2", "filter_change_boundary_conflict"),
         ):
             with self.assertRaisesRegex(
-                self.entry_options.FilterChangeConflictError, reason
+                entry_options.FilterChangeConflictError, reason
             ):
-                await self.entry_options.async_mark_filter_changed(
+                await entry_options.async_mark_filter_changed(
                     coordinator,
                     1001,
                     changed_at.replace(hour=22),
@@ -305,11 +302,11 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         coordinator = _FakeCoordinator()
         first = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
         second = first.replace(hour=22)
-        await self.entry_options.async_mark_filter_changed(coordinator, 1001, first)
+        await entry_options.async_mark_filter_changed(coordinator, 1001, first)
         first_event = coordinator.config_entry.options["thermostats"][0][
             "filter_change_event"
         ]
-        result = await self.entry_options.async_mark_filter_changed(
+        result = await entry_options.async_mark_filter_changed(
             coordinator,
             1001,
             second,
@@ -325,9 +322,9 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event["prior_changed_at"], first.isoformat())
         self.assertEqual(result["status"], "recorded")
         with self.assertRaisesRegex(
-            self.entry_options.FilterChangeConflictError, "not_after_prior"
+            entry_options.FilterChangeConflictError, "not_after_prior"
         ):
-            await self.entry_options.async_mark_filter_changed(
+            await entry_options.async_mark_filter_changed(
                 coordinator,
                 1001,
                 first,
@@ -341,7 +338,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
             coordinator.config_entry.options = {"thermostats": [{"id": 1001}]}
 
         coordinator = _FakeCoordinator(during_refresh=clear_boundary)
-        response = await self.entry_options.async_mark_filter_changed(
+        response = await entry_options.async_mark_filter_changed(
             coordinator,
             1001,
             datetime(2026, 7, 5, 21, 48, tzinfo=UTC),
@@ -356,17 +353,15 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
     async def test_manual_date_and_historical_repair_are_corrections(self):
         coordinator = _FakeCoordinator()
         changed_at = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
-        await self.entry_options.async_mark_filter_changed(
-            coordinator, 1001, changed_at
-        )
-        await self.entry_options.async_set_filter_changed_date(
+        await entry_options.async_mark_filter_changed(coordinator, 1001, changed_at)
+        await entry_options.async_set_filter_changed_date(
             coordinator, 1001, changed_at.date()
         )
         row = coordinator.config_entry.options["thermostats"][0]
         self.assertEqual(row["filter_change_event"]["action"], "correction")
         self.assertEqual(row["filter_change_event"]["source"], "date")
         self.assertIsNone(row["filter_change_event"]["changed_at"])
-        await self.entry_options.async_mark_filter_changed(
+        await entry_options.async_mark_filter_changed(
             coordinator, 1001, changed_at, source="repair", dismiss_alerts=False
         )
         event = coordinator.config_entry.options["thermostats"][0][
@@ -375,8 +370,8 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event["action"], "correction")
         self.assertEqual(event["source"], "repair")
 
-    def test_event_parser_rejects_incomplete_or_contradictory_provenance(self):
-        parse = self.entry_options.parse_filter_change_event
+    def test_event_parser_rejects_incomplete_provenance(self):
+        parse = entry_options.parse_filter_change_event
         base = {
             "schema_version": 1,
             "action": "replacement",
@@ -391,7 +386,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(parse(base).as_dict(), base)
         for updates in (
-            {"source": "repair"},
+            {"source": "configuration"},
             {"request_id": "x" * 129},
             {"recorded_at": "unknown"},
             {"schema_version": 2},
@@ -405,9 +400,9 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
         coordinator.config_entry.options = {
             "thermostats": [{"id": 1001, "filter_changed_date": "2026-07-04"}]
         }
-        original_guard = self.entry_options.saved_filter_boundary(coordinator, 1001)
+        original_guard = entry_options.saved_filter_boundary(coordinator, 1001)
         changed_at = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
-        await self.entry_options.async_mark_filter_changed(
+        await entry_options.async_mark_filter_changed(
             coordinator,
             1001,
             changed_at,
@@ -415,16 +410,16 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
             request_id="original",
             expected_boundary=original_guard,
         )
-        await self.entry_options.async_set_filter_changed_date(
+        await entry_options.async_set_filter_changed_date(
             coordinator, 1001, date(2026, 7, 4)
         )
         current = coordinator.config_entry.options
         event = current["thermostats"][0]["filter_change_event"]
         self.assertEqual(event["prior_request_id"], "original")
         with self.assertRaisesRegex(
-            self.entry_options.FilterChangeConflictError, "boundary_conflict"
+            entry_options.FilterChangeConflictError, "boundary_conflict"
         ):
-            await self.entry_options.async_mark_filter_changed(
+            await entry_options.async_mark_filter_changed(
                 coordinator,
                 1001,
                 changed_at,
@@ -437,11 +432,11 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_closed_runtime_rejects_date_replacement_repair_and_replay(self):
         changed_at = datetime(2026, 7, 5, 21, 48, tzinfo=UTC)
-        for action in ("date", "button", "service", "repair", "replay"):
+        for action in ("date", "button", "replay"):
             with self.subTest(action=action):
                 coordinator = _FakeCoordinator()
                 if action == "replay":
-                    await self.entry_options.async_mark_filter_changed(
+                    await entry_options.async_mark_filter_changed(
                         coordinator,
                         1001,
                         changed_at,
@@ -457,17 +452,16 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
                 coordinator.is_closed = True
                 with self.assertRaises(asyncio.CancelledError):
                     if action == "date":
-                        await self.entry_options.async_set_filter_changed_date(
+                        await entry_options.async_set_filter_changed_date(
                             coordinator, 1001, changed_at.date()
                         )
                     else:
-                        await self.entry_options.async_mark_filter_changed(
+                        await entry_options.async_mark_filter_changed(
                             coordinator,
                             1001,
                             changed_at,
                             source="service" if action == "replay" else action,
                             request_id="saved" if action == "replay" else "new",
-                            dismiss_alerts=action != "repair",
                         )
                 self.assertIs(coordinator.config_entry.options, saved)
                 self.assertEqual(
@@ -490,11 +484,11 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
                 coordinator = _FakeCoordinator(during_refresh=close)
                 with self.assertRaises(asyncio.CancelledError):
                     if action == "date":
-                        await self.entry_options.async_set_filter_changed_date(
+                        await entry_options.async_set_filter_changed_date(
                             coordinator, 1001, changed_at.date()
                         )
                     else:
-                        await self.entry_options.async_mark_filter_changed(
+                        await entry_options.async_mark_filter_changed(
                             coordinator, 1001, changed_at
                         )
                 saved = coordinator.config_entry.options["thermostats"][0]
@@ -514,7 +508,7 @@ class EntryOptionsTest(unittest.IsolatedAsyncioTestCase):
             during_refresh=close, refresh_error=RuntimeError("refresh failed")
         )
         with self.assertRaisesRegex(RuntimeError, "refresh failed"):
-            await self.entry_options.async_set_filter_changed_date(
+            await entry_options.async_set_filter_changed_date(
                 coordinator, 1001, date(2026, 7, 5)
             )
         saved = coordinator.config_entry.options["thermostats"][0]

@@ -85,7 +85,7 @@ async def _runtime(hass, freezer, monkeypatch, tmp_path):
             monkeypatch.setattr(owner, method, spy, raising=False)
             forbidden.append(spy)
     recorder = importer.hourly._recorder
-    snapshots = AsyncMock(return_value=RecorderSnapshot(complete=True))
+    snapshots = AsyncMock(return_value=RecorderSnapshot())
     submit = Mock(side_effect=AssertionError("Unrequested Recorder write"))
     monkeypatch.setattr(recorder, "async_snapshot_range", snapshots)
     monkeypatch.setattr(recorder, "submit", submit)
@@ -143,9 +143,9 @@ def _content():
     ).encode()
 
 
-def _plan_request(runtime, source_id="0" * 64):
+def _plan_request(entry_id, source_id="0" * 64):
     return {
-        "config_entry_id": runtime.entry.entry_id,
+        "config_entry_id": entry_id,
         "source_ids": [source_id],
         "quantity_ids": [QUANTITY],
         "start": START.isoformat(),
@@ -169,6 +169,14 @@ def _plan_request(runtime, source_id="0" * 64):
     }
 
 
+async def _refresh_pass(runtime, *, days=1, rebuilding=False):
+    """Run one routine refresh under the importer lock and return its reason."""
+    async with runtime.importer._lock:
+        return await runtime.importer._async_refresh_hourly_history(
+            lookback_days=days, rebuilding=rebuilding
+        )
+
+
 def _request(runtime, service):
     entry_id = runtime.entry.entry_id
     if service == "stage_hourly_source":
@@ -179,12 +187,12 @@ def _request(runtime, service):
             "manifest": _manifest(runtime),
         }
     if service == "plan_hourly_history":
-        return _plan_request(runtime)
+        return _plan_request(entry_id)
     if service == "apply_hourly_history":
         return {
             "config_entry_id": entry_id,
             "plan_digest": "0" * 64,
-            "plan": _plan_request(runtime),
+            "plan": _plan_request(entry_id),
         }
     if service == "get_configuration":
         return {"config_entry_id": entry_id}
@@ -295,7 +303,6 @@ async def _adopted(
         return RecorderSnapshot(
             tuple(rows[stamp] for stamp in sorted(rows) if start <= stamp < end),
             deepcopy(metadata),
-            complete=True,
         )
 
     def submit(metadata, rows):
@@ -312,7 +319,7 @@ async def _adopted(
     receipt = await _stage(runtime, monkeypatch, tmp_path, Context(user_id=admin.id))
     async with runtime.importer._lock:
         context = runtime.importer._history_context()
-        request = _plan_request(runtime, receipt["source_id"])
+        request = _plan_request(runtime.entry.entry_id, receipt["source_id"])
         if detailed:
             request["quantity_ids"] = ["thermostat:1:humidifier_runtime_hours"]
         plan = await runtime.importer.hourly.async_plan_history(

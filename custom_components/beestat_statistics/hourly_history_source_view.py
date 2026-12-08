@@ -16,9 +16,14 @@ from typing import Any
 from .const import HOURLY_V2_SUFFIX
 from .hourly_correction_store import Corrections
 from .hourly_corrections import project
-from .hourly_history_contract import bounds, digest, require_digest, utc
+from .hourly_history_contract import (
+    EVALUATION_VERSION,
+    bounds,
+    digest,
+    require_digest,
+    utc,
+)
 from .hourly_history_holds import WriterHolds
-from .hourly_history_root import _ROOT_VERSIONS
 from .hourly_history_values import build_history_series
 from .hourly_import_core import HourlyImportError
 from .hourly_sources import (
@@ -73,6 +78,16 @@ def _contract(
     return result
 
 
+def _horizons(sources: list[dict[str, Any]]) -> dict[int, datetime]:
+    """Return each thermostat's latest provider source end."""
+    horizons: dict[int, datetime] = {}
+    for source in sources:
+        manifest = source["manifest"]
+        owner, end = manifest["thermostat_id"], utc(manifest["source_end"])
+        horizons[owner] = max(horizons.get(owner, end), end)
+    return horizons
+
+
 def month_windows(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
     result = []
     while start < end:
@@ -95,12 +110,9 @@ class WriterSources(WriterHolds):
         request: dict[str, Any],
         state: dict[str, Any] | None,
         context: dict[str, Any],
-        provider_order: dict[str, Any] | None,
         provider_supersedes: dict[str, Any] | None,
     ) -> tuple[Any, dict[str, Any]]:
-        history = (
-            state["history"] if state and state["version"] in _ROOT_VERSIONS else {}
-        )
+        history = state["history"] if state else {}
         correction_index, documents = await Corrections(self).resolve(
             request, history, context
         )
@@ -108,7 +120,6 @@ class WriterSources(WriterHolds):
             request,
             state,
             correction_index,
-            provider_order,
             provider_supersedes,
             context,
         )
@@ -126,21 +137,15 @@ class WriterSources(WriterHolds):
             source_request,
             {**history, "corrections": correction_index},
             context,
-            provider_order,
             provider_supersedes,
         )
         thermostats: dict[int, list[dict[str, Any]]] = {}
         sensors: dict[int, list[dict[str, Any]]] = {}
-        horizons: dict[int, datetime] = {}
         for resource in merged["resources"].values():
             target = (
                 thermostats if resource["resource"] == "runtime_thermostat" else sensors
             )
             target[resource["resource_id"]] = resource["rows"]
-        for source in sources:
-            manifest = source["manifest"]
-            owner, end = manifest["thermostat_id"], utc(manifest["source_end"])
-            horizons[owner] = max(horizons.get(owner, end), end)
         first, end = bounds(request["start"], request["end"])
         identity = context["identity"]
         raw_series = await self.cpu(
@@ -151,7 +156,7 @@ class WriterSources(WriterHolds):
             start=first,
             end=end,
             evaluated_at=utc(request["evaluated_at"]),
-            source_end_by_thermostat=horizons,
+            source_end_by_thermostat=_horizons(sources),
             existing_statistic_ids=tuple(
                 base.removesuffix(HOURLY_V2_SUFFIX) for base in identity["resources"]
             ),
@@ -193,7 +198,6 @@ class WriterSources(WriterHolds):
         request: dict[str, Any],
         history: dict[str, Any],
         context: dict[str, Any],
-        provider_order: dict[str, Any] | None = None,
         provider_supersedes: dict[str, Any] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         first, end = bounds(request["start"], request["end"])
@@ -216,26 +220,16 @@ class WriterSources(WriterHolds):
         anchors = dict(history.get("first_provider", {}))
         for key, value in first_provider_points(declarations).items():
             anchors[key] = min(anchors.get(key, value), value)
-        order = (
-            provider_order
-            if provider_order is not None
-            else history.get("provider_order", {})
-        )
         supersedes = (
             provider_supersedes
             if provider_supersedes is not None
             else history.get("provider_supersedes", {})
         )
-        archive_policy = (
-            "provider_gaps"
-            if request["archive_policy"] == "provider_gaps"
-            else request["archive_policy"] == "before_first_provider"
-        )
+        archive_policy = request["archive_policy"]
         merged = await self.cpu(
             merge_source_bundle,
             sources,
             archive_policy=archive_policy,
-            provider_order=order,
             first_provider=anchors,
             provider_supersedes=supersedes,
             context=context,
@@ -247,7 +241,6 @@ class WriterSources(WriterHolds):
         redundancy = await self.cpu(
             source_redundancy,
             sources,
-            provider_order=order,
             provider_supersedes=supersedes,
             window=(first, end),
             protected=held | (requested - cataloged) | correction_sources,
@@ -261,7 +254,6 @@ class WriterSources(WriterHolds):
                 merge_source_bundle,
                 kept,
                 archive_policy=archive_policy,
-                provider_order=order,
                 first_provider=anchors,
                 provider_supersedes=contracted,
                 context=context,
@@ -325,7 +317,7 @@ class WriterSources(WriterHolds):
             {
                 "catalog": references,
                 "first_provider": anchors,
-                "provider_order": order,
+                "provider_order": {},
                 "provider_supersedes": supersedes,
             }
         )
@@ -373,7 +365,7 @@ class WriterSources(WriterHolds):
         self, request: dict[str, Any], context: dict[str, Any]
     ) -> dict[str, Any]:
         state = await self.root(context)
-        if not state or state["version"] not in _ROOT_VERSIONS:
+        if not state:
             raise HourlyImportError("history_source_baseline_unadopted")
         history = state["history"]
         if state["operation"]["status"] != "completed" or state.get("pending"):
@@ -402,10 +394,10 @@ class WriterSources(WriterHolds):
             "start": first.isoformat(),
             "end": end.isoformat(),
             "source_revision": history["source_revision"],
-            "evaluation_version": "beestat_points_delta_v1",
+            "evaluation_version": EVALUATION_VERSION,
             "identity": self.binding(context)["identity"],
             "resources": resources,
-            "provider_order": history.get("provider_order", {}),
+            "provider_order": {},
             "provider_supersedes": history.get("provider_supersedes", {}),
             "acquisitions": self.acquisitions(sources),
             "first_provider": history.get("first_provider", {}),
@@ -436,7 +428,7 @@ class WriterSources(WriterHolds):
                     continue
                 stamp = instant.isoformat()
                 kept.append(row)
-                resource.setdefault("slots", {}).setdefault(stamp, {})["row"] = row
+                resource["slots"].setdefault(stamp, {})["row"] = row
             resource["rows"] = kept
         return resources
 
@@ -453,11 +445,7 @@ class WriterSources(WriterHolds):
         holds the day and the others retire. A day is closed once it ends by
         both the current hour and its thermostat's provider horizon.
         """
-        horizons: dict[int, datetime] = {}
-        for source in sources:
-            manifest = source["manifest"]
-            owner, end = manifest["thermostat_id"], utc(manifest["source_end"])
-            horizons[owner] = max(horizons.get(owner, end), end)
+        horizons = _horizons(sources)
         result: dict[str, list[str]] = {}
         for key, days in merged["maximal_days"].items():
             owner = merged["resources"][key]["thermostat_id"]
@@ -490,8 +478,7 @@ class WriterSources(WriterHolds):
 
         Precedence uses the transitive closure, so dropping predecessors that
         another listed predecessor already reaches keeps it exact while the
-        relation grows linearly. Lists left unreduced by earlier releases are
-        reduced once on the next delta.
+        relation grows linearly.
         """
         result = deepcopy(existing)
         for key, names in self.acquisitions(fresh).items():
@@ -499,7 +486,4 @@ class WriterSources(WriterHolds):
             for name in names:
                 predecessors = set(baseline["acquisitions"].get(key, ())) - {name}
                 edges[name] = _nearest(edges, predecessors)
-            for newer, older in list(edges.items()):
-                if len(older) > 1:
-                    edges[newer] = _nearest(edges, set(older))
         return result

@@ -3,30 +3,25 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from hashlib import sha256
 from math import ceil
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .config_model import ConfiguredThermostat
-    from .coordinator import ThermostatRuntimeSummary
+    from .coordinator import BeestatRuntimeData, ThermostatRuntimeSummary
 
 FILTER_FORECAST_QUALITY_FIELDS = frozenset(
     {
-        "runtime_observed_hours",
         "runtime_coverage",
         "runtime_is_lower_bound",
         "runtime_source_data_end",
         "runtime_unknown_interval_minutes",
         "earliest_due_date",
         "runtime_boundary_uncertainty_minutes",
-        "runtime_boundary_precision_minutes",
         "runtime_threshold_reached",
         "boundary_status",
-        "runtime_forecast_basis",
-        "remaining_runtime_hours_is_upper_bound",
-        "runtime_due_date_is_projection",
         "recent_runtime_window_start",
         "recent_runtime_window_end",
         "recent_runtime_complete_days",
@@ -54,18 +49,13 @@ class FilterForecast:
     days_remaining: int | None
     due: bool | None
     due_soon: bool | None
-    runtime_observed_hours: float | None = None
     runtime_coverage: str = "unknown"
     runtime_is_lower_bound: bool = True
     runtime_source_data_end: datetime | None = None
     runtime_unknown_interval_minutes: float | None = None
     runtime_boundary_uncertainty_minutes: float = 0.0
-    runtime_boundary_precision_minutes: int = 5
     runtime_threshold_reached: bool | None = None
     boundary_status: str = "pending_data"
-    runtime_forecast_basis: str = "unavailable"
-    remaining_runtime_hours_is_upper_bound: bool = True
-    runtime_due_date_is_projection: bool = True
     recent_runtime_window_start: date | None = None
     recent_runtime_window_end: date | None = None
     recent_runtime_complete_days: int = 0
@@ -74,6 +64,18 @@ class FilterForecast:
     earliest_due_date: date | None = None
     # Revision input; the published uncertainty also includes the unreported tail.
     runtime_source_unknown_interval_minutes: float | None = None
+
+
+def forecast_for(
+    data: BeestatRuntimeData, thermostat: ConfiguredThermostat, local_tz: tzinfo
+) -> FilterForecast:
+    """Return today's forecast for a configured thermostat from runtime data."""
+
+    return build_filter_forecast(
+        thermostat,
+        data.thermostats.get(thermostat.thermostat_id),
+        today=data.projected_at.astimezone(local_tz).date(),
+    )
 
 
 def build_filter_forecast(
@@ -155,13 +157,6 @@ def build_filter_forecast(
             else None
         )
     lower_bound = observation.is_lower_bound if observation is not None else True
-    forecast_basis = (
-        "unavailable"
-        if runtime_due_date is None
-        else "observed_lower_bound_projection"
-        if lower_bound
-        else "complete_source_projection"
-    )
     return FilterForecast(
         changed_date=changed_date,
         changed_at=thermostat.filter_changed_at,
@@ -178,7 +173,6 @@ def build_filter_forecast(
         days_remaining=days_remaining,
         due=due,
         due_soon=due_soon,
-        runtime_observed_hours=runtime_hours,
         runtime_coverage=observation.coverage if observation is not None else "unknown",
         runtime_is_lower_bound=lower_bound,
         runtime_source_data_end=observation.source_data_end
@@ -199,9 +193,6 @@ def build_filter_forecast(
         boundary_status=observation.boundary_status
         if observation is not None
         else "pending_data",
-        runtime_forecast_basis=forecast_basis,
-        remaining_runtime_hours_is_upper_bound=lower_bound,
-        runtime_due_date_is_projection=threshold_reached is not True,
         recent_runtime_window_start=rate.window_start if rate is not None else None,
         recent_runtime_window_end=rate.window_end if rate is not None else None,
         recent_runtime_complete_days=rate.complete_days if rate is not None else 0,

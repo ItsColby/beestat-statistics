@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .hourly_history_contract import (
-    DAILY_POLICY,
+    CONTRACT_VERSION,
     MAX_QUANTITIES,
     MAX_SOURCE_CHUNKS,
     ROUTINE_LOOKBACK_DAYS,
@@ -26,7 +26,6 @@ from .hourly_history_contract import (
     unmapped_sensor,
     utc,
 )
-from .hourly_history_root import _ROOT_VERSIONS
 from .hourly_history_source_view import WriterSources, month_windows
 from .hourly_import_core import HourlyImportError, _metadata, _row
 from .hourly_rows import HourlyStatisticRow
@@ -72,29 +71,6 @@ def _sealed(batch: dict[str, Any]) -> dict[str, Any]:
     sealed = {key: value for key, value in batch.items() if key != "proof"}
     sealed["proof_object"] = digest(batch["proof"])
     return sealed
-
-
-def _validate_consumers(consumer: dict[str, Any]) -> None:
-    if (
-        not isinstance(consumer, dict)
-        or consumer.get("contract_version") != 3
-        or not isinstance(consumer.get("consumers"), list)
-        or not 1 <= len(consumer["consumers"]) <= 16
-    ):
-        raise HourlyImportError("history_consumer_contract_invalid")
-    seen: set[str] = set()
-    for item in consumer["consumers"]:
-        if (
-            item.get("history_contract") != 3
-            or item.get("daily_policy") != DAILY_POLICY
-            or not all(
-                isinstance(item.get(key), str) and 0 < len(item[key]) <= 256
-                for key in ("consumer_id", "version")
-            )
-            or item["consumer_id"] in seen
-        ):
-            raise HourlyImportError("history_consumer_contract_invalid")
-        seen.add(item["consumer_id"])
 
 
 def _validate_owned_rows(
@@ -145,24 +121,6 @@ class WriterPlanning(WriterSources):
             raise HourlyImportError("history_corrections_invalid")
         for reference in corrections:
             require_digest(reference)
-        if (
-            request["archive_policy"]
-            not in {"reject", "before_first_provider", "provider_gaps"}
-            or request["daily_policy"] != DAILY_POLICY
-        ):
-            raise HourlyImportError("history_policy_invalid")
-        for field in ("operation_id", "recovery_reference"):
-            if (
-                not isinstance(request[field], str)
-                or not 1 <= len(request[field]) <= 256
-            ):
-                raise HourlyImportError("history_operation_binding_invalid")
-        if (
-            type(request["expected_revision"]) is not int
-            or request["expected_revision"] < 0
-        ):
-            raise HourlyImportError("history_revision_invalid")
-        _validate_consumers(request["consumer_contract"])
         evaluated = utc(request.get("evaluated_at", context["evaluated_at"]))
         if evaluated > utc(context["evaluated_at"]):
             raise HourlyImportError("history_evaluation_in_future")
@@ -281,7 +239,7 @@ class WriterPlanning(WriterSources):
         # The proof binds each hour's own lineage, not the whole-catalog
         # revision, so an untouched month's proof stays byte-identical.
         proof = {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "quantity_id": item.descriptor["quantity_id"],
             "month": month,
             "metadata": item.metadata,
@@ -318,7 +276,6 @@ class WriterPlanning(WriterSources):
         self,
         request: dict[str, Any],
         context: dict[str, Any],
-        provider_order: dict[str, Any] | None = None,
         provider_supersedes: dict[str, Any] | None = None,
         *,
         changed_only: bool = False,
@@ -331,18 +288,13 @@ class WriterPlanning(WriterSources):
         if state and (
             state.get("pending")
             or state.get("phase") == "prepared"
-            or (
-                state.get("version") in _ROOT_VERSIONS
-                and state["operation"]["status"] != "completed"
-            )
+            or state["operation"]["status"] != "completed"
         ):
             raise HourlyImportError("history_operation_pending")
         built, merged = await self.built(
-            normalized, state, context, provider_order, provider_supersedes
+            normalized, state, context, provider_supersedes
         )
-        history = (
-            state["history"] if state and state["version"] in _ROOT_VERSIONS else {}
-        )
+        history = state["history"] if state else {}
         batches: list[dict[str, Any]] = []
         descriptors: list[dict[str, Any]] = []
         metadata: dict[str, Any] = {}
@@ -403,20 +355,13 @@ class WriterPlanning(WriterSources):
         if len(routine) > MAX_QUANTITIES:
             raise HourlyImportError(ROUTINE_QUANTITIES_EXCEEDED)
         manifest = {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "request": normalized,
             "binding": self.binding(context),
-            "provider_order": deepcopy(
-                provider_order
-                if provider_order is not None
-                else history.get("provider_order", {})
-            ),
+            # Retired input kept so sealed plan digests stay valid.
+            "provider_order": {},
             "provider_supersedes": deepcopy(merged["provider_supersedes"]),
-            "routine_policy": {
-                "lookback_days": ROUTINE_LOOKBACK_DAYS,
-                "cadence_hours": 6,
-                "provider_corrections": True,
-            },
+            "routine_policy": {"lookback_days": ROUTINE_LOOKBACK_DAYS},
             "source_ids": merged["source_ids"],
             "source_revision": merged["source_revision"],
             "source_catalog": merged["source_catalog"],
@@ -477,19 +422,12 @@ class WriterPlanning(WriterSources):
             request.get("detail_offset", 0),
             request.get("detail_limit", 100),
         )
-        if (
-            type(offset) is not int
-            or offset < 0
-            or type(limit) is not int
-            or not 1 <= limit <= 100
-        ):
-            raise HourlyImportError("history_detail_page_invalid")
         try:
             manifest, _, _ = await self.plan(request, context)
         except HourlyImportError as err:
             normalized = self.request(request, context)
             return {
-                "contract_version": 3,
+                "contract_version": CONTRACT_VERSION,
                 "status": "blocked",
                 "blocking_reasons": [str(err)],
                 "request": normalized,
@@ -501,7 +439,7 @@ class WriterPlanning(WriterSources):
             }
         total = len(manifest["batches"])
         return {
-            "contract_version": 3,
+            "contract_version": CONTRACT_VERSION,
             "status": "planned",
             "blocking_reasons": [],
             "request": manifest["request"],

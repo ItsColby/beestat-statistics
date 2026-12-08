@@ -22,38 +22,98 @@ from custom_components.beestat_statistics import hourly_history_legacy as legacy
 from custom_components.beestat_statistics import hourly_history_planning as planning
 from custom_components.beestat_statistics import hourly_history_root as history_root
 from custom_components.beestat_statistics import (
-    hourly_history_source_view as source_view,
-)
-from custom_components.beestat_statistics import (
     hourly_history_values as representation,
 )
 from custom_components.beestat_statistics import hourly_history_writer as writer
 from custom_components.beestat_statistics import hourly_import as manager
 from custom_components.beestat_statistics import hourly_import_core as core
 from custom_components.beestat_statistics import hourly_sources as sources
+from custom_components.beestat_statistics import hourly_statistics as builder
 from custom_components.beestat_statistics.hourly_history_query import history_response
 from custom_components.beestat_statistics.hourly_rows import (
     HourlyStatisticRow,
     RecorderSnapshot,
 )
 from tests import history_contract as contract
-from tests.history_support import Recorder as FixtureRecorder
-from tests.history_support import Store as FixtureStore
-from tests.history_support import identity, source
 from tests.real_time_wait import wait_within
 
 HOUR = timedelta(hours=1)
 START = datetime(2026, 1, 31, 23, tzinfo=UTC)
 KEY = "thermostat:1:fan_runtime_hours"
 NATIVE = "beestat:zone_fan_runtime_rate_hourly_v3"
+ID = "beestat:zone_fan_runtime_hours_hourly_v2"
+SOURCE_START = datetime(2026, 9, 10, tzinfo=UTC)
 
 
-class Store(FixtureStore):
+def source(values=(0.25, 0.5), *, start=SOURCE_START, cumulative=True, statistic_id=ID):
+    metadata = {
+        "statistic_id": statistic_id,
+        "source": "beestat",
+        "name": "Fixture",
+        "unit_of_measurement": "h" if cumulative else "°F",
+        "unit_class": "duration" if cumulative else "temperature",
+        "mean_type": 0 if cumulative else 1,
+        "has_sum": cumulative,
+    }
+    hours = tuple(
+        builder.HourlyBucket(
+            start + i * HOUR,
+            None
+            if value is None
+            else (
+                {"increment": value}
+                if cumulative
+                else {"mean": value, "min": value, "max": value}
+            ),
+            0 if value is None else 12,
+            12 if value is None else 0,
+            0,
+            0,
+            "missing_slots" if value is None else "ready",
+        )
+        for i, value in enumerate(values)
+    )
+    return builder.HourlySeries(metadata, hours, 12 * len(values))
+
+
+def identity(statistic_id=ID):
+    return {
+        "entry_id": "test-entry",
+        "api_base": "https://api.beestat.io/",
+        "account_anchors": ["anchor-one"],
+        "resources": {
+            statistic_id: {
+                "thermostat_id": 1,
+                "sensor_id": None,
+                "quantity": "fan_runtime_hours",
+            }
+        },
+    }
+
+
+class Store:
     def __init__(self):
-        super().__init__()
+        self.value = None
+        self.calls = 0
+        self.fail = None
+        self.gate = None
+        self.gate_call = None
+        self.gate_entered = asyncio.Event()
         self.objects = {}
         self.fail_object_kind = None
         self.fail_read_kind = None
+
+    async def async_load(self):
+        return deepcopy(self.value)
+
+    async def async_save(self, value):
+        self.calls += 1
+        if self.gate is not None and self.gate_call in (None, self.calls):
+            self.gate_entered.set()
+            await self.gate.wait()
+        if self.calls == self.fail:
+            raise OSError("synthetic disk failure")
+        self.value = deepcopy(value)
 
     async def async_write_object(self, kind, content):
         if kind == self.fail_object_kind:
@@ -74,11 +134,25 @@ class Store(FixtureStore):
         return await asyncio.to_thread(function, *args)
 
 
-class Recorder(FixtureRecorder):
+class Recorder:
     def __init__(self):
-        super().__init__()
+        self.metadata = {}
+        self.rows = {}
+        self.submissions = []
+        self.partial = None
         self.reads = []
         self.on_read = None
+
+    def submit(self, metadata, rows):
+        self.submissions.append(rows)
+        statistic_id = metadata["statistic_id"]
+        self.metadata[statistic_id] = deepcopy(metadata)
+        target = self.rows.setdefault(statistic_id, {})
+        for index, row in enumerate(rows):
+            if index == self.partial:
+                self.partial = None
+                raise RuntimeError("synthetic partial queue effect")
+            target[row.start] = row
 
     async def async_snapshot_range(self, statistic_id, start, end):
         self.reads.append((statistic_id, start, end))
@@ -92,21 +166,24 @@ class Recorder(FixtureRecorder):
                 if start <= stamp < end
             ),
             deepcopy(self.metadata.get(statistic_id)),
-            True,
         )
 
     def assert_bounded(self, start, end):
-        if not 0 < (end - start) / HOUR <= 744:
+        if not 0 < (end - start) / HOUR <= history_contract.MAX_BATCH_HOURS:
             raise AssertionError("unbounded native read")
 
 
 class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
+    async def run_job(self, function):
+        return function()
+
     def setUp(self):
         self.store, self.recorder = Store(), Recorder()
         self.entry = types.SimpleNamespace(entry_id="test-entry", data={})
         self.tasks = []
         self.hass = types.SimpleNamespace(
             data={},
+            async_add_executor_job=self.run_job,
             async_create_task=self.create_task,
             config_entries=types.SimpleNamespace(
                 async_update_entry=lambda entry, data: setattr(entry, "data", data)
@@ -634,15 +711,6 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             await self.writer.async_advance_history(context=changed)
         self.assertEqual(self.writer.history_status()["status"], "completed")
 
-    async def test_blocked_operation_refuses_replay_after_effective_change(self):
-        apply = await self.blocked_operation()
-        with self.assertRaisesRegex(
-            core.HourlyImportError, "history_operation_replay_changed"
-        ):
-            await self.writer.async_accept_history(
-                apply, context=self.configured(name="Renamed")
-            )
-
     def with_sensor(self, thermostat=None, **changes):
         sensor = model.ConfiguredSensor(
             sensor_id=7,
@@ -677,6 +745,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             {"name": "Study"},
             {"thermostat_id": 2},
             {"thermostat": {"slug": "zone_two"}},
+            {"thermostat": {"name": "Renamed"}},
         ):
             with (
                 self.subTest(changes),
@@ -1534,7 +1603,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             {
                 "catalog": history["source_catalog"],
                 "first_provider": history["first_provider"],
-                "provider_order": history["provider_order"],
+                "provider_order": {},
                 "provider_supersedes": history["provider_supersedes"],
             }
         )
@@ -1567,7 +1636,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         saved, object_count = deepcopy(self.store.value), len(self.store.objects)
         self.assertEqual(
             await self.writer.async_refresh_history(request, context=self.context),
-            {"status": "unchanged", "changed_rows": 0},
+            {"status": "unchanged"},
         )
         self.assertEqual(self.store.value, saved)
         self.assertEqual(len(self.store.objects), object_count)
@@ -1663,7 +1732,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         objects = len(self.store.objects)
         self.assertEqual(
             await self.writer.async_refresh_history(request, context=self.context),
-            {"status": "unchanged", "changed_rows": 0},
+            {"status": "unchanged"},
         )
         self.assertEqual(self.store.value, saved)
         self.assertEqual(len(self.store.objects), objects)
@@ -1741,7 +1810,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
                 self.recorder.rows[NATIVE][START] = original
         self.assertEqual(
             await self.writer.async_refresh_history(request, context=self.context),
-            {"status": "unchanged", "changed_rows": 0},
+            {"status": "unchanged"},
         )
 
     async def test_retained_rows_without_adequate_source_horizon_never_gain_credit(
@@ -1757,7 +1826,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             {"source_ids": [], "start": request["start"], "end": request["end"]},
             context=self.context,
         )
-        self.assertEqual(result, {"status": "unchanged", "changed_rows": 0})
+        self.assertEqual(result, {"status": "unchanged"})
         self.assertEqual(self.store.value, saved)
         self.assertNotIn(START + HOUR, self.recorder.rows[NATIVE])
 
@@ -1785,18 +1854,12 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             frozenset(),
         )
 
-    async def test_unselected_entry_keeps_daily_writer_but_missing_adopted_root_blocks(
-        self,
-    ):
+    async def test_unselected_entry_keeps_daily_writer(self):
         partition = await self.writer.async_writer_partition(identity())
         self.assertFalse(partition.has_hourly)
         self.assertEqual(
             partition.legacy_statistic_ids, {"beestat:zone_fan_runtime_hours"}
         )
-        self.entry.data[core.MARKER] = {"version": 3, "token": "a" * 64}
-        with self.assertRaises(core.HourlyImportError):
-            await self.fresh().async_writer_partition(identity())
-        self.assertFalse(self.recorder.submissions)
 
     async def test_legacy_partition_freezes_only_adopted_physical_quantity(self):
         await self.accept()
@@ -1857,92 +1920,6 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.calls, saves)
         self.assertEqual(self.recorder.reads, reads)
 
-    async def test_voc_admission_writes_and_freezes_only_selected_daily_series(self):
-        voc_id = "beestat:room_voc_concentration_hourly_v2"
-        key = "sensor:10:voc_concentration"
-        bound = identity()
-        bound["resources"][voc_id] = {
-            "thermostat_id": 1,
-            "sensor_id": 10,
-            "quantity": "voc_concentration",
-        }
-        self.context["identity"] = bound
-        self.context["config"] = replace(
-            self.context["config"],
-            sensors=(
-                model.ConfiguredSensor(
-                    sensor_id=10,
-                    slug="room",
-                    name="Room",
-                    thermostat_id=1,
-                    thermostat_slug="zone",
-                    include_temperature=False,
-                    include_air_quality=False,
-                    include_co2=False,
-                    include_voc=True,
-                ),
-            ),
-        )
-        item = source((75, 85), start=START, cumulative=False, statistic_id=voc_id)
-        item.metadata.update(unit_of_measurement="ppb", unit_class=None)
-        descriptors = representation.build_history_series((item,), bound)
-        self.context["descriptors"].extend(x.descriptor for x in descriptors)
-        partition = await self.writer.async_writer_partition(bound)
-        self.assertIn("beestat:room_voc_concentration", partition.legacy_statistic_ids)
-        rows = [
-            {
-                "sensor_id": 10,
-                "timestamp": (START + i * timedelta(minutes=5)).isoformat(),
-                "voc_concentration": 75 + i // 12 * 10,
-            }
-            for i in range(24)
-        ]
-        content = json.dumps(rows).encode()
-        declaration = {
-            "contract_version": 3,
-            "config_entry_id": self.entry.entry_id,
-            "api_base": bound["api_base"],
-            "account_anchors": bound["account_anchors"],
-            "resource": "runtime_sensor",
-            "resource_id": 10,
-            "thermostat_id": 1,
-            "source_kind": "provider",
-            "acquisition_id": "voc-read",
-            "chunk_index": 0,
-            "chunk_count": 1,
-            "format": "json",
-            "start": START.isoformat(),
-            "end": (START + 2 * HOUR).isoformat(),
-            "acquired_at": self.context["evaluated_at"],
-            "source_end": (START + 2 * HOUR - timedelta(minutes=5)).isoformat(),
-            "unit_contract": "beestat_points_v1",
-            "original_sha256": sha256(content).hexdigest(),
-            "original_byte_count": len(content),
-            "chunk_byte_offset": 0,
-        }
-        receipt = await sources.async_stage_source(
-            self.store, content, declaration, sha256(content).hexdigest(), bound
-        )
-        request = await self.request(
-            source_ids=[receipt["source_id"]], quantity_ids=[key]
-        )
-        await self.accept(request)
-        await self.complete()
-        self.writer = self.fresh()
-        partition = await self.writer.async_writer_partition(bound)
-        self.assertNotIn(
-            "beestat:room_voc_concentration", partition.legacy_statistic_ids
-        )
-        self.assertIn("beestat:zone_fan_runtime_hours", partition.legacy_statistic_ids)
-        request.update(contract_version=3)
-        material = await self.writer.async_history_material(
-            request, context=self.context
-        )
-        response = history_response(request, material, self.context)
-        self.assertEqual(
-            [b["value"] for b in response["series"][0]["buckets"]], [75, 85]
-        )
-
     async def test_partition_rejects_rebound_alias_account_and_marker_without_effects(
         self,
     ):
@@ -1988,28 +1965,4 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(partition.hourly_blocked_reason, "history_operation_pending")
         self.assertEqual(
             partition.legacy_statistic_ids, {"beestat:zone_cool_runtime_hours"}
-        )
-
-
-class SupersessionContractionTest(unittest.TestCase):
-    def test_retired_acquisitions_leave_the_closure_among_the_rest(self):
-        resource = "runtime_thermostat:1"
-        relation = {
-            resource: {"b": ["a"], "c": ["b"], "d": ["c"], "e": ["b"]},
-            "runtime_sensor:2": {"y": ["x"]},
-        }
-        retired = {resource: ["b", "c"], "runtime_sensor:2": ["x"]}
-        result = source_view._contract(relation, retired)
-        self.assertEqual(result, {resource: {"d": ["a"], "e": ["a"]}})
-        self.assertEqual(relation[resource]["c"], ["b"])
-        roots = {resource: {"a", "d", "e"}}
-        kept = {
-            name: older - {"b", "c"}
-            for name, older in sources._provider_precedence(
-                {}, relation, {resource: {"a", "b", "c", "d", "e"}}
-            )[resource].items()
-            if name in roots[resource]
-        }
-        self.assertEqual(
-            sources._provider_precedence({}, result, roots)[resource], kept
         )

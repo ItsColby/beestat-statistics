@@ -221,6 +221,15 @@ class _SourceScopeCandidate:
 
 
 @dataclass(frozen=True, slots=True)
+class _PendingAccountChange:
+    entry: config_entries.ConfigEntry
+    data: dict[str, Any]
+    options: dict[str, Any]
+    entry_data_snapshot: dict[str, Any]
+    entry_options_snapshot: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
 class _AutomaticMappingCandidate:
     options: dict[str, Any]
     thermostat_count: int
@@ -235,11 +244,7 @@ class BeestatStatisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = CONFIG_ENTRY_VERSION
     MINOR_VERSION = CONFIG_ENTRY_MINOR_VERSION
-    _pending_entry: config_entries.ConfigEntry | None = None
-    _pending_data: dict[str, Any] | None = None
-    _pending_options: dict[str, Any] | None = None
-    _pending_entry_data_snapshot: dict[str, Any] | None = None
-    _pending_entry_options_snapshot: dict[str, Any] | None = None
+    _pending: _PendingAccountChange | None = None
 
     @staticmethod
     @callback
@@ -329,36 +334,26 @@ class BeestatStatisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Confirm an intentional switch to a different Beestat account."""
 
-        if (
-            self._pending_entry is None
-            or self._pending_data is None
-            or self._pending_options is None
-            or self._pending_entry_data_snapshot is None
-            or self._pending_entry_options_snapshot is None
-        ):
+        pending = self._pending
+        if pending is None:
             if self.source == config_entries.SOURCE_RECONFIGURE:
                 return await self.async_step_reconfigure()
             return await self.async_step_reauth_confirm()
 
         if user_input is not None:
-            entry = self._pending_entry
-            data = self._pending_data
-            options = self._pending_options
-            entry_data_snapshot = self._pending_entry_data_snapshot
-            entry_options_snapshot = self._pending_entry_options_snapshot
-            self._clear_pending_account_change()
+            self._pending = None
             await self.async_set_unique_id(CONFIG_ENTRY_UNIQUE_ID)
             self._abort_if_unique_id_mismatch()
             if _entry_owner_changed(
-                entry,
-                data_snapshot=entry_data_snapshot,
-                options_snapshot=entry_options_snapshot,
+                pending.entry,
+                data_snapshot=pending.entry_data_snapshot,
+                options_snapshot=pending.entry_options_snapshot,
             ):
                 return self.async_abort(reason="configuration_changed")
             return self.async_update_reload_and_abort(
-                entry,
-                data=data,
-                options=options,
+                pending.entry,
+                data=pending.data,
+                options=pending.options,
                 reload_even_if_entry_is_unchanged=False,
             )
 
@@ -428,36 +423,38 @@ class BeestatStatisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if _wrong_account(data_snapshot, account_fingerprint) or (
             not _same_connection_data(data_snapshot, data_updates)
-            and not _validated_connection_change_is_safe(
-                data_snapshot, account_fingerprint
-            )
+            and not data_snapshot.get(CONF_ACCOUNT_FINGERPRINT)
         ):
             if _entry_owner_changed(
                 entry,
                 data_snapshot=data_snapshot,
                 options_snapshot=options_snapshot,
             ):
-                self._clear_pending_account_change()
+                self._pending = None
                 return self.async_abort(reason="configuration_changed")
             data_updates[CONF_ACCOUNT_FINGERPRINT] = account_fingerprint
-            self._pending_entry = entry
-            self._pending_data = {
-                key: value
-                for key, value in data_snapshot.items()
-                if key not in (CONF_THERMOSTATS, CONF_SENSORS)
-            }
-            self._pending_data.update(data_updates)
-            self._pending_options = {
-                key: value
-                for key, value in options_snapshot.items()
-                if key not in (CONF_THERMOSTATS, CONF_SENSORS)
-            }
-            self._pending_entry_data_snapshot = data_snapshot
-            self._pending_entry_options_snapshot = options_snapshot
+            self._pending = _PendingAccountChange(
+                entry=entry,
+                data={
+                    **{
+                        key: value
+                        for key, value in data_snapshot.items()
+                        if key not in (CONF_THERMOSTATS, CONF_SENSORS)
+                    },
+                    **data_updates,
+                },
+                options={
+                    key: value
+                    for key, value in options_snapshot.items()
+                    if key not in (CONF_THERMOSTATS, CONF_SENSORS)
+                },
+                entry_data_snapshot=data_snapshot,
+                entry_options_snapshot=options_snapshot,
+            )
             return await self.async_step_account_change_confirm()
 
         data_updates[CONF_ACCOUNT_FINGERPRINT] = account_fingerprint
-        self._clear_pending_account_change()
+        self._pending = None
         await self.async_set_unique_id(CONFIG_ENTRY_UNIQUE_ID)
         self._abort_if_unique_id_mismatch()
         if _entry_owner_changed(entry, data_snapshot=data_snapshot):
@@ -467,15 +464,6 @@ class BeestatStatisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_updates=data_updates,
             reload_even_if_entry_is_unchanged=False,
         )
-
-    def _clear_pending_account_change(self) -> None:
-        """Clear a retained account-change replacement and its owner snapshots."""
-
-        self._pending_entry = None
-        self._pending_data = None
-        self._pending_options = None
-        self._pending_entry_data_snapshot = None
-        self._pending_entry_options_snapshot = None
 
 
 class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
@@ -964,24 +952,9 @@ def _wrong_account(
 
     current_hashes = _thermostat_hashes(current_fingerprint)
     proposed_hashes = _thermostat_hashes(account_fingerprint)
-    if current_hashes and proposed_hashes:
-        return current_hashes.isdisjoint(proposed_hashes)
-
-    # Fingerprints without hashes on both sides cannot be compared: fail closed.
-    return True
-
-
-def _validated_connection_change_is_safe(
-    current_data: Mapping[str, Any],
-    account_fingerprint: Any | None,
-) -> bool:
-    """Return whether a validated replacement is known to be the same account."""
-
-    return bool(
-        current_data.get(CONF_ACCOUNT_FINGERPRINT)
-        and account_fingerprint
-        and not _wrong_account(current_data, account_fingerprint)
-    )
+    # A side without hashes cannot be compared and is disjoint from everything:
+    # fail closed.
+    return current_hashes.isdisjoint(proposed_hashes)
 
 
 def _thermostat_hashes(fingerprint: Any) -> set[str]:
@@ -1041,7 +1014,6 @@ def _thermostat_choices(entry: config_entries.ConfigEntry) -> _ResourceChoices:
     return _resource_choices(
         entry,
         rows_attribute="thermostat_rows",
-        config_attribute="thermostats",
         config_id_attribute="thermostat_id",
         override_key=CONF_THERMOSTATS,
         fallback_label="Thermostat",
@@ -1052,7 +1024,6 @@ def _sensor_choices(entry: config_entries.ConfigEntry) -> _ResourceChoices:
     return _resource_choices(
         entry,
         rows_attribute="sensor_rows",
-        config_attribute="sensors",
         config_id_attribute="sensor_id",
         override_key=CONF_SENSORS,
         fallback_label="Sensor",
@@ -1063,7 +1034,6 @@ def _resource_choices(
     entry: config_entries.ConfigEntry,
     *,
     rows_attribute: str,
-    config_attribute: str,
     config_id_attribute: str,
     override_key: str,
     fallback_label: str,
@@ -1074,7 +1044,7 @@ def _resource_choices(
     data = runtime.coordinator.data if runtime is not None else None
     labels: dict[int, str] = {}
     inactive: set[int] = set()
-    configured = getattr(data.config, config_attribute, ()) if data is not None else ()
+    configured = getattr(data.config, override_key, ()) if data is not None else ()
     for item in configured:
         item_id = int(getattr(item, config_id_attribute))
         labels[item_id] = str(item.name)

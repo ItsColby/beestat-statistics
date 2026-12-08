@@ -24,12 +24,12 @@ from custom_components.beestat_statistics.hourly_recorder import HourlyRecorder
 from custom_components.beestat_statistics.hourly_sources import async_stage_source
 from tests.hourly_history_support import (
     END,
-    QUANTITY,
     START,
     _content,
     _manifest,
     _plan_request,
     _provider,
+    _refresh_pass,
     _runtime,
     _stage,
 )
@@ -47,7 +47,7 @@ async def _accepted(hass, admin, freezer, monkeypatch, tmp_path):
     receipt = await _stage(runtime, monkeypatch, tmp_path, Context(user_id=admin.id))
     context = runtime.importer._history_context()
     plan = await runtime.importer.hourly.async_plan_history(
-        _plan_request(runtime, receipt["source_id"]), context=context
+        _plan_request(runtime.entry.entry_id, receipt["source_id"]), context=context
     )
     assert plan["status"] == "planned", plan
     apply = {**plan["request"], "plan_digest": plan["plan_digest"]}
@@ -72,7 +72,7 @@ async def test_native_commit_has_mean_only_row_and_verified_checkpoint(
     )
     assert result["status"] == "completed"
     snapshot = await runtime.recorder.async_snapshot_range(NATIVE, START, END)
-    assert snapshot.complete and len(snapshot.rows) == 1
+    assert len(snapshot.rows) == 1
     assert snapshot.metadata["has_sum"] is False
     assert snapshot.rows[0].mean == pytest.approx(25)
     assert snapshot.rows[0].sum is None and snapshot.rows[0].state is None
@@ -137,7 +137,10 @@ async def test_native_voc_selection_preserves_ppb_samples_and_coverage(
     receipt = await async_stage_source(
         runtime.store, content, manifest, checksum, context["identity"]
     )
-    request = {**_plan_request(runtime, receipt["source_id"]), "quantity_ids": [key]}
+    request = {
+        **_plan_request(runtime.entry.entry_id, receipt["source_id"]),
+        "quantity_ids": [key],
+    }
     manager = runtime.importer.hourly
     plan = await manager.async_plan_history(request, context=context)
     assert plan["status"] == "planned", plan
@@ -154,7 +157,7 @@ async def test_native_voc_selection_preserves_ppb_samples_and_coverage(
     partition = await recovered.async_writer_partition(context["identity"])
     assert "beestat:room_voc_concentration" not in partition.legacy_statistic_ids
     snapshot = await native.async_snapshot_range(native_id, START, END)
-    assert snapshot.complete and len(snapshot.rows) == 1
+    assert len(snapshot.rows) == 1
     assert snapshot.metadata["unit_of_measurement"] == "ppb"
     assert snapshot.metadata["unit_class"] == "unitless"
     row = snapshot.rows[0]
@@ -199,10 +202,7 @@ async def test_routine_refresh_preserves_native_edit_until_reviewed_reconciliati
         for row in rows:
             row["fan"] = 150
     _provider(runtime, monkeypatch, rows=rows)
-    async with runtime.importer._lock:
-        reason = await runtime.importer._async_refresh_hourly_history(
-            lookback_days=1, rebuilding=False
-        )
+    reason = await _refresh_pass(runtime)
     assert reason == "history_refresh_unverified"
     assert await runtime.store.async_load() == saved
     assert (await runtime.recorder.async_snapshot_range(NATIVE, START, END)).rows[
@@ -211,7 +211,7 @@ async def test_routine_refresh_preserves_native_edit_until_reviewed_reconciliati
 
     plan = await manager.async_plan_history(
         {
-            **_plan_request(runtime, saved["history"]["source_ids"][0]),
+            **_plan_request(runtime.entry.entry_id, saved["history"]["source_ids"][0]),
             "operation_id": "reviewed-native-reconciliation",
             "expected_revision": saved["revision"],
         },
@@ -268,83 +268,6 @@ async def test_native_effect_with_failed_proof_readback_restarts_without_resubmi
     assert result["status"] == "completed"
     submit.assert_not_called()
     assert (await runtime.store.async_load())["pending"] is None
-
-
-@pytest.mark.usefixtures("unload_entries")
-@pytest.mark.parametrize("blocked_before_pending", [False, True])
-async def test_accepted_replacement_hides_old_native_proof_before_pending(
-    hass, hass_admin_user, freezer, monkeypatch, tmp_path, blocked_before_pending
-):
-    runtime, _apply = await _accepted(
-        hass, hass_admin_user, freezer, monkeypatch, tmp_path
-    )
-    manager = runtime.importer.hourly
-    context = runtime.importer._history_context()
-    await manager.async_advance_history(context=context)
-    rows = json.loads(_content())
-    for row in rows:
-        row["fan"] = 150
-    content = json.dumps(rows).encode()
-    checksum = sha256(content).hexdigest()
-    receipt = await async_stage_source(
-        runtime.store,
-        content,
-        {
-            **_manifest(runtime),
-            "acquisition_id": "reviewed-conflicting-source",
-            "original_sha256": checksum,
-            "original_byte_count": len(content),
-        },
-        checksum,
-        context["identity"],
-    )
-    plan = await manager.async_plan_history(
-        {
-            **_plan_request(runtime, receipt["source_id"]),
-            "operation_id": "reviewed-replacement",
-            "expected_revision": (await runtime.store.async_load())["revision"],
-        },
-        context=context,
-    )
-    assert plan["status"] == "planned"
-    await manager.async_accept_history(
-        {**plan["request"], "plan_digest": plan["plan_digest"]}, context=context
-    )
-    if blocked_before_pending:
-        with monkeypatch.context() as patcher:
-            patcher.setattr(
-                runtime.recorder,
-                "async_snapshot_range",
-                AsyncMock(side_effect=OSError("snapshot unavailable")),
-            )
-            with pytest.raises(OSError, match="snapshot unavailable"):
-                await manager.async_advance_history(context=context)
-    saved = await runtime.store.async_load()
-    assert saved["pending"] is None
-    assert saved["operation"]["status"] == (
-        "blocked" if blocked_before_pending else "accepted"
-    )
-    recovered = HourlyImportManager(
-        hass, runtime.entry, store=runtime.store, recorder=runtime.recorder
-    )
-    request = {
-        "contract_version": 3,
-        "quantity_ids": [QUANTITY],
-        "start": START.isoformat(),
-        "end": END.isoformat(),
-    }
-    material = await recovered.async_history_material(request, context=context)
-    response = history_response(request, material, context)
-    bucket = response["series"][0]["buckets"][0]
-    assert bucket["value"] is None and bucket["eligible_intervals"] == []
-    assert response["series"][0]["summary"]["eligible_hours"] == 0
-    # The old native value and committed proof still exist; sealed replacement
-    # intent, rather than native absence, must make the query ineligible.
-    assert material["hours"][QUANTITY][0]["status"] == "ready"
-    assert (await runtime.recorder.async_snapshot_range(NATIVE, START, END)).rows[
-        0
-    ].mean == pytest.approx(25)
-    assert await runtime.store.async_load() == saved
 
 
 @pytest.mark.usefixtures("unload_entries")

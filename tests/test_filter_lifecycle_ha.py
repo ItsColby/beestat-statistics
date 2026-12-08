@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import types
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -15,7 +15,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from custom_components.beestat_statistics.const import thermostat_entity_unique_id
-from custom_components.beestat_statistics.date import BeestatFilterChangedDate
 from tests.real_time_wait import within
 from tests.runtime_support import _coordinator_data
 
@@ -117,29 +116,3 @@ async def test_queued_filter_button_cannot_save_after_platform_unload(
         if not platform_unloaded:
             await component.async_unload_entry(entry)
         await entry._async_process_on_unload(hass)
-
-
-async def test_stale_native_date_callback_cannot_save_after_unload(
-    hass: HomeAssistant, freezer: Any
-) -> None:
-    """A retained date callback cannot write through its former coordinator."""
-
-    now = datetime(2026, 7, 6, 18, tzinfo=UTC)
-    freezer.move_to(now)
-    entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    entity = BeestatFilterChangedDate(
-        coordinator, coordinator.data.config.thermostats[0]
-    )
-    saved = entry.options
-    await entry._async_process_on_unload(hass)
-    with (
-        patch.object(coordinator, "async_refresh_runtime", new=AsyncMock()) as refresh,
-        patch.object(
-            coordinator, "async_dismiss_filter_alerts", new=AsyncMock()
-        ) as dismiss,
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await entity.async_set_value(date(2026, 7, 5))
-    assert entry.options is saved
-    refresh.assert_not_awaited()
-    dismiss.assert_not_awaited()

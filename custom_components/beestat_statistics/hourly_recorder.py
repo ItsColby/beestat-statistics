@@ -1,7 +1,7 @@
 """Native Recorder boundary for the importer-owned hourly write protocol.
 
 The caller owns serialization, durable intent and checkpoint authority. A queued
-submission is not completion: only a later complete snapshot establishes effects.
+submission is not completion: only a later snapshot establishes effects.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from math import isfinite
 from typing import Any, Literal, cast
 
 from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
@@ -24,11 +23,9 @@ from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.recorder import get_instance
 
-from .hourly_history_contract import METADATA_FIELDS
-from .hourly_rows import HourlyStatisticRow, RecorderSnapshot
+from .hourly_history_contract import MAX_BATCH_HOURS, METADATA_FIELDS
+from .hourly_rows import HourlyStatisticRow, RecorderSnapshot, finite_number
 
-MAX_SNAPSHOT_ROWS = 366 * 24 + 1  # A maximum source window plus its exact predecessor.
-MAX_BOUNDED_SNAPSHOT_HOURS = 31 * 24
 _FIELDS = ("mean", "min", "max", "state", "sum")
 type _NativeStatisticType = Literal[
     "change", "last_reset", "mean", "min", "max", "state", "sum"
@@ -40,7 +37,7 @@ class HourlyRecorderError(ValueError):
 
 
 class HourlyRecorder:
-    """Adapt supported Recorder APIs without selecting epochs or owning retries."""
+    """Adapt supported Recorder APIs without owning retries."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass
@@ -65,7 +62,7 @@ class HourlyRecorder:
         _validate_id(statistic_id)
         start, end = _utc_hour(start), _utc_hour(end)
         hours = (end - start) // timedelta(hours=1)
-        if not 1 <= hours <= MAX_BOUNDED_SNAPSHOT_HOURS:
+        if not 1 <= hours <= MAX_BATCH_HOURS:
             raise HourlyRecorderError("invalid_snapshot_range")
         await self.async_barrier()
         return await get_instance(self._hass).async_add_executor_job(
@@ -78,8 +75,6 @@ class HourlyRecorder:
         """Queue one fully validated batch; an all-null row is a start-only upsert."""
 
         metadata = _validated_metadata(metadata.get("statistic_id"), metadata)
-        if len(rows) > MAX_SNAPSHOT_ROWS:
-            raise HourlyRecorderError("hourly_batch_too_large")
         fields = _supported_fields(metadata)
         payload: list[StatisticData] = []
         previous: datetime | None = None
@@ -153,7 +148,7 @@ class HourlyRecorder:
         after = get_metadata(self._hass, statistic_ids={statistic_id})
         if _single_metadata(statistic_id, after) != metadata:
             raise HourlyRecorderError("metadata_changed_during_snapshot")
-        return RecorderSnapshot(detached, metadata, complete=True)
+        return RecorderSnapshot(detached, metadata)
 
 
 def _validate_no_reset(rows: list[Any]) -> None:
@@ -251,12 +246,7 @@ def _utc_hour(value: datetime) -> datetime:
 
 
 def _number(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise HourlyRecorderError("invalid_statistic_number")
-    try:
-        number = float(value)
-    except OverflowError as err:
-        raise HourlyRecorderError("invalid_statistic_number") from err
-    if not isfinite(number):
+    number = finite_number(value)
+    if number is None:
         raise HourlyRecorderError("invalid_statistic_number")
     return number

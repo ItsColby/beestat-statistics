@@ -215,9 +215,11 @@ def _saved_bindings(saved: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any
     alias_owners: set[str] = set()
     parents: dict[int, int] = {}
     for key, descriptor in saved.items():
-        if not isinstance(descriptor, dict) or quantity_id(descriptor) != key:
-            raise HourlyImportError("history_saved_identity_invalid")
-        if descriptor.get("quantity_id") != key:
+        if (
+            not isinstance(descriptor, dict)
+            or quantity_id(descriptor) != key
+            or descriptor.get("quantity_id") != key
+        ):
             raise HourlyImportError("history_saved_identity_invalid")
         _check_parent(descriptor, parents)
         native = descriptor.get("statistic_id")
@@ -250,15 +252,9 @@ def _saved_bindings(saved: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any
 
 
 def _bind_saved(current: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any]:
-    for field in (
-        "quantity_id",
-        "thermostat_id",
-        "sensor_id",
-        "quantity",
-        "kind",
-        "logical_unit",
-        "method_version",
-    ):
+    # The saved key already fixed quantity_id, quantity and sensor_id, and
+    # _check_parent fixed the sensor's parent, so only these can differ.
+    for field in ("kind", "logical_unit", "method_version"):
         if saved.get(field) != current[field]:
             raise HourlyImportError("history_saved_quantity_contract_changed")
     old_representation = saved.get("representation")

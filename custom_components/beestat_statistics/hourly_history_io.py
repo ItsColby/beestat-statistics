@@ -7,7 +7,6 @@ against the entry marker. The supplied manager owns all state.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 from copy import deepcopy
@@ -26,7 +25,7 @@ from .hourly_history_contract import (
     require_digest,
     utc,
 )
-from .hourly_history_root import _ROOT_VERSIONS, _identity_matches
+from .hourly_history_root import _identity_matches, validate_root
 from .hourly_import_core import MARKER, HourlyImportError
 from .hourly_statistics import _thermostat_quantities
 
@@ -101,12 +100,7 @@ class WriterIO:
     ) -> Any:
         """Run detached pure transforms on HA's bounded executor, then re-guard."""
         work = partial(function, *args, **kwargs)
-        executor = getattr(self.manager._hass, "async_add_executor_job", None)
-        result = (
-            await executor(work)
-            if executor is not None
-            else await asyncio.to_thread(work)
-        )
+        result = await self.manager._hass.async_add_executor_job(work)
         await self.guard(context)
         return result
 
@@ -126,19 +120,14 @@ class WriterIO:
         state = await self.manager._store.async_load()
         await self.guard(context)
         if state is not None:
-            self.manager._validate(state)
+            validate_root(self.manager, state)
             await self.manager._check_history_root_fence(state)
             await self.guard(context)
             _identity_matches(state["identity"], context["identity"])
             marker = self.manager._entry.data.get(MARKER)
             expected = {"version": state["version"], "token": state["token"]}
-            prepared_marker = (
-                state.get("previous_marker")
-                if state["version"] in _ROOT_VERSIONS
-                else None
-            )
             if marker != expected and not (
-                state["phase"] == "prepared" and marker == prepared_marker
+                state["phase"] == "prepared" and marker == state.get("previous_marker")
             ):
                 raise HourlyImportError("history_marker_mismatch")
         elif self.manager._entry.data.get(MARKER) is not None:
@@ -164,11 +153,6 @@ class WriterIO:
         raw = await self.cpu(canonical_json, value, context=context)
         reference = await self.manager._store.async_write_object(kind, raw)
         await self.guard(context)
-        if (
-            reference != sha256(raw).hexdigest()
-            or canonical_json(await self.read_object(kind, reference, context)) != raw
-        ):
-            raise HourlyImportError("history_object_write_unverified")
         return cast(str, reference)
 
     def binding(self, context: dict[str, Any]) -> dict[str, Any]:
@@ -186,7 +170,7 @@ class WriterIO:
             statistic_id, start, end
         )
         await self.guard(context)
-        if not snapshot.complete or len(snapshot.rows) > MAX_BATCH_HOURS:
+        if len(snapshot.rows) > MAX_BATCH_HOURS:
             raise HourlyImportError("history_native_snapshot_incomplete")
         stamps = [row.start for row in snapshot.rows]
         if len(set(stamps)) != len(stamps) or any(

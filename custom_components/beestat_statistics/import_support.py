@@ -108,7 +108,6 @@ class ImportResult:
     skipped_runtime_thermostat_windows: int
     skipped_runtime_sensor_windows: int
     skipped_window_examples: tuple[dict[str, str], ...]
-    latest_start_by_statistic_id: dict[str, str | None]
     summary_mode: str
     summary_window_start: str | None
     summary_window_end: str | None
@@ -138,7 +137,6 @@ def _combined_import_result(
             skipped_runtime_thermostat_windows=0,
             skipped_runtime_sensor_windows=0,
             skipped_window_examples=(),
-            latest_start_by_statistic_id={},
             summary_mode="hourly" if has_hourly else "full",
             summary_window_start=None,
             summary_window_end=None,
@@ -150,7 +148,6 @@ def _combined_import_result(
         )
     return replace(
         legacy,
-        latest_start_by_statistic_id=dict(legacy.latest_start_by_statistic_id),
         summary_mode="mixed" if has_hourly else legacy.summary_mode,
         summary_fallback_reason=hourly_blocked_reason or legacy.summary_fallback_reason,
         legacy_imported_series=legacy.imported_series,
@@ -204,16 +201,11 @@ def _cumulative_seeds_during_period(
         if not rows:
             continue
         row = rows[-1]
-        start = _row_start_datetime(row)
         state = finite_float_or_none(row.get("state"))
         sum_value = finite_float_or_none(row.get("sum"))
-        if start is None or state is None or sum_value is None:
+        if state is None or sum_value is None:
             continue
-        seeds[statistic_id] = CumulativeStatisticSeed(
-            start=start,
-            state=state,
-            sum=sum_value,
-        )
+        seeds[statistic_id] = CumulativeStatisticSeed(state=state, sum=sum_value)
     return seeds
 
 

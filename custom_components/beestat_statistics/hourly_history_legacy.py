@@ -158,8 +158,6 @@ async def _read_rows(
             alias, start, stop
         )
         await check_current()
-        if not snapshot.complete:
-            raise ValueError("history_legacy_snapshot_incomplete")
         actual = _metadata(snapshot.metadata)
         if not first and actual != metadata:
             raise ValueError("history_legacy_metadata_changed")

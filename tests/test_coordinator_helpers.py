@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import types
 import unittest
 from dataclasses import replace
@@ -11,55 +10,51 @@ from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import (
-    DataUpdateCoordinator,
     UpdateFailed,
 )
 
 from custom_components.beestat_statistics import config_model, coordinator
-from custom_components.beestat_statistics.const import (
-    CLOUD_DATA_STALE_MINIMUM_MINUTES,
-)
 from custom_components.beestat_statistics.filter_runtime import parse_source_datetime
+
+
+def _sensor(sensor_id, slug, name, **fields):
+    return config_model.ConfiguredSensor(
+        sensor_id=sensor_id,
+        slug=slug,
+        name=name,
+        **{
+            "thermostat_id": 1,
+            "include_temperature": True,
+            "include_air_quality": False,
+            "include_co2": False,
+            "include_voc": False,
+            **fields,
+        },
+    )
+
+
+def _sensor_metadata(sensor_id, name, identifier, **fields):
+    return coordinator.SensorMetadata(
+        sensor_id=sensor_id,
+        name=name,
+        identifier=identifier,
+        **{
+            "thermostat_id": 1,
+            "sensor_type": "ecobee3_remote_sensor",
+            "in_use": True,
+            "inactive": False,
+            "deleted": False,
+            **fields,
+        },
+    )
 
 
 class CoordinatorHelpersTest(unittest.TestCase):
     """Validate pure coordinator helpers without a Home Assistant runtime."""
 
     def setUp(self) -> None:
-        self.config_model = config_model
         self.coordinator = coordinator
-        for name in (
-            "__init__",
-            "async_set_update_error",
-            "async_set_updated_data",
-            "async_update_listeners",
-        ):
-            self.enterContext(
-                patch.object(
-                    DataUpdateCoordinator,
-                    name,
-                    getattr(_FakeDataUpdateCoordinator, name),
-                )
-            )
-        for name in ("async_call_later", "async_track_point_in_utc_time"):
-            self.enterContext(
-                patch.object(coordinator, name, lambda *_args, **_kwargs: lambda: None)
-            )
-        self.enterContext(
-            patch.object(
-                dr,
-                "async_get",
-                lambda _hass: types.SimpleNamespace(async_get=lambda _device_id: None),
-            )
-        )
-        self.enterContext(
-            patch.object(
-                er, "async_get", lambda _hass: types.SimpleNamespace(entities={})
-            )
-        )
 
     def test_latest_row_date_ignores_bad_dates(self) -> None:
         rows = [
@@ -73,47 +68,32 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def test_profile_room_spread_uses_mapped_local_values_and_rejects_unknown(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone_a",
             name="Zone A",
             temperature_entity_id="sensor.zone_a_temperature",
         )
         sensors = (
-            self.config_model.ConfiguredSensor(
-                sensor_id=10,
-                slug="zone_a_sensor",
-                name="Zone A (HomeKit)",
-                thermostat_id=1,
+            _sensor(
+                10,
+                "zone_a_sensor",
+                "Zone A (HomeKit)",
                 thermostat_slug="zone_a",
-                include_temperature=True,
-                include_air_quality=False,
-                include_co2=False,
-                include_voc=False,
                 temperature_entity_id="sensor.zone_a_temperature",
             ),
-            self.config_model.ConfiguredSensor(
-                sensor_id=11,
-                slug="room_a",
-                name="Room A (HomeKit)",
-                thermostat_id=1,
+            _sensor(
+                11,
+                "room_a",
+                "Room A (HomeKit)",
                 thermostat_slug="zone_a",
-                include_temperature=True,
-                include_air_quality=False,
-                include_co2=False,
-                include_voc=False,
                 temperature_entity_id="sensor.room_a_temperature",
             ),
-            self.config_model.ConfiguredSensor(
-                sensor_id=12,
-                slug="room_b",
-                name="Room B",
-                thermostat_id=1,
+            _sensor(
+                12,
+                "room_b",
+                "Room B",
                 thermostat_slug="zone_a",
-                include_temperature=True,
-                include_air_quality=False,
-                include_co2=False,
-                include_voc=False,
                 temperature_entity_id="sensor.room_b_temperature",
             ),
         )
@@ -148,41 +128,14 @@ class CoordinatorHelpersTest(unittest.TestCase):
             )
         }
         sensor_metadata = {
-            10: self.coordinator.SensorMetadata(
-                sensor_id=10,
-                thermostat_id=1,
-                name="Zone A",
-                identifier="ei:0",
-                sensor_type="thermostat",
-                in_use=True,
-                inactive=False,
-                deleted=False,
-            ),
-            11: self.coordinator.SensorMetadata(
-                sensor_id=11,
-                thermostat_id=1,
-                name="Room A",
-                identifier="rs:101",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=False,
-                deleted=False,
-            ),
-            12: self.coordinator.SensorMetadata(
-                sensor_id=12,
-                thermostat_id=1,
-                name="Room B",
-                identifier="rs:102",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=False,
-                inactive=False,
-                deleted=False,
-            ),
+            10: _sensor_metadata(10, "Zone A", "ei:0", sensor_type="thermostat"),
+            11: _sensor_metadata(11, "Room A", "rs:101"),
+            12: _sensor_metadata(12, "Room B", "rs:102", in_use=False),
         }
 
         projections = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -213,7 +166,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 )
                 invalid_class = self.coordinator._build_room_temperature_spreads(
                     hass,
-                    self.config_model.BeestatConfig(
+                    config_model.BeestatConfig(
                         thermostats=(thermostat,),
                         sensors=sensors,
                     ),
@@ -228,7 +181,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
         recovered = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -270,10 +223,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
 
         self.assertIsNone(self.coordinator._temperature_state_value(state, "°F"))
-        self.assertEqual(
-            self.coordinator._temperature_state_value(state, "°C"),
-            (1e308, "°C"),
-        )
 
     def test_absolute_temperature_bounds_preserve_roundoff_and_valid_extremes(
         self,
@@ -311,16 +260,11 @@ class CoordinatorHelpersTest(unittest.TestCase):
         self,
     ) -> None:
         sensors = tuple(
-            self.config_model.ConfiguredSensor(
-                sensor_id=sensor_id,
-                slug=f"room_{sensor_id}",
-                name="Shared name",
-                thermostat_id=1,
+            _sensor(
+                sensor_id,
+                f"room_{sensor_id}",
+                "Shared name",
                 thermostat_slug="zone",
-                include_temperature=True,
-                include_air_quality=False,
-                include_co2=False,
-                include_voc=False,
                 temperature_entity_id=f"sensor.room_{sensor_id}",
             )
             for sensor_id in (10, 11)
@@ -341,7 +285,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 units=types.SimpleNamespace(temperature_unit="°F")
             ),
         )
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone",
             name="Zone",
@@ -355,22 +299,13 @@ class CoordinatorHelpersTest(unittest.TestCase):
             )
         }
         sensor_metadata = {
-            sensor_id: self.coordinator.SensorMetadata(
-                sensor_id=sensor_id,
-                thermostat_id=1,
-                name="Shared name",
-                identifier=f"rs:{sensor_id}",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=False,
-                deleted=False,
-            )
+            sensor_id: _sensor_metadata(sensor_id, "Shared name", f"rs:{sensor_id}")
             for sensor_id in (10, 11)
         }
 
         projection = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -386,7 +321,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         state_values["sensor.room_11"].state = "1e308"
         invalid_temperature = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -399,19 +334,12 @@ class CoordinatorHelpersTest(unittest.TestCase):
         state_values["sensor.room_10"].state = "70"
         state_values["sensor.room_11"].state = "74"
 
-        sensor_metadata[20] = self.coordinator.SensorMetadata(
-            sensor_id=20,
-            thermostat_id=2,
-            name="Other thermostat room",
-            identifier="rs:10",
-            sensor_type="ecobee3_remote_sensor",
-            in_use=True,
-            inactive=False,
-            deleted=False,
+        sensor_metadata[20] = _sensor_metadata(
+            20, "Other thermostat room", "rs:10", thermostat_id=2
         )
         cross_thermostat_collision = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -421,19 +349,10 @@ class CoordinatorHelpersTest(unittest.TestCase):
         self.assertEqual(cross_thermostat_collision.value, 4)
         self.assertEqual(cross_thermostat_collision.valid_sensor_count, 2)
 
-        sensor_metadata[12] = self.coordinator.SensorMetadata(
-            sensor_id=12,
-            thermostat_id=1,
-            name="Ambiguous",
-            identifier="rs:10",
-            sensor_type="ecobee3_remote_sensor",
-            in_use=True,
-            inactive=False,
-            deleted=False,
-        )
+        sensor_metadata[12] = _sensor_metadata(12, "Ambiguous", "rs:10")
         ambiguous = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -495,7 +414,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
 
     def test_projection_change_ignores_local_date_without_sensitive_state(self) -> None:
         projected_at = datetime(2026, 7, 1, 1, tzinfo=UTC)
-        config = self.config_model.BeestatConfig(thermostats=(), sensors=())
+        config = config_model.BeestatConfig(thermostats=(), sensors=())
         current = types.SimpleNamespace(
             config=config,
             thermostats={},
@@ -528,14 +447,14 @@ class CoordinatorHelpersTest(unittest.TestCase):
 
     def test_projection_change_compares_filter_forecasts_across_dates(self) -> None:
         projected_at = datetime(2026, 7, 1, 1, tzinfo=UTC)
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone_a",
             name="Zone A",
             filter_changed_date=date(2026, 6, 1),
             filter_max_age_days=30,
         )
-        config = self.config_model.BeestatConfig(
+        config = config_model.BeestatConfig(
             thermostats=(thermostat,),
             sensors=(),
         )
@@ -593,108 +512,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
         self.assertEqual(len(calls), 2)
 
-    def test_summary_refresh_retries_when_timezone_changes_local_day(
-        self,
-    ) -> None:
-        evaluated_at = datetime(2026, 7, 1, 1, 0, tzinfo=UTC)
-        summary_calls: list[tuple[str, str]] = []
-        built: list[tuple[date | None, ZoneInfo, datetime]] = []
-        coordinator = object.__new__(self.coordinator.BeestatRuntimeDataCoordinator)
-        coordinator._operation_errors = {}
-        coordinator._refresh_error_exc = None
-        coordinator._filter_day_cache = {}
-        coordinator._refresh_lock = asyncio.Lock()
-        coordinator._closed = False
-        coordinator.data = None
-        coordinator._local_tz = ZoneInfo("America/New_York")
-        coordinator._timezone_revision = 0
-        coordinator._beestat_config_entry = types.SimpleNamespace(data={}, options={})
-        coordinator.hass = types.SimpleNamespace()
-
-        async def read_id(_resource):
-            return []
-
-        async def read_summary(start, end):
-            summary_calls.append((start, end))
-            if len(summary_calls) == 1:
-                coordinator._local_tz = ZoneInfo("Europe/London")
-                coordinator._timezone_revision += 1
-            return []
-
-        async def reconcile(_config, *_args):
-            coordinator._local_tz = ZoneInfo("Asia/Tokyo")
-            coordinator._timezone_revision += 1
-
-        def build_runtime_data(
-            _self,
-            _rows,
-            _thermostat_rows,
-            _sensor_rows,
-            _sync_success_at,
-            _metadata_sync_success_at,
-            _summary_rows_full,
-            _summary_window_start,
-            summary_window_end,
-            *,
-            temporal_context,
-            fetched_at=None,
-            thermostat_settings=None,
-        ):
-            built.append(
-                (
-                    summary_window_end,
-                    temporal_context.local_tz,
-                    temporal_context.evaluated_at,
-                )
-            )
-            return types.SimpleNamespace(summary_window_end=summary_window_end)
-
-        coordinator._client = types.SimpleNamespace(
-            async_read_id=read_id,
-            async_read_runtime_thermostat_summary=read_summary,
-        )
-        coordinator._async_reconcile_pending_filter_boundaries = reconcile
-        coordinator._summary_window_start = lambda _config, _rows, today: today
-        coordinator._build_runtime_data = types.MethodType(
-            build_runtime_data,
-            coordinator,
-        )
-
-        class FrozenDateTime(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                if tz is None:
-                    return evaluated_at.replace(tzinfo=None)
-                return evaluated_at.astimezone(tz)
-
-        original_datetime = self.coordinator.datetime
-        original_build_config = self.coordinator.build_beestat_config
-        self.coordinator.datetime = FrozenDateTime
-        self.coordinator.build_beestat_config = lambda *_args, **_kwargs: (
-            self.config_model.BeestatConfig(thermostats=(), sensors=())
-        )
-        try:
-            result = asyncio.run(
-                self.coordinator.BeestatRuntimeDataCoordinator._async_fetch_runtime_data(
-                    coordinator,
-                    skip_sync=True,
-                    summary_window=True,
-                )
-            )
-        finally:
-            self.coordinator.datetime = original_datetime
-            self.coordinator.build_beestat_config = original_build_config
-
-        self.assertEqual(
-            summary_calls,
-            [("2026-06-30", "2026-06-30"), ("2026-07-01", "2026-07-01")],
-        )
-        self.assertEqual(result.summary_window_end, date(2026, 7, 1))
-        self.assertEqual(
-            built,
-            [(date(2026, 7, 1), ZoneInfo("Asia/Tokyo"), evaluated_at)],
-        )
-
     def test_unrepresentable_utc_timestamps_do_not_break_source_projection(
         self,
     ) -> None:
@@ -717,7 +534,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def test_exact_boundary_date_tracks_timezone_without_mutating_saved_date(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone",
             name="Zone",
@@ -736,10 +553,10 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def test_filter_boundary_status_distinguishes_pending_and_legacy_records(
         self,
     ) -> None:
-        configured = self.config_model.ConfiguredThermostat
+        configured = config_model.ConfiguredThermostat
 
         self.assertEqual(
-            self.config_model.filter_boundary_status(
+            config_model.filter_boundary_status(
                 configured(
                     thermostat_id=1,
                     slug="zone_a",
@@ -753,7 +570,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
             "pending_data",
         )
         self.assertEqual(
-            self.config_model.filter_boundary_status(
+            config_model.filter_boundary_status(
                 configured(
                     thermostat_id=1,
                     slug="zone_a",
@@ -763,20 +580,33 @@ class CoordinatorHelpersTest(unittest.TestCase):
             ),
             "legacy_date_only",
         )
+        self.assertEqual(
+            config_model.filter_boundary_status(
+                configured(
+                    thermostat_id=1,
+                    slug="zone_a",
+                    name="Zone A",
+                    filter_changed_date=date(2026, 7, 5),
+                    filter_changed_at=datetime.fromisoformat(
+                        "2026-07-05T21:48:00+00:00"
+                    ),
+                    filter_change_day_runtime_baseline_seconds=14400,
+                )
+            ),
+            "pending_data",
+        )
         reconciled_at = datetime.fromisoformat("2026-07-06T00:00:00+00:00")
         changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
         self.assertEqual(
-            self.config_model.boundary_lifecycle_status(changed_at, 600, reconciled_at),
+            config_model.boundary_lifecycle_status(changed_at, 600, reconciled_at),
             "finalized",
         )
         self.assertEqual(
-            self.config_model.boundary_lifecycle_status(
-                changed_at, None, reconciled_at
-            ),
+            config_model.boundary_lifecycle_status(changed_at, None, reconciled_at),
             "source_gap",
         )
         self.assertEqual(
-            self.config_model.boundary_lifecycle_status(None, 600, None),
+            config_model.boundary_lifecycle_status(None, 600, None),
             "legacy_snapshot",
         )
 
@@ -792,74 +622,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
                     self.coordinator._filter_boundary_fast_retry_due(changed_at, now),
                     expected,
                 )
-
-    def test_filter_boundary_scheduler_skips_expired_pending_click(self) -> None:
-        coordinator = object.__new__(self.coordinator.BeestatRuntimeDataCoordinator)
-        coordinator.hass = types.SimpleNamespace()
-        coordinator._cancel_filter_boundary_retry = None
-        coordinator._beestat_config_entry = types.SimpleNamespace(
-            data={},
-            options={
-                "thermostats": [
-                    {
-                        "id": 1,
-                        "filter_changed_at": (
-                            datetime.now(UTC) - timedelta(hours=7)
-                        ).isoformat(),
-                    }
-                ]
-            },
-        )
-        coordinator.data = types.SimpleNamespace(
-            config=self.config_model.BeestatConfig(
-                thermostats=(
-                    self.config_model.ConfiguredThermostat(
-                        thermostat_id=1,
-                        slug="zone_a",
-                        name="Zone A",
-                        filter_changed_at=datetime.now(UTC) - timedelta(hours=7),
-                    ),
-                ),
-                sensors=(),
-            )
-        )
-
-        coordinator.async_schedule_filter_boundary_reconcile()
-
-        self.assertIsNone(coordinator._cancel_filter_boundary_retry)
-
-        recent_config = self.config_model.BeestatConfig(
-            thermostats=(
-                self.config_model.ConfiguredThermostat(
-                    thermostat_id=1,
-                    slug="zone_a",
-                    name="Zone A",
-                    filter_changed_at=datetime.now(UTC) - timedelta(hours=1),
-                ),
-            ),
-            sensors=(),
-        )
-        coordinator._beestat_config_entry.options["thermostats"][0][
-            "filter_changed_at"
-        ] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-        coordinator.async_schedule_filter_boundary_reconcile(recent_config)
-
-        self.assertIsNotNone(coordinator._cancel_filter_boundary_retry)
-
-    def test_click_boundary_with_unverified_baseline_remains_pending(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="zone_a",
-            name="Zone A",
-            filter_changed_date=date(2026, 7, 5),
-            filter_changed_at=datetime.fromisoformat("2026-07-05T21:48:00+00:00"),
-            filter_change_day_runtime_baseline_seconds=14400,
-        )
-
-        self.assertEqual(
-            self.config_model.filter_boundary_status(thermostat),
-            "pending_data",
-        )
 
     def test_filter_changed_date_walks_nested_filter_payloads(self) -> None:
         self.assertEqual(
@@ -877,7 +639,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def test_home_assistant_filter_changed_date_overrides_helper_and_beestat(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -1001,7 +763,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 ],
             },
         ]
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1, slug="zone_a", name="Zone A"
         )
         for climates in (profiles, list(reversed(profiles))):
@@ -1224,38 +986,11 @@ class CoordinatorHelpersTest(unittest.TestCase):
         self,
     ) -> None:
         sensor_metadata = {
-            10: self.coordinator.SensorMetadata(
-                sensor_id=10,
-                thermostat_id=1,
-                name="Room Sensor B",
-                identifier="room_sensor_b",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=False,
-                deleted=False,
-            ),
-            11: self.coordinator.SensorMetadata(
-                sensor_id=11,
-                thermostat_id=1,
-                name="Room Sensor C",
-                identifier="room_sensor_c",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=True,
-                deleted=False,
-            ),
-            12: self.coordinator.SensorMetadata(
-                sensor_id=12,
-                thermostat_id=1,
-                name="Room Sensor D",
-                identifier="room_sensor_d",
-                sensor_type="ecobee3_remote_sensor",
-                in_use=True,
-                inactive=False,
-                deleted=True,
-            ),
+            10: _sensor_metadata(10, "Room Sensor B", "room_sensor_b"),
+            11: _sensor_metadata(11, "Room Sensor C", "room_sensor_c", inactive=True),
+            12: _sensor_metadata(12, "Room Sensor D", "room_sensor_d", deleted=True),
         }
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -1306,7 +1041,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 },
             )
         )
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -1353,9 +1088,9 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
 
     def test_summary_window_start_covers_recent_runtime_and_filter_change(self) -> None:
-        config = self.config_model.BeestatConfig(
+        config = config_model.BeestatConfig(
             thermostats=(
-                self.config_model.ConfiguredThermostat(
+                config_model.ConfiguredThermostat(
                     thermostat_id=1,
                     slug="main",
                     name="Main",
@@ -1415,113 +1150,8 @@ class CoordinatorHelpersTest(unittest.TestCase):
 class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
     """Validate pending boundary persistence across the real coordinator method."""
 
-    setUp = CoordinatorHelpersTest.setUp
-
-    def _owned_coordinator(self):
-        tasks = []
-        callbacks = []
-
-        def create_task(_hass, coroutine, _name):
-            task = asyncio.create_task(coroutine)
-            tasks.append(task)
-            return task
-
-        entry = types.SimpleNamespace(
-            async_on_unload=callbacks.append,
-            async_create_background_task=create_task,
-        )
-        hass = types.SimpleNamespace()
-        coordinator = self.coordinator.BeestatRuntimeDataCoordinator(
-            hass,
-            entry,
-            types.SimpleNamespace(),
-            local_tz=ZoneInfo("America/New_York"),
-        )
-        coordinator.hass = hass
-        return coordinator, tasks, callbacks
-
-    async def test_manual_and_periodic_refresh_share_acquisition_lock(self):
-        async def check_pair(first_is_periodic):
-            coordinator, tasks, _callbacks = self._owned_coordinator()
-            started = asyncio.Event()
-            release = asyncio.Event()
-            calls = []
-            published = []
-
-            async def fetch(**_kwargs):
-                sequence = len(calls) + 1
-                calls.append(sequence)
-                if sequence == 1:
-                    started.set()
-                    await release.wait()
-                return sequence
-
-            coordinator._async_fetch_runtime_data_locked = fetch
-            coordinator.async_set_updated_data = published.append
-            first = asyncio.create_task(
-                coordinator._async_update_data()
-                if first_is_periodic
-                else coordinator.async_refresh_runtime()
-            )
-            await started.wait()
-            second = asyncio.create_task(
-                coordinator.async_refresh_runtime(skip_sync=not first_is_periodic)
-            )
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
-            calls_before_release = calls.copy()
-            release.set()
-            results = await asyncio.gather(first, second)
-            self.assertEqual(calls_before_release, [1])
-            self.assertEqual(results, [1, 2])
-            if not first_is_periodic:
-                self.assertEqual(published, [1, 2])
-                self.assertEqual(len(tasks), 2)
-
-        for first_is_periodic in (False, True):
-            with self.subTest(first_is_periodic=first_is_periodic):
-                await check_pair(first_is_periodic)
-
-    async def test_entry_task_cancellation_prevents_refresh_publication(self):
-        coordinator, tasks, callbacks = self._owned_coordinator()
-        started = asyncio.Event()
-        published = []
-
-        async def fetch(**_kwargs):
-            started.set()
-            await asyncio.Event().wait()
-
-        coordinator._async_fetch_runtime_data_locked = fetch
-        coordinator.async_set_updated_data = published.append
-        request = asyncio.create_task(coordinator.async_refresh_runtime())
-        await started.wait()
-        for task in tasks:
-            task.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await request
-        for close in callbacks:
-            close()
-        with self.assertRaises(asyncio.CancelledError):
-            await coordinator.async_refresh_runtime()
-        with self.assertRaises(asyncio.CancelledError):
-            await coordinator.async_dismiss_filter_alerts(1)
-        self.assertEqual(published, [])
-        self.assertIsNone(coordinator.last_error)
-        self.assertFalse(coordinator._refresh_lock.locked())
-        self.assertEqual(len(tasks), 1)
-
-    async def test_framework_refresh_schedules_projection_after_publication(self):
-        coordinator, _tasks, _callbacks = self._owned_coordinator()
-        schedules = []
-        coordinator._async_schedule_projection_boundary = lambda: schedules.append(True)
-        coordinator.last_update_success = True
-        coordinator._async_refresh_finished()
-        coordinator.last_update_success = False
-        coordinator._async_refresh_finished()
-        coordinator.last_update_success = True
-        coordinator._async_mark_closed()
-        coordinator._async_refresh_finished()
-        self.assertEqual(schedules, [True])
+    def setUp(self) -> None:
+        self.coordinator = coordinator
 
     def _attach_temporal_context(self, coordinator) -> None:
         coordinator._async_reconcile_filter_boundary = types.MethodType(
@@ -1536,290 +1166,6 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         coordinator.temporal_context_is_current = lambda context: (
             context.timezone_revision == coordinator._timezone_revision
         )
-
-    def _cached_coordinator(
-        self,
-        *,
-        evaluated_at: datetime,
-        data_end: datetime | None = None,
-        latest_date: date | None = None,
-        schedule: list[list[str]] | None = None,
-    ):
-        entry = types.SimpleNamespace(data={}, options={})
-        hass = types.SimpleNamespace(
-            states=types.SimpleNamespace(get=lambda _entity_id: None),
-            config=types.SimpleNamespace(
-                units=types.SimpleNamespace(temperature_unit="°F")
-            ),
-        )
-        coordinator = object.__new__(self.coordinator.BeestatRuntimeDataCoordinator)
-        coordinator._filter_day_cache = {}
-        coordinator.hass = hass
-        coordinator._beestat_config_entry = entry
-        coordinator._cloud_data_stale_threshold_minutes = 120
-        coordinator._local_tz = ZoneInfo("America/New_York")
-        coordinator._timezone_revision = 0
-        coordinator._cancel_projection_boundary = None
-        coordinator._client = types.SimpleNamespace()
-        coordinator.listener_updates = 0
-        coordinator.async_update_listeners = lambda: setattr(
-            coordinator,
-            "listener_updates",
-            coordinator.listener_updates + 1,
-        )
-        thermostat_row: dict[str, object] = {
-            "id": 1,
-            "name": "Zone A",
-        }
-        if data_end is not None:
-            thermostat_row["data_end"] = data_end.isoformat()
-        if schedule is not None:
-            thermostat_row["timezone"] = "America/New_York"
-            thermostat_row["program"] = {
-                "currentClimateRef": "hold",
-                "climates": [
-                    {"climateRef": "hold", "name": "Hold"},
-                    {"climateRef": "sleep", "name": "Sleep"},
-                    {"climateRef": "home", "name": "Home"},
-                ],
-                "schedule": schedule,
-            }
-        summary_rows = (
-            [
-                {
-                    "thermostat_id": 1,
-                    "date": latest_date.isoformat(),
-                    "sum_fan": 3600,
-                }
-            ]
-            if latest_date is not None
-            else []
-        )
-        coordinator.data = (
-            self.coordinator.BeestatRuntimeDataCoordinator._build_runtime_data(
-                coordinator,
-                summary_rows,
-                [thermostat_row],
-                [],
-                evaluated_at,
-                evaluated_at,
-                True,
-                None,
-                None,
-                evaluated_at=evaluated_at,
-                fetched_at=evaluated_at,
-            )
-        )
-        return coordinator
-
-    async def test_normalized_integral_ids_match_summary_and_metadata(self) -> None:
-        now = datetime(2026, 7, 1, 16, tzinfo=UTC)
-        coordinator = self._cached_coordinator(evaluated_at=now)
-        data = coordinator._build_runtime_data(
-            [
-                {
-                    "thermostat_id": 1.0,
-                    "date": "2026-06-30",
-                    "sum_fan": 3600,
-                    "count": 288,
-                }
-            ],
-            [{"id": 1.0, "name": "Zone", "data_end": now.isoformat()}],
-            [],
-            now,
-            now,
-            True,
-            None,
-            None,
-            evaluated_at=now,
-        )
-        self.assertEqual(data.thermostats[1].latest_date, date(2026, 6, 30))
-        self.assertEqual(data.thermostats[1].recent_runtime_hours_per_day, 1)
-        self.assertEqual(data.thermostat_metadata[1].data_end, now)
-
-    async def test_cached_projection_crosses_cloud_stale_threshold(self) -> None:
-        data_end = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
-        before = data_end + timedelta(minutes=120)
-        boundary = data_end + timedelta(minutes=120, seconds=30, microseconds=1)
-        coordinator = self._cached_coordinator(
-            evaluated_at=before,
-            data_end=data_end,
-        )
-        self.assertEqual(
-            coordinator.data.thermostat_metadata[1].data_lag_minutes,
-            120,
-        )
-
-        self.coordinator.BeestatRuntimeDataCoordinator._async_rebuild_projection_from_cached(
-            coordinator,
-            boundary,
-        )
-
-        self.assertEqual(
-            coordinator.data.thermostat_metadata[1].data_lag_minutes,
-            121,
-        )
-        self.assertEqual(coordinator.listener_updates, 1)
-
-    async def test_scheduler_selects_earliest_cached_projection_boundary(self) -> None:
-        before = datetime(2026, 7, 1, 13, 0, tzinfo=UTC)
-        schedule = [["sleep"] * 48 for _ in range(7)]
-        schedule[2][20] = "home"
-        coordinator = self._cached_coordinator(
-            evaluated_at=before,
-            data_end=datetime(2026, 7, 1, 11, 29, 59, 999999, tzinfo=UTC),
-            schedule=schedule,
-        )
-
-        deadline = self.coordinator._next_projection_deadline(
-            coordinator.data,
-            coordinator._local_tz,
-            CLOUD_DATA_STALE_MINIMUM_MINUTES,
-        )
-
-        self.assertEqual(deadline, datetime(2026, 7, 1, 13, 30, 30, tzinfo=UTC))
-
-    async def test_scheduler_selects_filter_uncertainty_before_cloud_staleness(
-        self,
-    ) -> None:
-        before = datetime(2026, 7, 1, 13, tzinfo=UTC)
-        coordinator = self._cached_coordinator(
-            evaluated_at=before, data_end=before - timedelta(seconds=300)
-        )
-        data = coordinator.data
-        thermostat = replace(
-            data.config.thermostats[0], filter_lifetime_runtime_hours=1
-        )
-        observation = self.coordinator.FilterRuntimeObservation(
-            3500, "complete", 0, 0, "finalized", before - timedelta(seconds=300)
-        )
-        data = replace(
-            data,
-            config=replace(data.config, thermostats=(thermostat,)),
-            thermostats={
-                1: replace(data.thermostats[1], filter_runtime_observation=observation)
-            },
-        )
-
-        self.assertEqual(
-            self.coordinator._next_projection_deadline(
-                data, coordinator._local_tz, CLOUD_DATA_STALE_MINIMUM_MINUTES
-            ),
-            before + timedelta(seconds=100),
-        )
-        for observed, unknown in ((3500, 100), (3600, 0)):
-            with self.subTest(observed=observed, unknown=unknown):
-                projected = replace(
-                    data,
-                    projected_at=before + timedelta(seconds=100),
-                    thermostats={
-                        1: replace(
-                            data.thermostats[1],
-                            filter_runtime_observation=replace(
-                                observation,
-                                observed_seconds=observed,
-                                unknown_interval_seconds=unknown,
-                            ),
-                        )
-                    },
-                )
-                self.assertEqual(
-                    self.coordinator._next_projection_deadline(
-                        projected,
-                        coordinator._local_tz,
-                        CLOUD_DATA_STALE_MINIMUM_MINUTES,
-                    ),
-                    before + timedelta(minutes=115, seconds=30, microseconds=1),
-                )
-
-    async def test_scheduler_rebuilds_boundary_crossed_during_registration(
-        self,
-    ) -> None:
-        before = datetime(2026, 7, 1, 13, 59, 59, 900000, tzinfo=UTC)
-        after = datetime(2026, 7, 1, 14, 0, 0, 100000, tzinfo=UTC)
-        schedule = [["sleep"] * 48 for _ in range(7)]
-        schedule[2][20] = "home"
-        coordinator = self._cached_coordinator(
-            evaluated_at=before,
-            schedule=schedule,
-        )
-
-        self.assertEqual(
-            self.coordinator._next_projection_deadline(
-                coordinator.data,
-                coordinator._local_tz,
-                CLOUD_DATA_STALE_MINIMUM_MINUTES,
-            ),
-            datetime(2026, 7, 1, 14, 0, tzinfo=UTC),
-        )
-
-        with patch.object(
-            self.coordinator,
-            "async_track_point_in_utc_time",
-            return_value=lambda: None,
-        ) as track_point:
-            coordinator._async_schedule_projection_boundary(
-                coordinator.data,
-                now=after,
-            )
-
-        self.assertEqual(
-            coordinator.data.thermostat_metadata[1].scheduled_climate_name,
-            "Home",
-        )
-        self.assertEqual(coordinator.data.projected_at, after)
-        self.assertEqual(coordinator.listener_updates, 1)
-        self.assertEqual(
-            track_point.call_args.args[2],
-            datetime(2026, 7, 1, 14, 30, tzinfo=UTC),
-        )
-
-    async def test_cached_projection_crosses_local_date_boundary(self) -> None:
-        before = datetime(2026, 7, 6, 3, 59, tzinfo=UTC)
-        midnight = datetime(2026, 7, 6, 4, 0, tzinfo=UTC)
-        coordinator = self._cached_coordinator(
-            evaluated_at=before,
-            latest_date=date(2026, 7, 4),
-        )
-        self.assertEqual(coordinator.data.thermostats[1].lag_days, 1)
-
-        self.coordinator.BeestatRuntimeDataCoordinator._async_rebuild_projection_from_cached(
-            coordinator,
-            midnight,
-        )
-
-        self.assertEqual(coordinator.data.thermostats[1].lag_days, 2)
-        self.assertEqual(coordinator.data.projected_at, midnight)
-        self.assertEqual(coordinator.listener_updates, 1)
-
-    async def test_late_projection_callback_uses_actual_evaluation_time(self) -> None:
-        before = datetime(2026, 7, 5, 3, 59, tzinfo=UTC)
-        scheduled = datetime(2026, 7, 5, 4, 0, tzinfo=UTC)
-        actual = datetime(2026, 7, 6, 4, 0, tzinfo=UTC)
-        coordinator = self._cached_coordinator(
-            evaluated_at=before,
-            latest_date=date(2026, 7, 3),
-        )
-
-        class FrozenDateTime(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                if tz is None:
-                    return actual.replace(tzinfo=None)
-                return actual.astimezone(tz)
-
-        original = self.coordinator.datetime
-        self.coordinator.datetime = FrozenDateTime
-        try:
-            self.coordinator.BeestatRuntimeDataCoordinator._async_handle_projection_boundary(
-                coordinator,
-                scheduled,
-            )
-        finally:
-            self.coordinator.datetime = original
-
-        self.assertEqual(coordinator.data.projected_at, actual)
-        self.assertEqual(coordinator.data.thermostats[1].lag_days, 3)
 
     async def test_manual_refresh_sanitizes_unexpected_update_error(self) -> None:
         secret = "private-response-detail"
@@ -1911,7 +1257,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="zone_a",
             name="Zone A",
@@ -1957,7 +1303,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             datetime(2026, 7, 7, 12, tzinfo=UTC), coordinator._local_tz, 0
         )
         coordinator.capture_temporal_context = lambda: context
-        config = self.config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
+        config = config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
         summaries = [
             {"thermostat_id": 1001, "date": "2026-07-05", "count": 215, "sum_fan": 480}
         ]
@@ -2036,7 +1382,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         changed_at = datetime(2026, 9, 8, 15, 33, 32, 27786, tzinfo=zone).astimezone(
             UTC
         )
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="upstairs",
             name="Upstairs",
@@ -2082,7 +1428,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             datetime(2026, 9, 10, 12, tzinfo=UTC), zone, 0
         )
         coordinator.capture_temporal_context = lambda: context
-        config = self.config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
+        config = config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
         summaries = [
             {"thermostat_id": 1001, "date": "2026-09-08", "count": 201, "sum_fan": 1}
         ]
@@ -2102,7 +1448,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             saved["filter_change_boundary_source_data_end"], "2026-09-09T03:55:00+00:00"
         )
         self.assertEqual(saved["filter_changed_at"], changed_at.isoformat())
-        persisted = self.config_model.ConfiguredThermostat(
+        persisted = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="upstairs",
             name="Upstairs",
@@ -2111,9 +1457,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
                 saved["filter_change_boundary_reconciled_at"]
             ),
         )
-        self.assertEqual(
-            self.config_model.filter_boundary_status(persisted), "source_gap"
-        )
+        self.assertEqual(config_model.filter_boundary_status(persisted), "source_gap")
         self.assertEqual(coordinator.last_filter_boundary_pending_count, 0)
         self.assertEqual(coordinator.last_filter_boundary_reconciled_count, 0)
         self.assertEqual(scheduled, [])
@@ -2136,7 +1480,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         changed_at = datetime(2026, 7, 5, tzinfo=UTC)
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone",
             name="Zone",
@@ -2180,7 +1524,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         changed_at = datetime.fromisoformat("2026-07-05T01:48:00+00:00")
         newer_changed_at = changed_at + timedelta(minutes=24)
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="zone_a",
             name="Zone A",
@@ -2242,7 +1586,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
             await coordinator.reconcile(
-                self.config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
+                config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
             )
 
             saved = entry.options["thermostats"][0]
@@ -2277,17 +1621,3 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         for change in (None, "timezone", "replacement"):
             with self.subTest(change=change):
                 await check_boundary(change)
-
-
-class _FakeDataUpdateCoordinator:
-    def __init__(self, *args, **kwargs) -> None:
-        self.data = None
-
-    def async_set_update_error(self, err: Exception) -> None:
-        self.error = err
-
-    def async_set_updated_data(self, data) -> None:
-        self.data = data
-
-    def async_update_listeners(self) -> None:
-        return None

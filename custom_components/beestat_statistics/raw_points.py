@@ -40,15 +40,14 @@ class RawPointIdentity:
     metadata_fetched_at: str
 
 
-def _utc(value: datetime | str) -> datetime:
-    parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
-    if not isinstance(parsed, datetime) or parsed.utcoffset() is None:
+def _utc(value: datetime) -> datetime:
+    if value.utcoffset() is None:
         raise ValueError("Raw point timestamps must include a UTC offset")
-    return parsed.astimezone(UTC)
+    return value.astimezone(UTC)
 
 
 def parse_raw_point_request(
-    resource: str, resource_id: int, start: datetime | str, end: datetime | str
+    resource: str, resource_id: int, start: datetime, end: datetime
 ) -> RawPointRequest:
     """Validate all public bounds before contacting the provider."""
 
@@ -123,8 +122,6 @@ def validate_raw_point_identity(
     if sum(item.thermostat_id == thermostat_id for item in config.thermostats) != 1:
         raise ValueError("Raw point thermostat is not uniquely configured")
     _provider_row(thermostat_rows, thermostat_id, "thermostat_id")
-    if not config_entry_id:
-        raise ValueError("Raw point config entry identity is missing")
     return RawPointIdentity(
         config_entry_id,
         request.resource,

@@ -36,10 +36,8 @@ if TYPE_CHECKING:
 def resolve_filter_change_timestamp(value: datetime, local_tz: ZoneInfo) -> datetime:
     """Resolve one exact filter-change timestamp to UTC without DST guessing."""
 
-    if value.tzinfo is not None and value.utcoffset() is not None:
-        return value.astimezone(UTC)
     if value.tzinfo is not None:
-        raise ValueError("filter-change local time is ambiguous or does not exist")
+        return value.astimezone(UTC)
 
     local_wall_time = value.replace(fold=0)
     candidates = {
@@ -189,7 +187,6 @@ def _filter_change_event(
     request_id: str | None = None,
 ) -> FilterChangeEvent:
     return FilterChangeEvent(
-        action="replacement" if source in {"button", "service"} else "correction",
         source=source,
         request_id=request_id or uuid4().hex,
         prior_request_id=prior_event.request_id if prior_event is not None else None,

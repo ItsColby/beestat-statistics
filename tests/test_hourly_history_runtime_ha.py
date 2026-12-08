@@ -40,6 +40,7 @@ from tests.hourly_history_support import (
     _logical_hour,
     _objects,
     _provider,
+    _refresh_pass,
     _response,
 )
 from tests.real_time_wait import wait_for_event, wait_within
@@ -70,7 +71,7 @@ async def test_unchanged_or_shorter_capture_preserves_claims_without_source_obje
     objects = _objects(runtime)
     writes = runtime.write.call_count
     result = await _refresh(runtime)
-    assert result == {"status": "unchanged", "changed_rows": 0}
+    assert result == {"status": "unchanged"}
     assert await runtime.store.async_load() == before
     assert _objects(runtime) == objects
     assert runtime.write.call_count == writes
@@ -95,7 +96,7 @@ async def test_capture_resolves_the_thermostat_row_like_the_coordinator(
     for row in runtime.coordinator.data.thermostat_rows:
         row["id"] = "01"
     _provider(runtime, monkeypatch, rows=json.loads(_content()))
-    assert await _refresh(runtime) == {"status": "unchanged", "changed_rows": 0}
+    assert await _refresh(runtime) == {"status": "unchanged"}
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -332,7 +333,7 @@ async def test_overlapping_provider_windows_resolve_final_rows_before_delta_stag
     before = await runtime.store.async_load()
     objects = _objects(runtime)
     result = await _refresh(runtime, days=31)
-    assert result == {"status": "unchanged", "changed_rows": 0}
+    assert result == {"status": "unchanged"}
     assert await runtime.store.async_load() == before
     assert _objects(runtime) == objects
     assert read.await_count == 2
@@ -400,10 +401,7 @@ async def test_provider_failure_preserves_committed_source_and_native_claims(
     assert runtime.write.call_count == writes
     assert (await _logical_hour(runtime))["value"] == 0.25
     read.assert_awaited_once()
-    async with runtime.importer._lock:
-        reason = await runtime.importer._async_refresh_hourly_history(
-            lookback_days=1, rebuilding=False
-        )
+    reason = await _refresh_pass(runtime)
     assert reason == "history_refresh_unverified"
     assert await runtime.store.async_load() == before
     assert runtime.write.call_count == writes
@@ -438,19 +436,13 @@ async def test_importer_wrapper_resumes_pending_intent_but_rebuild_requires_plan
     )
     read = _provider(runtime, monkeypatch)
     accepted = await runtime.store.async_load()
-    async with runtime.importer._lock:
-        reason = await runtime.importer._async_refresh_hourly_history(
-            lookback_days=1, rebuilding=False
-        )
+    reason = await _refresh_pass(runtime)
     assert reason == "history_operation_pending"
     await runtime.importer._history_worker
     completed = await runtime.store.async_load()
     assert completed["operation"]["status"] == "completed"
     assert completed["operation"]["plan_digest"] == accepted["operation"]["plan_digest"]
-    async with runtime.importer._lock:
-        reason = await runtime.importer._async_refresh_hourly_history(
-            lookback_days=1, rebuilding=True
-        )
+    reason = await _refresh_pass(runtime, rebuilding=True)
     assert reason == "history_rebuild_requires_plan"
     assert await runtime.store.async_load() == completed
     runtime.write.assert_called_once()
@@ -495,10 +487,7 @@ async def test_importer_wrapper_finishes_the_routine_correction_it_accepts(
     rows = json.loads(_content())
     rows[0]["fan"] = 150
     _provider(runtime, monkeypatch, rows=rows)
-    async with runtime.importer._lock:
-        reason = await runtime.importer._async_refresh_hourly_history(
-            lookback_days=1, rebuilding=False
-        )
+    reason = await _refresh_pass(runtime)
     assert reason is None
     assert runtime.importer._history_worker is None
     assert runtime.importer.hourly.history_status()["status"] == "completed"
@@ -522,10 +511,7 @@ async def test_failed_routine_advance_holds_the_operation_without_aborting_impor
         AsyncMock(side_effect=OSError("fixture write failure")),
     )
     for _attempt in range(2):
-        async with runtime.importer._lock:
-            reason = await runtime.importer._async_refresh_hourly_history(
-                lookback_days=1, rebuilding=False
-            )
+        reason = await _refresh_pass(runtime)
         assert reason == "history_operation_blocked"
         assert runtime.importer.hourly.history_status()["status"] == "blocked"
         assert not runtime.importer.hourly.has_pending_history

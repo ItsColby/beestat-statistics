@@ -23,13 +23,16 @@ _HOUR = timedelta(hours=1)
 _STEP = timedelta(minutes=5)
 
 
-def _resource(descriptor: dict[str, Any]) -> str:
+def resource_of(descriptor: dict[str, Any]) -> tuple[str, int]:
+    """Return the (manifest resource kind, id) a descriptor's evidence lives under."""
     sensor = descriptor["sensor_id"]
-    return (
-        f"runtime_sensor:{sensor}"
-        if sensor is not None
-        else f"runtime_thermostat:{descriptor['thermostat_id']}"
-    )
+    if sensor is not None:
+        return "runtime_sensor", sensor
+    return "runtime_thermostat", descriptor["thermostat_id"]
+
+
+def _resource(descriptor: dict[str, Any]) -> str:
+    return "{}:{}".format(*resource_of(descriptor))
 
 
 def _window(start: str | datetime, end: str | datetime) -> tuple[datetime, datetime]:
@@ -335,7 +338,7 @@ def project(
         document = wrapper["document"]
         if digest(document) != correction_id:
             raise ValueError("history_correction_digest_changed")
-        indices = wrapper.get("entry_indices", list(range(len(document["entries"]))))
+        indices = wrapper["entry_indices"]
         if (
             not isinstance(indices, list)
             or len(set(indices)) != len(indices)

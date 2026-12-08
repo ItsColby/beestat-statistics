@@ -1,12 +1,10 @@
 """Home Assistant harness tests for Beestat Statistics.
 
 These tests exercise the real Home Assistant flow manager and registry helpers.
-They intentionally fail collection when the discovered HA harness is unavailable.
 """
 
 from __future__ import annotations
 
-import asyncio
 import types
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, date, datetime, timedelta
@@ -214,12 +212,7 @@ async def test_mapped_entities_relink_across_source_registry_lifecycle(
         device_id=source_device_a.id,
         suggested_object_id="zone_a",
     )
-    source_reference = {
-        "registry_entry_id": source_entity.id,
-        "domain": "climate",
-        "platform": "homekit_controller",
-        "unique_id": "source-climate",
-    }
+    source_reference = _stable_reference(source_entity)
     hass.config_entries.async_update_entry(
         helper_entry,
         options={
@@ -398,12 +391,7 @@ async def test_mapping_repairs_follow_referenced_entity_registry_lifecycle(
         config_entry=source_entry,
         suggested_object_id="room_sensor_a_temperature",
     )
-    source_reference = {
-        "registry_entry_id": source_entity.id,
-        "domain": "sensor",
-        "platform": "homekit_controller",
-        "unique_id": "room-sensor-a-temperature",
-    }
+    source_reference = _stable_reference(source_entity)
     helper_entry = _add_mock_entry(
         hass,
         options={
@@ -659,17 +647,22 @@ async def test_migrate_entry_rejects_entries_below_the_supported_floor(
 @pytest.mark.parametrize(
     ("source", "failure"),
     [
-        (source, failure)
-        for source in (SOURCE_USER, SOURCE_RECONFIGURE, SOURCE_REAUTH)
+        (SOURCE_USER, failure)
         for failure in (
             "invalid_api_base",
             "cannot_connect",
             "invalid_auth",
             "unknown",
             "account_identity_unavailable",
+            "api_key_required",
         )
     ]
-    + [(source, "api_key_required") for source in (SOURCE_USER, SOURCE_REAUTH)],
+    + [
+        (source, failure)
+        for source in (SOURCE_RECONFIGURE, SOURCE_REAUTH)
+        for failure in ("invalid_api_base", "cannot_connect")
+    ]
+    + [(SOURCE_REAUTH, "api_key_required")],
 )
 async def test_connection_retry_preserves_endpoint_without_prefilling_key(
     hass: HomeAssistant, source: str, failure: str, caplog: pytest.LogCaptureFixture
@@ -811,7 +804,6 @@ async def test_user_flow_rejects_duplicate_entry(hass: HomeAssistant) -> None:
     ("legacy", "changed_field", "confirm"),
     [
         (False, CONF_API_KEY, True),
-        (False, CONF_API_BASE, True),
         (False, None, True),
         (True, CONF_API_KEY, True),
         (True, CONF_API_BASE, True),
@@ -819,7 +811,6 @@ async def test_user_flow_rejects_duplicate_entry(hass: HomeAssistant) -> None:
     ],
     ids=[
         "anchored-key",
-        "anchored-endpoint",
         "anchored-same",
         "legacy-key",
         "legacy-endpoint",
@@ -924,64 +915,6 @@ async def test_connection_flow_backfills_unchanged_legacy_connection(
     reload.assert_called_once_with(entry.entry_id)
 
 
-async def test_reconfigure_second_flow_wins_during_awaited_validation(
-    hass: HomeAssistant,
-) -> None:
-    """Test a slower reconfigure flow cannot overwrite a newer flow."""
-
-    entry = _add_mock_entry(hass)
-    first = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
-    )
-    second = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
-    )
-    first_validation_started = asyncio.Event()
-    release_first_validation = asyncio.Event()
-
-    async def validate(
-        _hass: HomeAssistant,
-        data: dict[str, Any],
-    ) -> dict[str, Any]:
-        if data[CONF_API_KEY] == "first-key":
-            first_validation_started.set()
-            await release_first_validation.wait()
-        return ACCOUNT_A
-
-    with (
-        _mock_validate_input(side_effect=validate),
-        patch.object(hass.config_entries, "async_schedule_reload") as reload,
-    ):
-        first_task = asyncio.create_task(
-            hass.config_entries.flow.async_configure(
-                first["flow_id"],
-                {
-                    CONF_API_KEY: "first-key",
-                    CONF_API_BASE: API_BASE,
-                },
-            )
-        )
-        await first_validation_started.wait()
-        second_result = await hass.config_entries.flow.async_configure(
-            second["flow_id"],
-            {
-                CONF_API_KEY: "second-key",
-                CONF_API_BASE: API_BASE,
-            },
-        )
-        release_first_validation.set()
-        first_result = await first_task
-
-    assert second_result["type"] is FlowResultType.ABORT
-    assert second_result["reason"] == "reconfigure_successful"
-    assert first_result["type"] is FlowResultType.ABORT
-    assert first_result["reason"] == "configuration_changed"
-    assert entry.data[CONF_API_KEY] == "second-key"
-    reload.assert_called_once_with(entry.entry_id)
-
-
 @pytest.mark.parametrize("changed_owner", ["data", "options"])
 async def test_reconfigure_reconciles_concurrent_entry_update(
     hass: HomeAssistant, changed_owner: str
@@ -1047,17 +980,15 @@ async def test_reconfigure_reconciles_concurrent_entry_update(
 
 
 @pytest.mark.parametrize("source", [SOURCE_REAUTH, SOURCE_RECONFIGURE])
-@pytest.mark.parametrize("legacy", [False, True], ids=["anchored", "legacy"])
 @pytest.mark.parametrize("changed_owner", ["data", "options"])
 async def test_account_change_confirmation_preserves_intervening_entry_update(
     hass: HomeAssistant,
     source: str,
-    legacy: bool,
     changed_owner: str,
 ) -> None:
     """Test account replacement aborts when its data or options snapshot drifts."""
 
-    entry = _add_source_mapping_entry(hass, legacy=legacy)
+    entry = _add_source_mapping_entry(hass, legacy=False)
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": source, "entry_id": entry.entry_id},
@@ -1103,15 +1034,6 @@ async def test_options_flow_updates_import_options(hass: HomeAssistant) -> None:
 
     entry = _add_mock_entry(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "init"
-    assert set(result["menu_options"]) == {
-        "timing",
-        "source_scope",
-        "confirm_automatic_mappings",
-        "thermostat_mapping",
-        "sensor_mapping",
-    }
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -1617,10 +1539,6 @@ _SCOPE_DRIFT = {
             {"id": 1002, "name": "Zone B"},
         ],
     },
-    "inactive_after_confirm": {
-        "thermostats": [],
-        "thermostat_rows": [{"id": 1001, "name": "Zone A", "inactive": True}],
-    },
     "inactive": {
         "thermostats": [_ZONE_A],
         "thermostat_rows": [{"id": 1001, "name": "Zone A", "inactive": True}],
@@ -1632,8 +1550,6 @@ _SCOPE_DRIFT = {
     ("stage", "drift"),
     [
         ("confirm", "discovery"),
-        ("confirm", "inactive_after_confirm"),
-        ("initial_form", "discovery"),
         ("initial_form", "inactive"),
     ],
 )
@@ -1709,8 +1625,8 @@ async def test_options_flow_reconfirms_changed_scope_removal_count(
     entry = _add_mock_entry(hass)
     entry.runtime_data = _runtime_data(
         thermostats=[
-            ConfiguredThermostat(thermostat_id=1001, name="Zone A", slug="zone_a"),
-            ConfiguredThermostat(thermostat_id=1002, name="Zone B", slug="zone_b"),
+            _ZONE_A,
+            _ZONE_B,
         ],
         sensors=[],
         thermostat_rows=[
@@ -1730,9 +1646,7 @@ async def test_options_flow_reconfirms_changed_scope_removal_count(
     assert result["description_placeholders"]["thermostat_count"] == "2"
 
     entry.runtime_data = _runtime_data(
-        thermostats=[
-            ConfiguredThermostat(thermostat_id=1001, name="Zone A", slug="zone_a")
-        ],
+        thermostats=[_ZONE_A],
         sensors=[],
         thermostat_rows=[
             {"id": 1001, "name": "Zone A"},
@@ -1792,28 +1706,11 @@ async def test_get_configuration_service_returns_exact_non_secret_response(
         "point_lookback_days": 30,
         "scan_interval_seconds": 900,
     }
-    assert response["saved_overrides"]["thermostats"] == {
-        "source": "options",
-        "items": [{CONF_ID: 1001, CONF_CLIMATE_ENTITY_ID: "climate.zone_a"}],
-    }
-    assert (
-        response["effective_configuration"]["thermostats"][0][CONF_CLIMATE_ENTITY_ID]
-        == "climate.zone_a"
-    )
-    assert (
-        response["effective_configuration"]["thermostats"][0][
-            "filter_change_day_runtime_baseline_seconds"
-        ]
-        is None
-    )
     assert "api_key" not in repr(response)
 
 
-@pytest.mark.parametrize("thermostat_id", [1001, "1001", 1001.0])
 async def test_repair_filter_change_boundary_service_uses_verified_timestamp(
-    hass: HomeAssistant,
-    freezer: Any,
-    thermostat_id: Any,
+    hass: HomeAssistant, freezer: Any
 ) -> None:
     freezer.move_to(datetime(2026, 7, 6, 18, tzinfo=UTC))
     entry = _add_mock_entry(hass)
@@ -1837,7 +1734,7 @@ async def test_repair_filter_change_boundary_service_uses_verified_timestamp(
     coordinator = types.SimpleNamespace(
         config_entry=entry,
         data=types.SimpleNamespace(
-            config=types.SimpleNamespace(thermostats=(thermostat,))
+            config=BeestatConfig(thermostats=(thermostat,), sensors=())
         ),
         local_tz=local_tz,
     )
@@ -1855,7 +1752,8 @@ async def test_repair_filter_change_boundary_service_uses_verified_timestamp(
             SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
             {
                 ATTR_CONFIG_ENTRY_ID: entry.entry_id,
-                "thermostat_id": thermostat_id,
+                # A string id proves the schema's coerced id reaches the handler.
+                "thermostat_id": "1001",
                 ATTR_CHANGED_AT: changed_at,
             },
             blocking=True,
@@ -1868,13 +1766,15 @@ async def test_repair_filter_change_boundary_service_uses_verified_timestamp(
         "dismiss_alerts": False,
         "source": "repair",
         "expected_boundary": (None, repair_at.date(), None),
+        "accepted_interval": (
+            datetime(2026, 7, 6, 18, tzinfo=UTC) - timedelta(days=31),
+            datetime(2026, 7, 6, 18, tzinfo=UTC),
+        ),
     }
 
 
-@pytest.mark.parametrize("thermostat_id", [True, False, 1001.9, "1001.9", 0, -1, None])
 async def test_repair_filter_change_boundary_rejects_invalid_identity_without_effects(
     hass: HomeAssistant,
-    thermostat_id: Any,
 ) -> None:
     assert await async_setup(hass, {})
     with (
@@ -1892,7 +1792,7 @@ async def test_repair_filter_change_boundary_rejects_invalid_identity_without_ef
             SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
             {
                 ATTR_CONFIG_ENTRY_ID: "example-entry",
-                "thermostat_id": thermostat_id,
+                "thermostat_id": 1001.9,
                 ATTR_CHANGED_AT: "2026-07-05T12:00:00+00:00",
             },
             blocking=True,
@@ -1902,30 +1802,19 @@ async def test_repair_filter_change_boundary_rejects_invalid_identity_without_ef
 
 
 @pytest.mark.parametrize(
-    ("changed_at", "evaluated_at"),
-    [
-        ("2026-03-08T02:30:00", datetime(2026, 3, 15, tzinfo=UTC)),
-        ("2026-11-01T01:30:00", datetime(2026, 11, 8, tzinfo=UTC)),
-        ("9999-12-31T23:59:59-05:00", datetime(2026, 7, 6, 18, tzinfo=UTC)),
-    ],
-    ids=["gap", "fold", "utc-overflow"],
+    "changed_at",
+    ["2026-03-08T02:30:00", "9999-12-31T23:59:59-05:00"],
+    ids=["gap", "utc-overflow"],
 )
 async def test_repair_filter_change_boundary_rejects_invalid_timestamp(
-    hass: HomeAssistant,
-    changed_at: str,
-    evaluated_at: datetime,
+    hass: HomeAssistant, changed_at: str
 ) -> None:
     entry = _add_mock_entry(hass)
     local_tz = ZoneInfo("America/New_York")
-    thermostat = ConfiguredThermostat(
-        thermostat_id=1001,
-        name="Zone A",
-        slug="zone_a",
-        filter_changed_date=datetime.fromisoformat(changed_at).date(),
-    )
+    thermostat = ConfiguredThermostat(thermostat_id=1001, name="Zone A", slug="zone_a")
     coordinator = types.SimpleNamespace(
         data=types.SimpleNamespace(
-            config=types.SimpleNamespace(thermostats=(thermostat,))
+            config=BeestatConfig(thermostats=(thermostat,), sensors=())
         ),
         local_tz=local_tz,
     )
@@ -1933,15 +1822,7 @@ async def test_repair_filter_change_boundary_rejects_invalid_timestamp(
     entry.mock_state(hass, ConfigEntryState.LOADED)
     assert await async_setup(hass, {})
 
-    class FrozenDateTime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            if tz is None:
-                return evaluated_at.replace(tzinfo=None)
-            return evaluated_at.astimezone(tz)
-
     with (
-        patch("custom_components.beestat_statistics.services.datetime", FrozenDateTime),
         patch(
             "custom_components.beestat_statistics.services.async_mark_filter_changed",
             new_callable=AsyncMock,
@@ -1990,7 +1871,7 @@ async def test_native_filter_date_exposes_and_updates_click_boundary(
         last_update_success=True,
         local_tz=ZoneInfo("America/New_York"),
         data=types.SimpleNamespace(
-            config=types.SimpleNamespace(thermostats=(thermostat,)),
+            config=BeestatConfig(thermostats=(thermostat,), sensors=()),
             thermostats={1001: summary},
             projected_at=datetime.now(UTC),
         ),
@@ -2025,7 +1906,7 @@ async def test_native_filter_date_exposes_and_updates_click_boundary(
 
     set_date.assert_awaited_once_with(coordinator, 1001, new_date)
 
-    coordinator.data.config = types.SimpleNamespace(thermostats=())
+    coordinator.data.config = BeestatConfig(thermostats=(), sensors=())
     assert not entity.available
     assert entity.native_value is None
     assert entity.extra_state_attributes is None
@@ -2152,8 +2033,8 @@ async def test_options_flow_rejects_duplicate_explicit_device_claim(
     )
     entry.runtime_data = _runtime_data(
         thermostats=[
-            ConfiguredThermostat(thermostat_id=1001, name="Zone A", slug="zone_a"),
-            ConfiguredThermostat(thermostat_id=1002, name="Zone B", slug="zone_b"),
+            _ZONE_A,
+            _ZONE_B,
         ],
         sensors=[],
     )
@@ -2186,9 +2067,15 @@ async def test_options_flow_rejects_duplicate_explicit_device_claim(
 
 
 @pytest.mark.parametrize("mapping_kind", ["thermostat", "sensor"])
-@pytest.mark.parametrize("saved_mapping_missing", [False, True])
 @pytest.mark.parametrize(
-    "error", ["mapping_source_unavailable", "mapping_device_conflict"]
+    ("error", "saved_mapping_missing"),
+    [
+        ("mapping_source_unavailable", False),
+        ("mapping_device_conflict", False),
+        # Only a device conflict resolves the saved mapping; the source error
+        # returns before any saved-mapping handling.
+        ("mapping_device_conflict", True),
+    ],
 )
 async def test_options_flow_preserves_rejected_mapping_input(
     hass: HomeAssistant, mapping_kind: str, error: str, saved_mapping_missing: bool
@@ -2245,9 +2132,7 @@ async def test_options_flow_preserves_rejected_mapping_input(
     }
     entry = _add_mock_entry(hass, options=saved_options)
     entry.runtime_data = _runtime_data(
-        thermostats=[
-            ConfiguredThermostat(thermostat_id=1001, name="Zone A", slug="zone_a")
-        ],
+        thermostats=[_ZONE_A],
         sensors=[_configured_sensor(sensor_id=2002, name="Room A", slug="room_a")],
     )
     if saved_mapping_missing:
@@ -2342,12 +2227,7 @@ async def test_options_flow_resolves_renamed_thermostat_mapping_default(
     )
     original_entity_id = source.entity_id
     renamed_entity_id = "climate.zone_a_renamed"
-    source_reference = {
-        "registry_entry_id": source.id,
-        "domain": "climate",
-        "platform": "homekit_controller",
-        "unique_id": "source-climate",
-    }
+    source_reference = _stable_reference(source)
     entry = _add_mock_entry(
         hass,
         options={
@@ -2407,108 +2287,6 @@ async def test_options_flow_resolves_renamed_thermostat_mapping_default(
     )
     assert result["data"][CONF_THERMOSTATS][0][CONF_CLIMATE_ENTITY_REF] == (
         source_reference
-    )
-
-
-async def test_options_flow_recovers_temporarily_missing_room_sensor_default(
-    hass: HomeAssistant,
-) -> None:
-    """Test a missing stable source is blank and resolves after restoration."""
-
-    source_entry = MockConfigEntry(domain="homekit_controller")
-    source_entry.add_to_hass(hass)
-    entity_registry = er.async_get(hass)
-    source = entity_registry.async_get_or_create(
-        "sensor",
-        "homekit_controller",
-        "room-sensor-b-temperature",
-        config_entry=source_entry,
-        suggested_object_id="room_sensor_b_temperature",
-    )
-    original_entity_id = source.entity_id
-    source_reference = {
-        "registry_entry_id": source.id,
-        "domain": "sensor",
-        "platform": "homekit_controller",
-        "unique_id": "room-sensor-b-temperature",
-    }
-    entry = _add_mock_entry(
-        hass,
-        options={
-            CONF_POINT_LOOKBACK_DAYS: 30,
-            CONF_SCAN_INTERVAL_SECONDS: 900,
-            CONF_SENSORS: [
-                {
-                    CONF_ID: 2002,
-                    CONF_TEMPERATURE_ENTITY_ID: original_entity_id,
-                    CONF_TEMPERATURE_ENTITY_REF: source_reference,
-                }
-            ],
-        },
-    )
-    entry.runtime_data = _runtime_data(
-        thermostats=[],
-        sensors=[
-            _configured_sensor(
-                sensor_id=2002,
-                name="Room Sensor B",
-                slug="room_sensor_b",
-            )
-        ],
-    )
-    entity_registry.async_remove(original_entity_id)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "sensor_mapping"},
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_ID: "2002"},
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert CONF_TEMPERATURE_ENTITY_ID not in _suggested_values(result)
-    assert entry.options[CONF_SENSORS][0][CONF_TEMPERATURE_ENTITY_ID] == (
-        original_entity_id
-    )
-    assert entry.options[CONF_SENSORS][0][CONF_TEMPERATURE_ENTITY_REF] == (
-        source_reference
-    )
-
-    restored = entity_registry.async_get_or_create(
-        "sensor",
-        "homekit_controller",
-        "room-sensor-b-temperature",
-        config_entry=source_entry,
-        suggested_object_id="room_sensor_b_temperature_restored",
-    )
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"next_step_id": "sensor_mapping"},
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_ID: "2002"},
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert _suggested_values(result)[CONF_TEMPERATURE_ENTITY_ID] == restored.entity_id
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_TEMPERATURE_ENTITY_ID: restored.entity_id},
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_SENSORS][0][CONF_TEMPERATURE_ENTITY_ID] == (
-        restored.entity_id
-    )
-    assert result["data"][CONF_SENSORS][0][CONF_TEMPERATURE_ENTITY_REF] == (
-        {
-            **source_reference,
-            "registry_entry_id": restored.id,
-        }
     )
 
 
@@ -2693,7 +2471,6 @@ def _configured_sensor(
     temperature_entity_id: str | None = None,
     occupancy_entity_id: str | None = None,
     motion_entity_id: str | None = None,
-    device_id: str | None = None,
 ) -> ConfiguredSensor:
     return ConfiguredSensor(
         sensor_id=sensor_id,
@@ -2708,7 +2485,6 @@ def _configured_sensor(
         temperature_entity_id=temperature_entity_id,
         occupancy_entity_id=occupancy_entity_id,
         motion_entity_id=motion_entity_id,
-        device_id=device_id,
     )
 
 

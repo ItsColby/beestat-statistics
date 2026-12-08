@@ -113,7 +113,7 @@ class FilterRuntimeTest(unittest.TestCase):
         raw = runtime.assess_change_day(
             points(day),
             changed,
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
             source_data_end=end - timedelta(minutes=5),
             evaluated_at=end,
         )
@@ -128,7 +128,7 @@ class FilterRuntimeTest(unittest.TestCase):
             change_day=raw,
             source_data_end=end - timedelta(minutes=5),
             evaluated_at=end,
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
         )
         self.assertEqual(observed.coverage, "complete")
         self.assertTrue(observed.is_lower_bound)
@@ -145,7 +145,7 @@ class FilterRuntimeTest(unittest.TestCase):
         raw = runtime.assess_change_day(
             raw_rows,
             changed,
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
             source_data_end=end - timedelta(minutes=5),
             evaluated_at=end,
         )
@@ -156,7 +156,7 @@ class FilterRuntimeTest(unittest.TestCase):
             change_day=raw,
             source_data_end=end - timedelta(minutes=5),
             evaluated_at=end,
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
         )
         self.assertEqual(observed.observed_seconds, 3600)
         self.assertEqual(observed.coverage, "partial")
@@ -181,7 +181,7 @@ class FilterRuntimeTest(unittest.TestCase):
         raw = runtime.assess_change_day(
             rows,
             changed,
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
             source_data_end=end - timedelta(minutes=5),
             evaluated_at=end,
         )
@@ -200,7 +200,7 @@ class FilterRuntimeTest(unittest.TestCase):
             change_day=None,
             source_data_end=datetime(2026, 7, 6, 23, 55, tzinfo=UTC),
             evaluated_at=datetime(2026, 7, 7, tzinfo=UTC),
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
         )
         self.assertEqual(observed.coverage, "unknown")
         self.assertIsNone(observed.unknown_interval_seconds)
@@ -325,7 +325,7 @@ class FilterRuntimeTest(unittest.TestCase):
                 {"date": "2026-07-06", "count": 144, "sum_fan": 10000},
             ],
             today=date(2026, 7, 6),
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
             window_days=4,
         )
         self.assertEqual(rate.hours_per_day, 1.5)
@@ -356,7 +356,7 @@ class FilterRuntimeTest(unittest.TestCase):
         first = runtime.assess_change_day(
             rows,
             changed,
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
             source_data_end=end,
             evaluated_at=end + timedelta(minutes=5),
         )
@@ -364,7 +364,7 @@ class FilterRuntimeTest(unittest.TestCase):
         second = runtime.assess_change_day(
             rows,
             changed,
-            local_tz=ZoneInfo("UTC"),
+            local_tz=UTC_ZONE,
             source_data_end=end,
             evaluated_at=end + timedelta(minutes=5),
         )

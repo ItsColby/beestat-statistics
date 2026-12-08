@@ -45,6 +45,13 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _COLLECTION = "beestat_statistics_hourly_collection"
 
 
+def _reject_links(*parts: Path) -> None:
+    # Never follow an injected link/junction outside this owned namespace.
+    for part in parts:
+        if part.is_symlink() or part.is_junction():
+            raise HourlyStorageError("hourly_object_path_invalid")
+
+
 class HourlyStorageError(ValueError):
     """The owned journal cannot prove the requested durable state."""
 
@@ -123,8 +130,6 @@ class HourlyStore:
         """
         if self._hass.state in (CoreState.stopping, CoreState.stopped):
             raise HourlyStorageError("hourly_store_stopping")
-        if not isinstance(content, bytes) or len(content) > _MAX_OBJECT_BYTES:
-            raise HourlyStorageError("hourly_object_size_invalid")
         sweep = _collection(self._hass).running.get(self.path)
         if sweep is not None:
             # A sweep from a replaced writer must not delete what this one writes.
@@ -196,10 +201,7 @@ class HourlyStore:
             raise HourlyStorageError("hourly_object_identity_invalid")
         root = Path(f"{self.path}.objects")
         path = root / kind / digest
-        # Never follow an injected link/junction outside this owned namespace.
-        for part in (root, root / kind, path):
-            if part.is_symlink() or part.is_junction():
-                raise HourlyStorageError("hourly_object_path_invalid")
+        _reject_links(root, root / kind, path)
         return path
 
     def _read_object(self, kind: str, digest: str) -> bytes:
@@ -251,9 +253,7 @@ class HourlyStore:
         directory = root / kind
         if kind not in _OBJECT_KINDS:
             raise HourlyStorageError("hourly_object_identity_invalid")
-        for part in (root, directory):
-            if part.is_symlink() or part.is_junction():
-                raise HourlyStorageError("hourly_object_path_invalid")
+        _reject_links(root, directory)
         if not directory.is_dir():
             return set()
         return {
@@ -290,9 +290,7 @@ class HourlyStore:
             self._sync_directory(directory)
         for kind in sorted(_COLLECTED_KINDS):
             directory = root / kind
-            for part in (root, directory):
-                if part.is_symlink() or part.is_junction():
-                    raise HourlyStorageError("hourly_object_path_invalid")
+            _reject_links(root, directory)
             if directory.is_dir():
                 prefix = retained_prefix if kind == "operation" else b""
                 sweep = self._sweep(directory, keep[kind], prefix, stop)

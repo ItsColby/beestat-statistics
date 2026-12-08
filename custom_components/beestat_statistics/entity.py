@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, overload
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import helper_integration
@@ -34,20 +34,17 @@ def async_add_new_entities(
     """Add current entities and subscribe for entities discovered later."""
 
     coordinator = entry.runtime_data.coordinator
-    known_unique_ids: set[str] = set()
+    known_unique_ids: set[str | None] = set()
 
     def add_new_entities() -> None:
-        entities: list[Entity] = []
-        for entity in build_entities(coordinator):
-            unique_id = entity.unique_id
-            if unique_id is not None and unique_id in known_unique_ids:
-                continue
-            entities.append(entity)
+        entities = [
+            entity
+            for entity in build_entities(coordinator)
+            if entity.unique_id not in known_unique_ids
+        ]
         if not entities:
             return
-        known_unique_ids.update(
-            entity.unique_id for entity in entities if entity.unique_id is not None
-        )
+        known_unique_ids.update(entity.unique_id for entity in entities)
         async_add_entities(entities)
 
     add_new_entities()
@@ -158,9 +155,34 @@ def room_sensor_device_info(sensor: ConfiguredSensor) -> DeviceInfo | None:
     )
 
 
-def mapping_summary(data: BeestatRuntimeData) -> dict[str, int]:
-    """Return the shared entity-state counts for HomeKit device mappings."""
+_MAPPING_SUMMARY_KEYS = (
+    "thermostat_count",
+    "mapped_thermostat_count",
+    "unmapped_thermostat_count",
+    "local_thermostat_count",
+    "room_sensor_count",
+    "mapped_room_sensor_count",
+    "unmapped_room_sensor_count",
+    "local_room_sensor_count",
+)
 
+
+@overload
+def mapping_summary(data: BeestatRuntimeData) -> dict[str, int]: ...
+
+
+@overload
+def mapping_summary(data: None) -> dict[str, None]: ...
+
+
+def mapping_summary(data: BeestatRuntimeData | None) -> dict[str, Any]:
+    """Return the shared entity-state counts for HomeKit device mappings.
+
+    Every count is None until runtime data is ready.
+    """
+
+    if data is None:
+        return dict.fromkeys(_MAPPING_SUMMARY_KEYS)
     thermostat_count = len(data.config.thermostats)
     mapped_thermostat_count = sum(
         1 for thermostat in data.config.thermostats if thermostat.device_id is not None
@@ -169,13 +191,19 @@ def mapping_summary(data: BeestatRuntimeData) -> dict[str, int]:
     mapped_room_sensor_count = sum(
         1 for sensor in data.config.sensors if sensor.device_id is not None
     )
-    return {
-        "thermostat_count": thermostat_count,
-        "mapped_thermostat_count": mapped_thermostat_count,
-        "unmapped_thermostat_count": thermostat_count - mapped_thermostat_count,
-        "local_thermostat_count": data.config.local_thermostat_count,
-        "room_sensor_count": room_sensor_count,
-        "mapped_room_sensor_count": mapped_room_sensor_count,
-        "unmapped_room_sensor_count": room_sensor_count - mapped_room_sensor_count,
-        "local_room_sensor_count": data.config.local_room_sensor_count,
-    }
+    return dict(
+        zip(
+            _MAPPING_SUMMARY_KEYS,
+            (
+                thermostat_count,
+                mapped_thermostat_count,
+                thermostat_count - mapped_thermostat_count,
+                data.config.local_thermostat_count,
+                room_sensor_count,
+                mapped_room_sensor_count,
+                room_sensor_count - mapped_room_sensor_count,
+                data.config.local_room_sensor_count,
+            ),
+            strict=True,
+        )
+    )
