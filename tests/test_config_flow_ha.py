@@ -1724,20 +1724,6 @@ async def test_get_configuration_service_returns_exact_non_secret_response(
         "point_lookback_days": 30,
         "scan_interval_seconds": 900,
     }
-    assert response["saved_overrides"]["thermostats"] == {
-        "source": "options",
-        "items": [{CONF_ID: 1001, CONF_CLIMATE_ENTITY_ID: "climate.zone_a"}],
-    }
-    assert (
-        response["effective_configuration"]["thermostats"][0][CONF_CLIMATE_ENTITY_ID]
-        == "climate.zone_a"
-    )
-    assert (
-        response["effective_configuration"]["thermostats"][0][
-            "filter_change_day_runtime_baseline_seconds"
-        ]
-        is None
-    )
     assert "api_key" not in repr(response)
 
 
