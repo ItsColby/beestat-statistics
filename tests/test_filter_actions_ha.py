@@ -213,16 +213,8 @@ async def test_bounded_rebuild_updates_real_recorder_tail_and_next_window_seed(
         rebuild_data()
         return coordinator.data
 
-    async def summary_window(start, end):
-        return [row for row in rows if start <= row["date"] <= end]
-
     rebuild_data()
-    client.async_read_runtime_thermostat = AsyncMock(return_value=[])
-    client.async_read_runtime_sensor = AsyncMock(return_value=[])
-    client.async_read_runtime_thermostat_summary = AsyncMock(side_effect=summary_window)
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    importer = _importer(hass, coordinator, client, rows)
     fan_id = "beestat:zone_a_fan_runtime_hours"
     humidity_id = "beestat:zone_a_indoor_humidity"
 
@@ -323,15 +315,7 @@ async def test_queued_rebuild_is_visible_before_next_import_seed_read(
         )
         return coordinator.data
 
-    async def summary_window(start, end):
-        return [row for row in rows if start <= row["date"] <= end]
-
-    client.async_read_runtime_thermostat = AsyncMock(return_value=[])
-    client.async_read_runtime_sensor = AsyncMock(return_value=[])
-    client.async_read_runtime_thermostat_summary = AsyncMock(side_effect=summary_window)
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    importer = _importer(hass, coordinator, client, rows)
     fan_id = "beestat:zone_a_fan_runtime_hours"
     partition = WriterPartition(
         legacy_statistic_ids=frozenset({fan_id}),
@@ -451,6 +435,30 @@ async def test_queued_rebuild_is_visible_before_next_import_seed_read(
 _COOL_STAGE_STATISTIC_ID = "beestat:zone_a_cool_stage_2_runtime_hours"
 
 
+def _importer(
+    hass: HomeAssistant,
+    coordinator: Any,
+    client: Any,
+    rows: list[dict[str, Any]],
+    *,
+    read_id: bool = False,
+    summary_window: Any = None,
+) -> BeestatStatisticsImporter:
+    """Serve ``rows`` through the mocked client, as summary windows and optionally ids."""
+
+    async def window(start: str, end: str) -> list[dict[str, Any]]:
+        return [row for row in rows if start <= row["date"] <= end]
+
+    client.async_read_runtime_thermostat = AsyncMock(return_value=[])
+    client.async_read_runtime_sensor = AsyncMock(return_value=[])
+    client.async_read_runtime_thermostat_summary = AsyncMock(
+        side_effect=summary_window or window
+    )
+    if read_id:
+        client.async_read_id = AsyncMock(side_effect=lambda _resource: list(rows))
+    return BeestatStatisticsImporter(hass, client, coordinator, point_lookback_days=1)
+
+
 async def _read_cool_stage_statistics(hass: HomeAssistant) -> dict[str, Any]:
     await async_wait_recording_done(hass)
     return await get_instance(hass).async_add_executor_job(
@@ -514,12 +522,8 @@ async def test_summary_window_reconciles_existing_and_new_detailed_stages(
             rows[-2]["sum_compressor_cool_2"] = 7200
         return [row for row in rows if start <= row["date"] <= end]
 
-    client.async_read_runtime_thermostat = AsyncMock(return_value=[])
-    client.async_read_runtime_sensor = AsyncMock(return_value=[])
-    client.async_read_runtime_thermostat_summary = AsyncMock(side_effect=summary_window)
-    client.async_read_id = AsyncMock(side_effect=lambda _resource: list(rows))
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
+    importer = _importer(
+        hass, coordinator, client, rows, read_id=True, summary_window=summary_window
     )
     with patch.object(coordinator, "async_refresh_runtime", new=refresh):
         await importer.async_import_statistics(skip_sync=True, force_full_summary=True)
@@ -620,16 +624,7 @@ async def test_detailed_runtime_corrections_update_real_recorder(
         )
         return coordinator.data
 
-    async def summary_window(start, end):
-        return [row for row in rows if start <= row["date"] <= end]
-
-    client.async_read_runtime_thermostat = AsyncMock(return_value=[])
-    client.async_read_runtime_sensor = AsyncMock(return_value=[])
-    client.async_read_runtime_thermostat_summary = AsyncMock(side_effect=summary_window)
-    client.async_read_id = AsyncMock(side_effect=lambda _resource: list(rows))
-    importer = BeestatStatisticsImporter(
-        hass, client, coordinator, point_lookback_days=1
-    )
+    importer = _importer(hass, coordinator, client, rows, read_id=True)
     with patch.object(coordinator, "async_refresh_runtime", new=refresh):
         await importer.async_import_statistics(skip_sync=True, force_full_summary=True)
         initial = (await _read_cool_stage_statistics(hass))[_COOL_STAGE_STATISTIC_ID]
