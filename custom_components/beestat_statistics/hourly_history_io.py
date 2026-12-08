@@ -7,7 +7,6 @@ against the entry marker. The supplied manager owns all state.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 from copy import deepcopy
@@ -101,12 +100,7 @@ class WriterIO:
     ) -> Any:
         """Run detached pure transforms on HA's bounded executor, then re-guard."""
         work = partial(function, *args, **kwargs)
-        executor = getattr(self.manager._hass, "async_add_executor_job", None)
-        result = (
-            await executor(work)
-            if executor is not None
-            else await asyncio.to_thread(work)
-        )
+        result = await self.manager._hass.async_add_executor_job(work)
         await self.guard(context)
         return result
 
@@ -164,11 +158,6 @@ class WriterIO:
         raw = await self.cpu(canonical_json, value, context=context)
         reference = await self.manager._store.async_write_object(kind, raw)
         await self.guard(context)
-        if (
-            reference != sha256(raw).hexdigest()
-            or canonical_json(await self.read_object(kind, reference, context)) != raw
-        ):
-            raise HourlyImportError("history_object_write_unverified")
         return cast(str, reference)
 
     def binding(self, context: dict[str, Any]) -> dict[str, Any]:

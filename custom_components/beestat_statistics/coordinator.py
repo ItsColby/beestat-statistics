@@ -44,6 +44,7 @@ from .config_rows import (
     optional_bool,
     parse_iso_date_prefix,
     row_resource_id,
+    rows_by_thermostat_id,
     string_or_none,
 )
 from .const import (
@@ -1060,12 +1061,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         )
         summaries: dict[int, ThermostatRuntimeSummary] = {}
         sensor_metadata = _build_sensor_metadata(sensor_rows_tuple)
-        thermostat_row_by_id = {
-            thermostat_id: row
-            for row in thermostat_rows_tuple
-            if (thermostat_id := row_resource_id(row, "thermostat_id", "id"))
-            is not None
-        }
+        thermostat_row_by_id = rows_by_thermostat_id(thermostat_rows_tuple)
 
         for thermostat in config.thermostats:
             thermostat_row = thermostat_row_by_id.get(thermostat.thermostat_id, {})
@@ -1172,12 +1168,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         """Return the earliest summary day needed for native status sensors."""
 
         start = today - timedelta(days=FILTER_RECENT_RUNTIME_DAYS)
-        thermostat_row_by_id = {
-            thermostat_id: row
-            for row in thermostat_rows
-            if (thermostat_id := row_resource_id(row, "thermostat_id", "id"))
-            is not None
-        }
+        thermostat_row_by_id = rows_by_thermostat_id(thermostat_rows)
         for thermostat in config.thermostats:
             changed_date, _ = self._filter_changed_date(
                 thermostat,

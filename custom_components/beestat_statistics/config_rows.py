@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date
 from math import isfinite
 from typing import Any
@@ -24,6 +24,18 @@ def row_resource_id(row: Mapping[str, Any], *fields: str) -> int | None:
         if (value := positive_resource_id(row.get(field))) is not None:
             return value
     return None
+
+
+def rows_by_thermostat_id(
+    rows: Iterable[dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    """Index rows by their thermostat identity (`thermostat_id`, else `id`)."""
+
+    return {
+        thermostat_id: row
+        for row in rows
+        if (thermostat_id := row_resource_id(row, "thermostat_id", "id")) is not None
+    }
 
 
 def override_id(item: Mapping[str, Any]) -> int | None:

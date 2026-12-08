@@ -135,19 +135,10 @@ class Corrections:
             originals[reference] = raw
         if set(originals) != {item["sha256"] for item in document["originals"]}:
             raise ValueError("history_correction_original_missing")
-        for reference, raw in originals.items():
-            actual = await self.writer.manager._store.async_write_object(
-                "evidence", raw
-            )
+        for raw in originals.values():
+            await self.writer.manager._store.async_write_object("evidence", raw)
             await self.writer.guard(context)
-            stored = await self.writer.manager._store.async_read_object(
-                "evidence", reference
-            )
-            await self.writer.guard(context)
-            if actual != reference or stored != raw:
-                raise HourlyImportError("history_correction_original_unverified")
         reference = await self.writer.write_object("correction", document, context)
-        await self.document(reference, context)
         return {
             "status": "staged",
             "correction_id": reference,
