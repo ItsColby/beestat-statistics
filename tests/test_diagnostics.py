@@ -27,11 +27,6 @@ class FakeEntry:
 class DiagnosticsTest(unittest.TestCase):
     """Validate diagnostics are useful without leaking local identifiers."""
 
-    def setUp(self) -> None:
-        self.config_model = config_model
-        self.coordinator = coordinator
-        self.diagnostics = diagnostics
-
     def test_unloaded_entry_keeps_diagnostics_available_for_malformed_options(self):
         entry = FakeEntry(
             data={"api_key": "secret-key", "future_private": "secret-value"},
@@ -44,7 +39,7 @@ class DiagnosticsTest(unittest.TestCase):
             runtime_data=None,
         )
         result = asyncio.run(
-            self.diagnostics.async_get_config_entry_diagnostics(object(), entry)
+            diagnostics.async_get_config_entry_diagnostics(object(), entry)
         )
         self.assertEqual(result["coordinator"]["status"], "not_loaded")
         self.assertEqual(
@@ -93,14 +88,14 @@ class DiagnosticsTest(unittest.TestCase):
             self.assertNotIn(private, repr(result))
 
     def test_diagnostics_redact_local_mapping_identifiers(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="zone_a",
             name="Zone A",
             climate_entity_id="climate.zone_a",
             temperature_entity_id="sensor.zone_a_temperature",
         )
-        sensor = self.config_model.ConfiguredSensor(
+        sensor = config_model.ConfiguredSensor(
             sensor_id=2002,
             slug="room_sensor_a",
             name="Room Sensor A",
@@ -114,14 +109,14 @@ class DiagnosticsTest(unittest.TestCase):
             occupancy_entity_id="binary_sensor.room_sensor_a_occupancy",
             motion_entity_id="binary_sensor.room_sensor_a_motion",
         )
-        summary = self.coordinator.ThermostatRuntimeSummary(
+        summary = coordinator.ThermostatRuntimeSummary(
             latest_date=None,
             lag_days=None,
             filter_changed_date=None,
             filter_changed_source=None,
             filter_runtime_hours=None,
             recent_runtime_hours_per_day=None,
-            filter_runtime_observation=self.coordinator.FilterRuntimeObservation(
+            filter_runtime_observation=coordinator.FilterRuntimeObservation(
                 3600,
                 "partial",
                 600,
@@ -130,7 +125,7 @@ class DiagnosticsTest(unittest.TestCase):
                 datetime(2026, 7, 3, 21, 55, tzinfo=UTC),
             ),
         )
-        metadata = self.coordinator.ThermostatMetadata(
+        metadata = coordinator.ThermostatMetadata(
             data_begin=None,
             data_end=None,
             data_lag_minutes=None,
@@ -147,8 +142,8 @@ class DiagnosticsTest(unittest.TestCase):
             active_alert_count=0,
             active_alerts=(),
         )
-        data = self.coordinator.BeestatRuntimeData(
-            config=self.config_model.BeestatConfig(
+        data = coordinator.BeestatRuntimeData(
+            config=config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=(sensor,),
             ),
@@ -247,7 +242,7 @@ class DiagnosticsTest(unittest.TestCase):
         )
 
         result = asyncio.run(
-            self.diagnostics.async_get_config_entry_diagnostics(object(), entry)
+            diagnostics.async_get_config_entry_diagnostics(object(), entry)
         )
         text = repr(result)
 

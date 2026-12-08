@@ -46,8 +46,6 @@ class EntityHelpersTest(unittest.TestCase):
     """Validate shared Home Assistant entity helpers with lightweight stubs."""
 
     def setUp(self) -> None:
-        self.config_model = config_model
-        self.entity = entity
 
         def async_get(_hass):
             return types.SimpleNamespace(
@@ -66,7 +64,7 @@ class EntityHelpersTest(unittest.TestCase):
             async_on_unload=unload_callbacks.append,
         )
 
-        self.entity.async_add_new_entities(
+        entity.async_add_new_entities(
             entry,
             lambda entities: added.extend(entity.unique_id for entity in entities),
             lambda item: item.entities,
@@ -84,12 +82,12 @@ class EntityHelpersTest(unittest.TestCase):
         self.assertEqual(coordinator.listeners, [])
 
     def test_fallback_device_info_and_mapped_device_linking(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
         )
-        sensor = self.config_model.ConfiguredSensor(
+        sensor = config_model.ConfiguredSensor(
             sensor_id=2,
             slug="room_sensor_c",
             name="Room Sensor C",
@@ -101,8 +99,8 @@ class EntityHelpersTest(unittest.TestCase):
             include_voc=False,
         )
 
-        thermostat_info = self.entity.thermostat_device_info(thermostat)
-        sensor_info = self.entity.room_sensor_device_info(sensor)
+        thermostat_info = entity.thermostat_device_info(thermostat)
+        sensor_info = entity.room_sensor_device_info(sensor)
         self.assertEqual(
             _device_field(thermostat_info, "identifiers"),
             {("beestat_statistics", "thermostat_1")},
@@ -115,18 +113,18 @@ class EntityHelpersTest(unittest.TestCase):
         self.assertIsNone(_device_field(sensor_info, "via_device_id"))
 
         self.assertIsNone(
-            self.entity.thermostat_device_info(
+            entity.thermostat_device_info(
                 replace(thermostat, device_id="thermostat-device-id")
             )
         )
         self.assertIsNone(
-            self.entity.room_sensor_device_info(
+            entity.room_sensor_device_info(
                 replace(sensor, device_id="sensor-device-id")
             )
         )
 
         target = types.SimpleNamespace(device_entry=None)
-        self.entity.link_entity_to_device(
+        entity.link_entity_to_device(
             target,
             object(),
             "thermostat-device-id",
@@ -149,7 +147,7 @@ class EntityHelpersTest(unittest.TestCase):
         )
         for case, device in cases:
             with self.subTest(case=case):
-                self.assertFalse(self.entity.is_beestat_only_device(device, "entry-1"))
+                self.assertFalse(entity.is_beestat_only_device(device, "entry-1"))
 
     def test_device_ownership_cleanup_removes_helper_devices_once_per_source(
         self,
@@ -157,7 +155,7 @@ class EntityHelpersTest(unittest.TestCase):
         calls = []
         self.enterContext(
             patch.object(
-                self.entity,
+                entity,
                 "helper_integration",
                 types.SimpleNamespace(
                     async_remove_helper_devices=lambda hass, **kwargs: calls.append(
@@ -168,7 +166,7 @@ class EntityHelpersTest(unittest.TestCase):
         )
         hass = object()
 
-        self.entity.async_remove_cross_integration_device_ownership(
+        entity.async_remove_cross_integration_device_ownership(
             hass,
             "entry-1",
             ("device-2", None, "device-1", "device-2"),

@@ -21,9 +21,6 @@ class BinarySensorHelpersTest(unittest.TestCase):
     """Validate dependency-light binary sensor behavior."""
 
     def setUp(self) -> None:
-        self.config_model = config_model
-        self.coordinator = coordinator
-        self.binary_sensor = binary_sensor
         self.enterContext(
             patch.object(
                 entity.dr,
@@ -35,7 +32,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
         )
 
     def test_binary_sensors_separate_advisory_and_problem_states(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -44,7 +41,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
             filter_max_age_days=90,
             filter_notice_days=7,
         )
-        sensor = self.config_model.ConfiguredSensor(
+        sensor = config_model.ConfiguredSensor(
             sensor_id=10,
             slug="room_sensor_c",
             name="Room Sensor C",
@@ -56,8 +53,8 @@ class BinarySensorHelpersTest(unittest.TestCase):
             include_voc=False,
             device_id="sensor-device-id",
         )
-        data = self.coordinator.BeestatRuntimeData(
-            config=self.config_model.BeestatConfig(
+        data = coordinator.BeestatRuntimeData(
+            config=config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=(sensor,),
             ),
@@ -72,7 +69,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
             thermostat_rows=(),
             sensor_rows=(),
             thermostats={
-                1: self.coordinator.ThermostatRuntimeSummary(
+                1: coordinator.ThermostatRuntimeSummary(
                     latest_date=date(2026, 7, 3),
                     lag_days=2,
                     filter_changed_date=date(2026, 6, 18),
@@ -82,7 +79,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
                 )
             },
             thermostat_metadata={
-                1: self.coordinator.ThermostatMetadata(
+                1: coordinator.ThermostatMetadata(
                     data_begin=None,
                     data_end=datetime(2026, 7, 5, 11, tzinfo=UTC),
                     data_lag_minutes=480,
@@ -108,7 +105,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
                 )
             },
             sensor_metadata={
-                10: self.coordinator.SensorMetadata(
+                10: coordinator.SensorMetadata(
                     sensor_id=10,
                     thermostat_id=1,
                     name="Room Sensor C",
@@ -120,7 +117,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
                 )
             },
             thermostat_settings={
-                1: self.coordinator.ThermostatSettingsSnapshot(
+                1: coordinator.ThermostatSettingsSnapshot(
                     source_details={},
                     settings={
                         "autoAway": True,
@@ -149,7 +146,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
             },
         )
 
-        entities = self.binary_sensor._build_entities(fake_coordinator)
+        entities = binary_sensor._build_entities(fake_coordinator)
         by_key = {
             entity._attr_translation_key: entity
             for entity in entities
@@ -253,14 +250,14 @@ class BinarySensorHelpersTest(unittest.TestCase):
         )
 
     def test_filter_due_sensor_uses_latest_thermostat_options(self) -> None:
-        old = self.config_model.ConfiguredThermostat(
+        old = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
             filter_lifetime_runtime_hours=1000,
             filter_max_age_days=1,
         )
-        summary = self.coordinator.ThermostatRuntimeSummary(
+        summary = coordinator.ThermostatRuntimeSummary(
             latest_date=date(2026, 7, 5),
             lag_days=0,
             filter_changed_date=date(2026, 7, 3),
@@ -280,7 +277,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
         current = replace(old, filter_max_age_days=90)
         fake_coordinator.data = replace(
             fake_coordinator.data,
-            config=self.config_model.BeestatConfig(
+            config=config_model.BeestatConfig(
                 thermostats=(current,),
                 sensors=(),
             ),
@@ -289,13 +286,13 @@ class BinarySensorHelpersTest(unittest.TestCase):
         self.assertFalse(entity.is_on)
 
     def test_filter_due_sensor_uses_local_projection_date(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone_a",
             name="Zone A",
             filter_max_age_days=1,
         )
-        summary = self.coordinator.ThermostatRuntimeSummary(
+        summary = coordinator.ThermostatRuntimeSummary(
             latest_date=date(2026, 7, 5),
             lag_days=1,
             filter_changed_date=date(2026, 7, 5),
@@ -319,8 +316,8 @@ class BinarySensorHelpersTest(unittest.TestCase):
     def _filter_due_entity(
         self, thermostat, summary, *, fetched_at: datetime, projected_at: datetime
     ):
-        data = self.coordinator.BeestatRuntimeData(
-            config=self.config_model.BeestatConfig(
+        data = coordinator.BeestatRuntimeData(
+            config=config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=(),
             ),
@@ -339,7 +336,7 @@ class BinarySensorHelpersTest(unittest.TestCase):
             sensor_metadata={},
         )
         fake_coordinator = _FakeCoordinator(data)
-        entity = self.binary_sensor.BeestatFilterDueProblemBinarySensor(
+        entity = binary_sensor.BeestatFilterDueProblemBinarySensor(
             fake_coordinator,
             thermostat,
         )

@@ -54,7 +54,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
     """Validate pure coordinator helpers without a Home Assistant runtime."""
 
     def setUp(self) -> None:
-        self.config_model = config_model
         self.coordinator = coordinator
 
     def test_latest_row_date_ignores_bad_dates(self) -> None:
@@ -69,7 +68,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def test_profile_room_spread_uses_mapped_local_values_and_rejects_unknown(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone_a",
             name="Zone A",
@@ -136,7 +135,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
 
         projections = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -167,7 +166,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 )
                 invalid_class = self.coordinator._build_room_temperature_spreads(
                     hass,
-                    self.config_model.BeestatConfig(
+                    config_model.BeestatConfig(
                         thermostats=(thermostat,),
                         sensors=sensors,
                     ),
@@ -182,7 +181,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
         recovered = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -286,7 +285,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 units=types.SimpleNamespace(temperature_unit="°F")
             ),
         )
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone",
             name="Zone",
@@ -306,7 +305,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
 
         projection = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -322,7 +321,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         state_values["sensor.room_11"].state = "1e308"
         invalid_temperature = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -340,7 +339,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
         cross_thermostat_collision = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -353,7 +352,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         sensor_metadata[12] = _sensor_metadata(12, "Ambiguous", "rs:10")
         ambiguous = self.coordinator._build_room_temperature_spreads(
             hass,
-            self.config_model.BeestatConfig(
+            config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=sensors,
             ),
@@ -415,7 +414,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
 
     def test_projection_change_ignores_local_date_without_sensitive_state(self) -> None:
         projected_at = datetime(2026, 7, 1, 1, tzinfo=UTC)
-        config = self.config_model.BeestatConfig(thermostats=(), sensors=())
+        config = config_model.BeestatConfig(thermostats=(), sensors=())
         current = types.SimpleNamespace(
             config=config,
             thermostats={},
@@ -448,14 +447,14 @@ class CoordinatorHelpersTest(unittest.TestCase):
 
     def test_projection_change_compares_filter_forecasts_across_dates(self) -> None:
         projected_at = datetime(2026, 7, 1, 1, tzinfo=UTC)
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone_a",
             name="Zone A",
             filter_changed_date=date(2026, 6, 1),
             filter_max_age_days=30,
         )
-        config = self.config_model.BeestatConfig(
+        config = config_model.BeestatConfig(
             thermostats=(thermostat,),
             sensors=(),
         )
@@ -535,7 +534,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def test_exact_boundary_date_tracks_timezone_without_mutating_saved_date(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone",
             name="Zone",
@@ -554,10 +553,10 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def test_filter_boundary_status_distinguishes_pending_and_legacy_records(
         self,
     ) -> None:
-        configured = self.config_model.ConfiguredThermostat
+        configured = config_model.ConfiguredThermostat
 
         self.assertEqual(
-            self.config_model.filter_boundary_status(
+            config_model.filter_boundary_status(
                 configured(
                     thermostat_id=1,
                     slug="zone_a",
@@ -571,7 +570,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
             "pending_data",
         )
         self.assertEqual(
-            self.config_model.filter_boundary_status(
+            config_model.filter_boundary_status(
                 configured(
                     thermostat_id=1,
                     slug="zone_a",
@@ -582,7 +581,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
             "legacy_date_only",
         )
         self.assertEqual(
-            self.config_model.filter_boundary_status(
+            config_model.filter_boundary_status(
                 configured(
                     thermostat_id=1,
                     slug="zone_a",
@@ -599,17 +598,15 @@ class CoordinatorHelpersTest(unittest.TestCase):
         reconciled_at = datetime.fromisoformat("2026-07-06T00:00:00+00:00")
         changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
         self.assertEqual(
-            self.config_model.boundary_lifecycle_status(changed_at, 600, reconciled_at),
+            config_model.boundary_lifecycle_status(changed_at, 600, reconciled_at),
             "finalized",
         )
         self.assertEqual(
-            self.config_model.boundary_lifecycle_status(
-                changed_at, None, reconciled_at
-            ),
+            config_model.boundary_lifecycle_status(changed_at, None, reconciled_at),
             "source_gap",
         )
         self.assertEqual(
-            self.config_model.boundary_lifecycle_status(None, 600, None),
+            config_model.boundary_lifecycle_status(None, 600, None),
             "legacy_snapshot",
         )
 
@@ -642,7 +639,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def test_home_assistant_filter_changed_date_overrides_helper_and_beestat(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -766,7 +763,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 ],
             },
         ]
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1, slug="zone_a", name="Zone A"
         )
         for climates in (profiles, list(reversed(profiles))):
@@ -993,7 +990,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
             11: _sensor_metadata(11, "Room Sensor C", "room_sensor_c", inactive=True),
             12: _sensor_metadata(12, "Room Sensor D", "room_sensor_d", deleted=True),
         }
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -1044,7 +1041,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                 },
             )
         )
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -1091,9 +1088,9 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
 
     def test_summary_window_start_covers_recent_runtime_and_filter_change(self) -> None:
-        config = self.config_model.BeestatConfig(
+        config = config_model.BeestatConfig(
             thermostats=(
-                self.config_model.ConfiguredThermostat(
+                config_model.ConfiguredThermostat(
                     thermostat_id=1,
                     slug="main",
                     name="Main",
@@ -1154,7 +1151,6 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
     """Validate pending boundary persistence across the real coordinator method."""
 
     def setUp(self) -> None:
-        self.config_model = config_model
         self.coordinator = coordinator
 
     def _attach_temporal_context(self, coordinator) -> None:
@@ -1261,7 +1257,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="zone_a",
             name="Zone A",
@@ -1307,7 +1303,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             datetime(2026, 7, 7, 12, tzinfo=UTC), coordinator._local_tz, 0
         )
         coordinator.capture_temporal_context = lambda: context
-        config = self.config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
+        config = config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
         summaries = [
             {"thermostat_id": 1001, "date": "2026-07-05", "count": 215, "sum_fan": 480}
         ]
@@ -1386,7 +1382,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         changed_at = datetime(2026, 9, 8, 15, 33, 32, 27786, tzinfo=zone).astimezone(
             UTC
         )
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="upstairs",
             name="Upstairs",
@@ -1432,7 +1428,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             datetime(2026, 9, 10, 12, tzinfo=UTC), zone, 0
         )
         coordinator.capture_temporal_context = lambda: context
-        config = self.config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
+        config = config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
         summaries = [
             {"thermostat_id": 1001, "date": "2026-09-08", "count": 201, "sum_fan": 1}
         ]
@@ -1452,7 +1448,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
             saved["filter_change_boundary_source_data_end"], "2026-09-09T03:55:00+00:00"
         )
         self.assertEqual(saved["filter_changed_at"], changed_at.isoformat())
-        persisted = self.config_model.ConfiguredThermostat(
+        persisted = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="upstairs",
             name="Upstairs",
@@ -1461,9 +1457,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
                 saved["filter_change_boundary_reconciled_at"]
             ),
         )
-        self.assertEqual(
-            self.config_model.filter_boundary_status(persisted), "source_gap"
-        )
+        self.assertEqual(config_model.filter_boundary_status(persisted), "source_gap")
         self.assertEqual(coordinator.last_filter_boundary_pending_count, 0)
         self.assertEqual(coordinator.last_filter_boundary_reconciled_count, 0)
         self.assertEqual(scheduled, [])
@@ -1486,7 +1480,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         changed_at = datetime(2026, 7, 5, tzinfo=UTC)
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone",
             name="Zone",
@@ -1530,7 +1524,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         changed_at = datetime.fromisoformat("2026-07-05T01:48:00+00:00")
         newer_changed_at = changed_at + timedelta(minutes=24)
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1001,
             slug="zone_a",
             name="Zone A",
@@ -1592,7 +1586,7 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
             await coordinator.reconcile(
-                self.config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
+                config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
             )
 
             saved = entry.options["thermostats"][0]

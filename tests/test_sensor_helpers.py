@@ -22,31 +22,26 @@ class SensorHelpersTest(unittest.TestCase):
     """Validate dependency-light sensor helper behavior."""
 
     def setUp(self) -> None:
-        self.config_model = config_model
-        self.thermostat_settings = thermostat_settings
         self.profile = profile
-        self.sensor = sensor
-        self.filter_runtime = filter_runtime
-        self.filter_forecast = filter_forecast
 
     def test_mapping_summary_counts_homekit_backed_and_fallback_devices(self) -> None:
         data = types.SimpleNamespace(
-            config=self.config_model.BeestatConfig(
+            config=config_model.BeestatConfig(
                 thermostats=(
-                    self.config_model.ConfiguredThermostat(
+                    config_model.ConfiguredThermostat(
                         thermostat_id=1,
                         slug="mapped",
                         name="Mapped",
                         device_id="thermostat-device-id",
                     ),
-                    self.config_model.ConfiguredThermostat(
+                    config_model.ConfiguredThermostat(
                         thermostat_id=2,
                         slug="fallback",
                         name="Fallback",
                     ),
                 ),
                 sensors=(
-                    self.config_model.ConfiguredSensor(
+                    config_model.ConfiguredSensor(
                         sensor_id=10,
                         slug="mapped_room",
                         name="Mapped Room",
@@ -58,7 +53,7 @@ class SensorHelpersTest(unittest.TestCase):
                         include_voc=False,
                         device_id="sensor-device-id",
                     ),
-                    self.config_model.ConfiguredSensor(
+                    config_model.ConfiguredSensor(
                         sensor_id=11,
                         slug="fallback_room",
                         name="Fallback Room",
@@ -74,7 +69,7 @@ class SensorHelpersTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            self.sensor._mapping_summary_attributes(data),
+            sensor._mapping_summary_attributes(data),
             {
                 "thermostat_count": 2,
                 "mapped_thermostat_count": 1,
@@ -89,7 +84,7 @@ class SensorHelpersTest(unittest.TestCase):
 
     def test_mapping_summary_uses_none_when_runtime_data_is_not_ready(self) -> None:
         self.assertEqual(
-            self.sensor._mapping_summary_attributes(None),
+            sensor._mapping_summary_attributes(None),
             {
                 "thermostat_count": None,
                 "mapped_thermostat_count": None,
@@ -103,7 +98,7 @@ class SensorHelpersTest(unittest.TestCase):
         )
 
     def test_filter_forecast_retains_crossed_runtime_threshold_date(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -119,7 +114,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_threshold_date=date(2026, 8, 15),
         )
 
-        forecast = self.sensor.build_filter_forecast(
+        forecast = sensor.build_filter_forecast(
             thermostat,
             summary,
             today=date(2026, 8, 24),
@@ -134,7 +129,7 @@ class SensorHelpersTest(unittest.TestCase):
     def test_filter_forecast_retains_calendar_limit_when_runtime_date_overflows(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -146,7 +141,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=0,
             recent_runtime_hours_per_day=0.01,
         )
-        forecast = self.sensor.build_filter_forecast(
+        forecast = sensor.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(forecast.runtime_due_date)
@@ -154,7 +149,7 @@ class SensorHelpersTest(unittest.TestCase):
 
         summary.filter_changed_date = date.max
         summary.recent_runtime_hours_per_day = 0
-        forecast = self.sensor.build_filter_forecast(
+        forecast = sensor.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(forecast.max_age_due_date)
@@ -163,7 +158,7 @@ class SensorHelpersTest(unittest.TestCase):
     def test_filter_forecast_already_consumed_runtime_is_due_while_hvac_idle(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1, slug="main", name="Main"
         )
         summary = types.SimpleNamespace(
@@ -172,7 +167,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=250,
             recent_runtime_hours_per_day=0,
         )
-        forecast = self.sensor.build_filter_forecast(
+        forecast = sensor.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertEqual(forecast.runtime_due_date, date(2026, 7, 5))
@@ -227,7 +222,7 @@ class SensorHelpersTest(unittest.TestCase):
 
     def test_filter_due_date_snapshot_is_atomic_and_content_revisioned(self) -> None:
         changed_at = datetime(2026, 6, 18, 14, 30, tzinfo=UTC)
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -243,7 +238,7 @@ class SensorHelpersTest(unittest.TestCase):
             recent_runtime_hours_per_day=10,
         )
         data = types.SimpleNamespace(
-            config=self.config_model.BeestatConfig(
+            config=config_model.BeestatConfig(
                 thermostats=(thermostat,),
                 sensors=(),
             ),
@@ -255,8 +250,8 @@ class SensorHelpersTest(unittest.TestCase):
             local_tz=ZoneInfo("America/New_York"),
         )
 
-        snapshot = self.sensor._filter_forecast_snapshot_attributes(coordinator, 1)
-        repeated = self.sensor._filter_forecast_snapshot_attributes(coordinator, 1)
+        snapshot = sensor._filter_forecast_snapshot_attributes(coordinator, 1)
+        repeated = sensor._filter_forecast_snapshot_attributes(coordinator, 1)
 
         assert snapshot is not None
         self.assertEqual(snapshot, repeated)
@@ -277,7 +272,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=201,
             recent_runtime_hours_per_day=10,
         )
-        changed = self.sensor._filter_forecast_snapshot_attributes(coordinator, 1)
+        changed = sensor._filter_forecast_snapshot_attributes(coordinator, 1)
 
         assert changed is not None
         self.assertNotEqual(changed["forecast_revision"], original_revision)
@@ -285,7 +280,7 @@ class SensorHelpersTest(unittest.TestCase):
     def test_fractional_boundary_retains_qualified_forecast_and_quality_revision(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -293,7 +288,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_lifetime_runtime_hours=250,
             filter_max_age_days=90,
         )
-        observation = self.filter_runtime.FilterRuntimeObservation(
+        observation = filter_runtime.FilterRuntimeObservation(
             200 * 3600,
             "complete",
             180,
@@ -307,11 +302,11 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=200,
             recent_runtime_hours_per_day=10,
             filter_runtime_observation=observation,
-            recent_runtime_rate=self.filter_runtime.RecentRuntimeRate(
+            recent_runtime_rate=filter_runtime.RecentRuntimeRate(
                 10, date(2026, 6, 5), date(2026, 7, 4), 29, 1
             ),
         )
-        forecast = self.filter_forecast.build_filter_forecast(
+        forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertEqual(forecast.runtime_due_date, date(2026, 7, 10))
@@ -323,32 +318,30 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertTrue(forecast.remaining_runtime_hours_is_upper_bound)
         self.assertFalse(forecast.runtime_threshold_reached)
         self.assertEqual(forecast.recent_runtime_complete_days, 29)
-        before = self.filter_forecast.filter_forecast_revision(forecast)
+        before = filter_forecast.filter_forecast_revision(forecast)
         summary.filter_runtime_observation = replace(
             observation,
             coverage="partial",
             unknown_interval_seconds=86400,
             boundary_status="source_gap",
         )
-        after = self.filter_forecast.build_filter_forecast(
+        after = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertEqual(after.runtime_hours, forecast.runtime_hours)
         self.assertEqual(after.runtime_due_date, forecast.runtime_due_date)
-        self.assertNotEqual(
-            self.filter_forecast.filter_forecast_revision(after), before
-        )
-        attributes = self.filter_forecast.filter_forecast_quality_attributes(after)
+        self.assertNotEqual(filter_forecast.filter_forecast_revision(after), before)
+        attributes = filter_forecast.filter_forecast_quality_attributes(after)
         self.assertEqual(attributes["boundary_status"], "source_gap")
         self.assertEqual(attributes["runtime_unknown_interval_minutes"], 1440)
         self.assertLessEqual(
-            attributes.keys(), self.sensor.BeestatSensor._unrecorded_attributes
+            attributes.keys(), sensor.BeestatSensor._unrecorded_attributes
         )
 
     def test_fractional_lifetime_uses_unrounded_proof_and_rounds_remaining_up(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone",
             name="Zone",
@@ -359,11 +352,11 @@ class SensorHelpersTest(unittest.TestCase):
             filter_changed_source="home_assistant",
             filter_runtime_hours=0.0,
             recent_runtime_hours_per_day=1,
-            filter_runtime_observation=self.filter_runtime.FilterRuntimeObservation(
+            filter_runtime_observation=filter_runtime.FilterRuntimeObservation(
                 35, "complete", 1, 0, "finalized", None
             ),
         )
-        before = self.filter_forecast.build_filter_forecast(
+        before = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 6)
         )
         self.assertEqual(before.remaining_runtime_hours, 0.1)
@@ -372,7 +365,7 @@ class SensorHelpersTest(unittest.TestCase):
             summary.filter_runtime_observation, observed_seconds=36
         )
         summary.filter_runtime_threshold_date = date(2026, 7, 5)
-        after = self.filter_forecast.build_filter_forecast(
+        after = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 6)
         )
         self.assertTrue(after.runtime_threshold_reached)
@@ -385,19 +378,19 @@ class SensorHelpersTest(unittest.TestCase):
     ) -> None:
         changed = datetime(2026, 7, 4, tzinfo=UTC)
         source_end = datetime(2026, 7, 4, 23, 55, tzinfo=UTC)
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone",
             name="Zone",
             filter_changed_at=changed,
             filter_lifetime_runtime_hours=250,
         )
-        raw = self.filter_runtime.ChangeDayObservation(
+        raw = filter_runtime.ChangeDayObservation(
             3600, 300, 0, "source_gap", None, source_end
         )
 
         def forecast(at: datetime, change_day=raw, horizon=source_end):
-            observation = self.filter_runtime.build_filter_runtime_observation(
+            observation = filter_runtime.build_filter_runtime_observation(
                 [],
                 changed_date=changed.date(),
                 changed_at=changed,
@@ -413,15 +406,15 @@ class SensorHelpersTest(unittest.TestCase):
                 recent_runtime_hours_per_day=None,
                 filter_runtime_observation=observation,
             )
-            return self.filter_forecast.build_filter_forecast(
+            return filter_forecast.build_filter_forecast(
                 thermostat, summary, today=at.date()
             )
 
         first_at = datetime(2026, 7, 5, 12, tzinfo=UTC)
         first = forecast(first_at)
         later = forecast(first_at + timedelta(seconds=15))
-        revision = self.filter_forecast.filter_forecast_revision(first)
-        self.assertEqual(self.filter_forecast.filter_forecast_revision(later), revision)
+        revision = filter_forecast.filter_forecast_revision(first)
+        self.assertEqual(filter_forecast.filter_forecast_revision(later), revision)
         self.assertEqual(later.runtime_unknown_interval_minutes, 725.25)
         self.assertEqual(first.runtime_unknown_interval_minutes, 725)
         self.assertEqual(later.runtime_source_unknown_interval_minutes, 5)
@@ -443,7 +436,7 @@ class SensorHelpersTest(unittest.TestCase):
         for reason, value in variants.items():
             with self.subTest(reason=reason):
                 self.assertNotEqual(
-                    self.filter_forecast.filter_forecast_revision(value), revision
+                    filter_forecast.filter_forecast_revision(value), revision
                 )
         corrected = variants["source_gap_duration"]
         self.assertEqual(corrected.runtime_coverage, first.runtime_coverage)
@@ -457,14 +450,14 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertFalse(before_threshold.runtime_threshold_reached)
         self.assertIsNone(uncertain.runtime_threshold_reached)
         self.assertNotEqual(
-            self.filter_forecast.filter_forecast_revision(before_threshold),
-            self.filter_forecast.filter_forecast_revision(uncertain),
+            filter_forecast.filter_forecast_revision(before_threshold),
+            filter_forecast.filter_forecast_revision(uncertain),
         )
 
     def test_lower_bound_proof_and_calendar_cap_are_independent_of_projection(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -476,25 +469,25 @@ class SensorHelpersTest(unittest.TestCase):
             filter_changed_source="home_assistant",
             filter_runtime_hours=249.9,
             recent_runtime_hours_per_day=10,
-            filter_runtime_observation=self.filter_runtime.FilterRuntimeObservation(
+            filter_runtime_observation=filter_runtime.FilterRuntimeObservation(
                 249.99 * 3600, "partial", None, 180, "source_gap", None
             ),
         )
-        forecast = self.filter_forecast.build_filter_forecast(
+        forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(forecast.runtime_threshold_reached)
         self.assertIsNone(forecast.due)
         self.assertTrue(forecast.runtime_due_date_is_projection)
         self.assertEqual(forecast.max_age_due_date, date(2026, 9, 16))
-        at_cap = self.filter_forecast.build_filter_forecast(
+        at_cap = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 9, 16)
         )
         self.assertTrue(at_cap.due)
         summary.filter_runtime_observation = replace(
             summary.filter_runtime_observation, observed_seconds=250 * 3600
         )
-        proven = self.filter_forecast.build_filter_forecast(
+        proven = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertTrue(proven.runtime_threshold_reached)
@@ -504,14 +497,14 @@ class SensorHelpersTest(unittest.TestCase):
     def test_earliest_due_date_bounds_unknown_runtime_by_calendar_and_hours(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
             filter_lifetime_runtime_hours=1000,
             filter_max_age_days=180,
         )
-        observation = self.filter_runtime.FilterRuntimeObservation(
+        observation = filter_runtime.FilterRuntimeObservation(
             500 * 3600, "complete", 0, 0, "finalized", None
         )
         summary = types.SimpleNamespace(
@@ -524,7 +517,7 @@ class SensorHelpersTest(unittest.TestCase):
 
         def forecast(**changes):
             summary.filter_runtime_observation = replace(observation, **changes)
-            return self.filter_forecast.build_filter_forecast(
+            return filter_forecast.build_filter_forecast(
                 thermostat, summary, today=date(2026, 7, 5)
             )
 
@@ -538,13 +531,13 @@ class SensorHelpersTest(unittest.TestCase):
         larger = forecast(coverage="partial", unknown_interval_seconds=8 * 3600)
         self.assertEqual(larger.earliest_due_date, date(2026, 8, 23))
         self.assertEqual(
-            self.filter_forecast.filter_forecast_revision(larger),
-            self.filter_forecast.filter_forecast_revision(small),
+            filter_forecast.filter_forecast_revision(larger),
+            filter_forecast.filter_forecast_revision(small),
         )
         large = forecast(coverage="partial", unknown_interval_seconds=100 * 3600)
         self.assertEqual(large.earliest_due_date, date(2026, 8, 14))
         self.assertEqual(
-            self.filter_forecast.filter_forecast_quality_attributes(large)[
+            filter_forecast.filter_forecast_quality_attributes(large)[
                 "earliest_due_date"
             ],
             "2026-08-14",
@@ -563,7 +556,7 @@ class SensorHelpersTest(unittest.TestCase):
         )
 
     def test_earliest_due_date_is_the_calendar_limit_when_it_governs(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -575,11 +568,11 @@ class SensorHelpersTest(unittest.TestCase):
             filter_changed_source="home_assistant",
             filter_runtime_hours=100,
             recent_runtime_hours_per_day=10,
-            filter_runtime_observation=self.filter_runtime.FilterRuntimeObservation(
+            filter_runtime_observation=filter_runtime.FilterRuntimeObservation(
                 100 * 3600, "partial", 7 * 3600, 0, "source_gap", None
             ),
         )
-        forecast = self.filter_forecast.build_filter_forecast(
+        forecast = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertEqual(forecast.max_age_due_date, date(2026, 9, 16))
@@ -589,7 +582,7 @@ class SensorHelpersTest(unittest.TestCase):
     def test_earliest_due_date_keeps_reached_threshold_and_missing_inputs(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -602,11 +595,11 @@ class SensorHelpersTest(unittest.TestCase):
             filter_runtime_hours=250,
             recent_runtime_hours_per_day=10,
             filter_runtime_threshold_date=date(2026, 7, 2),
-            filter_runtime_observation=self.filter_runtime.FilterRuntimeObservation(
+            filter_runtime_observation=filter_runtime.FilterRuntimeObservation(
                 250 * 3600, "partial", 3600, 0, "source_gap", None
             ),
         )
-        reached = self.filter_forecast.build_filter_forecast(
+        reached = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertTrue(reached.runtime_threshold_reached)
@@ -614,24 +607,22 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertEqual(reached.earliest_due_date, reached.due_date)
 
         summary.filter_runtime_hours = None
-        summary.filter_runtime_observation = (
-            self.filter_runtime.FilterRuntimeObservation(
-                None, "partial", None, 0, "source_gap", None
-            )
+        summary.filter_runtime_observation = filter_runtime.FilterRuntimeObservation(
+            None, "partial", None, 0, "source_gap", None
         )
-        unavailable = self.filter_forecast.build_filter_forecast(
+        unavailable = filter_forecast.build_filter_forecast(
             thermostat, summary, today=date(2026, 7, 5)
         )
         self.assertIsNone(unavailable.earliest_due_date)
         del summary.filter_runtime_observation
         self.assertIsNone(
-            self.filter_forecast.build_filter_forecast(
+            filter_forecast.build_filter_forecast(
                 thermostat, summary, today=date(2026, 7, 5)
             ).earliest_due_date
         )
 
     def test_filter_forecast_preserves_runtime_on_replacement_date(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
@@ -640,7 +631,7 @@ class SensorHelpersTest(unittest.TestCase):
             filter_notice_days=7,
         )
         today = date(2026, 7, 5)
-        pending = self.filter_runtime.FilterRuntimeObservation(
+        pending = filter_runtime.FilterRuntimeObservation(
             None, "unknown", None, 0, "pending_data", None
         )
         for source, runtime, extra, expected in (
@@ -660,7 +651,7 @@ class SensorHelpersTest(unittest.TestCase):
                     recent_runtime_hours_per_day=15.4,
                     **extra,
                 )
-                forecast = self.sensor.build_filter_forecast(
+                forecast = sensor.build_filter_forecast(
                     thermostat, summary, today=today
                 )
                 self.assertEqual(
@@ -675,14 +666,14 @@ class SensorHelpersTest(unittest.TestCase):
                 self.assertFalse(forecast.due_soon)
 
     def test_entity_surface_keeps_primary_entities_and_classifies_details(self) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="zone_a",
             name="Zone A",
         )
         descriptions = {
             description.translation_key: description
-            for description in self.sensor._thermostat_sensor_descriptions(
+            for description in sensor._thermostat_sensor_descriptions(
                 thermostat=thermostat
             )
         }
@@ -709,7 +700,7 @@ class SensorHelpersTest(unittest.TestCase):
     def test_selected_settings_are_typed_and_disabled_values_are_unavailable(
         self,
     ) -> None:
-        snapshot = self.thermostat_settings.ThermostatSettingsSnapshot(
+        snapshot = thermostat_settings.ThermostatSettingsSnapshot(
             source_details={},
             settings={
                 "tempCorrection": -5,
@@ -725,30 +716,28 @@ class SensorHelpersTest(unittest.TestCase):
 
         self.assertEqual(
             -0.5,
-            self.sensor._thermostat_setting_value(
+            sensor._thermostat_setting_value(
                 coordinator, 1, "tempCorrection", "temperature"
             ),
         )
         self.assertEqual(
             70,
-            self.sensor._thermostat_setting_value(
+            sensor._thermostat_setting_value(
                 coordinator, 1, "humidityHighAlert", "nonnegative_integer"
             ),
         )
         self.assertIsNone(
-            self.sensor._thermostat_setting_value(
+            sensor._thermostat_setting_value(
                 coordinator, 1, "humidityLowAlert", "nonnegative_integer"
             )
         )
         self.assertEqual(
             date(2026, 6, 18),
-            self.sensor._thermostat_setting_value(
-                coordinator, 1, "lastServiceDate", "date"
-            ),
+            sensor._thermostat_setting_value(coordinator, 1, "lastServiceDate", "date"),
         )
         self.assertEqual(
             55,
-            self.sensor._thermostat_setting_value(
+            sensor._thermostat_setting_value(
                 coordinator, 1, "playbackVolume", "audio_integer"
             ),
         )
@@ -756,16 +745,14 @@ class SensorHelpersTest(unittest.TestCase):
     def test_absolute_setting_sensors_reject_impossible_values_and_recover(
         self,
     ) -> None:
-        thermostat = self.config_model.ConfiguredThermostat(
+        thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1, slug="zone_a", name="Zone A"
         )
         descriptions = {
             item.translation_key: item
-            for item in self.sensor._thermostat_sensor_descriptions(
-                thermostat=thermostat
-            )
+            for item in sensor._thermostat_sensor_descriptions(thermostat=thermostat)
         }
-        snapshot = self.thermostat_settings.ThermostatSettingsSnapshot(
+        snapshot = thermostat_settings.ThermostatSettingsSnapshot(
             source_details={},
             settings={
                 "tempCorrection": -5000,
@@ -830,7 +817,7 @@ class SensorHelpersTest(unittest.TestCase):
             )
         )
 
-        attributes = self.sensor._room_temperature_spread_attributes(coordinator, 1)
+        attributes = sensor._room_temperature_spread_attributes(coordinator, 1)
         self.assertEqual(2, attributes["configured_sensor_count"])
         self.assertEqual(["Bedroom", "Office"], attributes["configured_sensor_names"])
         self.assertEqual(2, attributes["participating_sensor_count"])
@@ -839,22 +826,18 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertEqual("2026-07-05T12:00:00+00:00", attributes["metadata_synced_at"])
         self.assertLessEqual(
             {"profile_name", "profile_ref", "metadata_synced_at"},
-            self.sensor.BeestatSensor._unrecorded_attributes,
+            sensor.BeestatSensor._unrecorded_attributes,
         )
 
     def test_spread_missing_metadata_does_not_claim_profile_or_coverage(self) -> None:
         coordinator = types.SimpleNamespace(data=None)
-        self.assertIsNone(
-            self.sensor._room_temperature_spread_attributes(coordinator, 1)
-        )
+        self.assertIsNone(sensor._room_temperature_spread_attributes(coordinator, 1))
         coordinator.data = types.SimpleNamespace(
             room_temperature_spreads={},
             thermostat_metadata={},
             metadata_sync_success_at=None,
         )
-        self.assertIsNone(
-            self.sensor._room_temperature_spread_attributes(coordinator, 1)
-        )
+        self.assertIsNone(sensor._room_temperature_spread_attributes(coordinator, 1))
 
     def test_active_alert_examples_are_bounded_for_entity_state(self) -> None:
         alerts = tuple(
@@ -874,7 +857,7 @@ class SensorHelpersTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            self.sensor.active_alert_examples(alerts),
+            sensor.active_alert_examples(alerts),
             [
                 {
                     "category": "maintenance",
