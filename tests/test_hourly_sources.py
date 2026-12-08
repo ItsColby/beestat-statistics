@@ -10,6 +10,9 @@ from hashlib import sha256
 from unittest.mock import patch
 
 from custom_components.beestat_statistics import config_model
+from custom_components.beestat_statistics import (
+    hourly_history_source_view as source_view,
+)
 from custom_components.beestat_statistics import hourly_sources as sources
 from custom_components.beestat_statistics import hourly_statistics as hourly
 
@@ -1223,3 +1226,27 @@ class HourlySourcesTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "delta_commitment"):
             await self.stage(value)
         self.assertFalse(self.store.objects)
+
+
+class SupersessionContractionTest(unittest.TestCase):
+    def test_retired_acquisitions_leave_the_closure_among_the_rest(self):
+        resource = "runtime_thermostat:1"
+        relation = {
+            resource: {"b": ["a"], "c": ["b"], "d": ["c"], "e": ["b"]},
+            "runtime_sensor:2": {"y": ["x"]},
+        }
+        retired = {resource: ["b", "c"], "runtime_sensor:2": ["x"]}
+        result = source_view._contract(relation, retired)
+        self.assertEqual(result, {resource: {"d": ["a"], "e": ["a"]}})
+        self.assertEqual(relation[resource]["c"], ["b"])
+        roots = {resource: {"a", "d", "e"}}
+        kept = {
+            name: older - {"b", "c"}
+            for name, older in sources._provider_precedence(
+                {}, relation, {resource: {"a", "b", "c", "d", "e"}}
+            )[resource].items()
+            if name in roots[resource]
+        }
+        self.assertEqual(
+            sources._provider_precedence({}, result, roots)[resource], kept
+        )

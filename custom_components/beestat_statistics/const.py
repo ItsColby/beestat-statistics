@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
 
 DOMAIN = "beestat_statistics"
 
@@ -61,8 +60,7 @@ CONF_THERMOSTATS = "thermostats"
 
 DEFAULT_POINT_LOOKBACK_DAYS = 45
 DEFAULT_SUMMARY_OVERLAP_DAYS = 7
-DEFAULT_SCAN_INTERVAL = timedelta(hours=6)
-DEFAULT_SCAN_INTERVAL_SECONDS = int(DEFAULT_SCAN_INTERVAL.total_seconds())
+DEFAULT_SCAN_INTERVAL_SECONDS = 6 * 3600
 DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS = 250.0
 DEFAULT_FILTER_MAX_AGE_DAYS = 90
 DEFAULT_FILTER_NOTICE_DAYS = 7

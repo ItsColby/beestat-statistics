@@ -1041,7 +1041,6 @@ def _thermostat_choices(entry: config_entries.ConfigEntry) -> _ResourceChoices:
     return _resource_choices(
         entry,
         rows_attribute="thermostat_rows",
-        config_attribute="thermostats",
         config_id_attribute="thermostat_id",
         override_key=CONF_THERMOSTATS,
         fallback_label="Thermostat",
@@ -1052,7 +1051,6 @@ def _sensor_choices(entry: config_entries.ConfigEntry) -> _ResourceChoices:
     return _resource_choices(
         entry,
         rows_attribute="sensor_rows",
-        config_attribute="sensors",
         config_id_attribute="sensor_id",
         override_key=CONF_SENSORS,
         fallback_label="Sensor",
@@ -1063,7 +1061,6 @@ def _resource_choices(
     entry: config_entries.ConfigEntry,
     *,
     rows_attribute: str,
-    config_attribute: str,
     config_id_attribute: str,
     override_key: str,
     fallback_label: str,
@@ -1074,7 +1071,7 @@ def _resource_choices(
     data = runtime.coordinator.data if runtime is not None else None
     labels: dict[int, str] = {}
     inactive: set[int] = set()
-    configured = getattr(data.config, config_attribute, ()) if data is not None else ()
+    configured = getattr(data.config, override_key, ()) if data is not None else ()
     for item in configured:
         item_id = int(getattr(item, config_id_attribute))
         labels[item_id] = str(item.name)
