@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import types
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call, patch
 from zoneinfo import ZoneInfo
@@ -17,6 +17,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.beestat_statistics.api import BeestatClient
 from custom_components.beestat_statistics.binary_sensor import (
     BeestatEquipmentAlertProblemBinarySensor,
+)
+from custom_components.beestat_statistics.config_model import (
+    BeestatConfig,
+    ConfiguredThermostat,
 )
 from custom_components.beestat_statistics.const import API_BASE, CONF_API_BASE, DOMAIN
 from custom_components.beestat_statistics.coordinator import (
@@ -60,7 +64,17 @@ async def test_entry_unload_cancels_running_and_queued_runtime_refreshes(
         await asyncio.Event().wait()
         raise AssertionError("Cancelled acquisition must not resume")
 
-    with patch.object(coordinator, "_async_fetch_runtime_data_locked", new=fetch):
+    create_task = entry.async_create_background_task
+    created: list[Any] = []
+
+    def track_task(*args: Any, **kwargs: Any) -> Any:
+        created.append(create_task(*args, **kwargs))
+        return created[-1]
+
+    with (
+        patch.object(coordinator, "_async_fetch_runtime_data_locked", new=fetch),
+        patch.object(entry, "async_create_background_task", side_effect=track_task),
+    ):
         active = asyncio.create_task(coordinator.async_refresh_runtime())
         await started.wait()
         queued = asyncio.create_task(coordinator.async_refresh_runtime())
@@ -68,14 +82,71 @@ async def test_entry_unload_cancels_running_and_queued_runtime_refreshes(
         await entry._async_process_on_unload(hass)
         outcomes = await asyncio.gather(active, queued, return_exceptions=True)
 
-    assert all(isinstance(outcome, asyncio.CancelledError) for outcome in outcomes)
-    assert calls == 1
-    assert coordinator.data is None
-    assert coordinator.last_error is None
-    assert coordinator._cancel_filter_boundary_retry is None
-    assert coordinator._cancel_projection_boundary is None
-    with pytest.raises(asyncio.CancelledError):
-        await coordinator.async_refresh_runtime()
+        assert all(isinstance(outcome, asyncio.CancelledError) for outcome in outcomes)
+        assert calls == 1
+        assert coordinator.data is None
+        assert coordinator.last_error is None
+        assert coordinator._cancel_filter_boundary_retry is None
+        assert coordinator._cancel_projection_boundary is None
+        assert not coordinator._refresh_lock.locked()
+        with pytest.raises(asyncio.CancelledError):
+            await coordinator.async_refresh_runtime()
+        assert len(created) == 2
+
+
+@pytest.mark.parametrize("first_is_periodic", [False, True])
+async def test_manual_and_periodic_refresh_share_acquisition_lock(
+    hass: HomeAssistant,
+    first_is_periodic: bool,
+) -> None:
+    """A manual refresh and the framework's periodic one never overlap."""
+
+    entry, coordinator, _client = _coordinator(hass)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls: list[int] = []
+    published: list[int] = []
+    created: list[Any] = []
+    create_task = entry.async_create_background_task
+
+    def track_task(*args: Any, **kwargs: Any) -> Any:
+        created.append(create_task(*args, **kwargs))
+        return created[-1]
+
+    async def fetch(**_kwargs: Any) -> int:
+        sequence = len(calls) + 1
+        calls.append(sequence)
+        if sequence == 1:
+            started.set()
+            await release.wait()
+        return sequence
+
+    with (
+        patch.object(coordinator, "_async_fetch_runtime_data_locked", new=fetch),
+        patch.object(coordinator, "async_set_updated_data", new=published.append),
+        patch.object(entry, "async_create_background_task", side_effect=track_task),
+    ):
+        first = asyncio.create_task(
+            coordinator._async_update_data()
+            if first_is_periodic
+            else coordinator.async_refresh_runtime()
+        )
+        await started.wait()
+        second = asyncio.create_task(
+            coordinator.async_refresh_runtime(skip_sync=not first_is_periodic)
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        calls_before_release = calls.copy()
+        release.set()
+        results = await asyncio.gather(first, second)
+
+    assert calls_before_release == [1]
+    assert results == [1, 2]
+    if not first_is_periodic:
+        assert published == [1, 2]
+        assert len(created) == 2
+    await entry._async_process_on_unload(hass)
 
 
 async def test_entry_unload_cancels_alert_dismissal_before_next_alert(
@@ -205,8 +276,109 @@ async def test_framework_refresh_starts_cached_projection_scheduler(
     assert coordinator.last_update_success
     assert coordinator.data is not None
     assert coordinator._cancel_projection_boundary is not None
+
+    coordinator._async_cancel_projection_boundary()
+    coordinator.last_update_success = False
+    coordinator._async_refresh_finished()
+    assert coordinator._cancel_projection_boundary is None
+
+    coordinator.last_update_success = True
     await entry._async_process_on_unload(hass)
     assert coordinator._cancel_projection_boundary is None
+    coordinator._async_refresh_finished()
+    assert coordinator._cancel_projection_boundary is None
+
+
+async def test_summary_refresh_retries_when_timezone_changes_local_day(
+    hass: HomeAssistant,
+    freezer: Any,
+) -> None:
+    """A timezone change that moves the local day re-reads the summary window."""
+
+    evaluated_at = datetime(2026, 7, 1, 1, 0, tzinfo=UTC)
+    freezer.move_to(evaluated_at)
+    entry, coordinator, client = _coordinator(hass)
+    summary_calls: list[tuple[str, str]] = []
+    built: list[tuple[date | None, ZoneInfo, datetime]] = []
+
+    async def read_summary(start: str, end: str) -> list[Any]:
+        summary_calls.append((start, end))
+        if len(summary_calls) == 1:
+            coordinator._local_tz = ZoneInfo("Europe/London")
+            coordinator._timezone_revision += 1
+        return []
+
+    async def reconcile(_config: Any, *_args: Any) -> None:
+        coordinator._local_tz = ZoneInfo("Asia/Tokyo")
+        coordinator._timezone_revision += 1
+
+    def build_runtime_data(*args: Any, temporal_context: Any, **_kwargs: Any) -> Any:
+        built.append(
+            (args[7], temporal_context.local_tz, temporal_context.evaluated_at)
+        )
+        return types.SimpleNamespace(summary_window_end=args[7])
+
+    client.async_read_runtime_thermostat_summary = read_summary
+    with (
+        patch.object(
+            coordinator, "_async_reconcile_pending_filter_boundaries", new=reconcile
+        ),
+        patch.object(
+            coordinator, "_summary_window_start", side_effect=lambda _c, _r, day: day
+        ),
+        patch.object(coordinator, "_build_runtime_data", new=build_runtime_data),
+    ):
+        result = await coordinator._async_fetch_runtime_data(
+            skip_sync=True, summary_window=True
+        )
+
+    assert summary_calls == [("2026-06-30", "2026-06-30"), ("2026-07-01", "2026-07-01")]
+    assert result.summary_window_end == date(2026, 7, 1)
+    assert built == [(date(2026, 7, 1), ZoneInfo("Asia/Tokyo"), evaluated_at)]
+    await entry._async_process_on_unload(hass)
+
+
+async def test_filter_boundary_scheduler_skips_expired_pending_click(
+    hass: HomeAssistant,
+    freezer: Any,
+) -> None:
+    """Only a recent unreconciled filter click earns fast boundary retries."""
+
+    now = datetime(2026, 7, 1, 16, tzinfo=UTC)
+    freezer.move_to(now)
+    entry, coordinator, _client = _coordinator(hass)
+
+    def config_changed_at(changed_at: datetime) -> BeestatConfig:
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                "thermostats": [{"id": 1, "filter_changed_at": changed_at.isoformat()}]
+            },
+        )
+        return BeestatConfig(
+            thermostats=(
+                ConfiguredThermostat(
+                    thermostat_id=1,
+                    slug="zone_a",
+                    name="Zone A",
+                    filter_changed_at=changed_at,
+                ),
+            ),
+            sensors=(),
+        )
+
+    coordinator.data = types.SimpleNamespace(
+        config=config_changed_at(now - timedelta(hours=7))
+    )
+    coordinator.async_schedule_filter_boundary_reconcile()
+    assert coordinator._cancel_filter_boundary_retry is None
+
+    coordinator.async_schedule_filter_boundary_reconcile(
+        config_changed_at(now - timedelta(hours=1))
+    )
+    assert coordinator._cancel_filter_boundary_retry is not None
+    await entry._async_process_on_unload(hass)
+    assert coordinator._cancel_filter_boundary_retry is None
 
 
 @pytest.mark.usefixtures("unload_entries")
