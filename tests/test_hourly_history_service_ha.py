@@ -91,6 +91,29 @@ def test_native_quantity_schemas_accept_64_and_reject_65(action):
         schema({**request, "quantity_ids": [*request["quantity_ids"], "extra"]})
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"page_size": 4097},
+        {"page_size": True},
+        {"offset": -1},
+        {"quantity_ids": []},
+        {"quantity_ids": [QUANTITY, QUANTITY]},
+    ],
+)
+def test_coverage_schema_rejects_bad_page_and_quantity_limits(changes):
+    request = {
+        "config_entry_id": "fixture",
+        "contract_version": 3,
+        "quantity_ids": [QUANTITY],
+        "start": START,
+        "end": END,
+    }
+    assert COVERAGE_HISTORY_SCHEMA(request)["quantity_ids"] == [QUANTITY]
+    with pytest.raises(probatio.Invalid):
+        COVERAGE_HISTORY_SCHEMA({**request, **changes})
+
+
 @pytest.mark.parametrize("change_context", ["none", "configuration", "unload"])
 async def test_query_projection_off_loop_keeps_snapshot_and_rechecks_context(
     hass, freezer, monkeypatch, tmp_path, change_context

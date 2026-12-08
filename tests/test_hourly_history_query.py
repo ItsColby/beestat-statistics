@@ -545,8 +545,6 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         self.assertFalse(last["pagination"]["has_more"])
         self.assertEqual(last["series"][0]["descriptor"]["quantity_id"], quantities[-1])
         self.assertEqual(last["series"][0]["buckets"][0]["end"], request["end"])
-        with self.assertRaisesRegex(ValueError, "history_quantities_invalid"):
-            self.result({**request, "quantity_ids": [*quantities, "extra"]})
 
     def test_pages_require_token_and_fixed_evaluation_and_reject_future_evaluation(
         self,
@@ -562,17 +560,9 @@ class HourlyHistoryQueryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "history_evaluation_in_future"):
             self.result(self.request(evaluated_at=(START + 49 * HOUR).isoformat()))
 
-    def test_request_limits_and_unique_explicit_quantities_are_enforced(self):
-        for changes in (
-            {"page_size": 4097},
-            {"page_size": True},
-            {"offset": -1},
-            {"quantity_ids": []},
-            {"quantity_ids": [QUANTITY, QUANTITY]},
-            {"end": START + timedelta(days=367)},
-        ):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                self.result(self.request(**changes))
+    def test_window_longer_than_a_year_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.result(self.request(end=START + timedelta(days=367)))
 
     def test_response_does_not_mutate_detached_sources_or_request(self):
         self.point()

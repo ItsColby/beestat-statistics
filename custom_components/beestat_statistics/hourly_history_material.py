@@ -10,7 +10,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from .hourly_history_contract import MAX_QUANTITIES, bounds, capabilities, digest, utc
+from .hourly_history_contract import bounds, capabilities, digest, utc
 from .hourly_history_holds import WriterHolds
 from .hourly_history_io import _FIELDS
 from .hourly_history_legacy import async_read_legacy_days
@@ -54,12 +54,6 @@ class WriterMaterial(WriterHolds):
     ) -> dict[str, Any]:
         first, end = bounds(request["start"], request["end"])
         requested = request["quantity_ids"]
-        if (
-            not isinstance(requested, list)
-            or not 1 <= len(requested) <= MAX_QUANTITIES
-            or len(set(requested)) != len(requested)
-        ):
-            raise HourlyImportError("history_query_quantities_invalid")
         state = await self.root(context)
         history = (
             state.get("history", {})

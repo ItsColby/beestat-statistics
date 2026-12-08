@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .hourly_history_contract import (
-    DAILY_POLICY,
     MAX_QUANTITIES,
     MAX_SOURCE_CHUNKS,
     ROUTINE_LOOKBACK_DAYS,
@@ -74,29 +73,6 @@ def _sealed(batch: dict[str, Any]) -> dict[str, Any]:
     return sealed
 
 
-def _validate_consumers(consumer: dict[str, Any]) -> None:
-    if (
-        not isinstance(consumer, dict)
-        or consumer.get("contract_version") != 3
-        or not isinstance(consumer.get("consumers"), list)
-        or not 1 <= len(consumer["consumers"]) <= 16
-    ):
-        raise HourlyImportError("history_consumer_contract_invalid")
-    seen: set[str] = set()
-    for item in consumer["consumers"]:
-        if (
-            item.get("history_contract") != 3
-            or item.get("daily_policy") != DAILY_POLICY
-            or not all(
-                isinstance(item.get(key), str) and 0 < len(item[key]) <= 256
-                for key in ("consumer_id", "version")
-            )
-            or item["consumer_id"] in seen
-        ):
-            raise HourlyImportError("history_consumer_contract_invalid")
-        seen.add(item["consumer_id"])
-
-
 def _validate_owned_rows(
     before: dict[str, dict[str, Any]], proof_hours: dict[str, Any]
 ) -> None:
@@ -145,24 +121,6 @@ class WriterPlanning(WriterSources):
             raise HourlyImportError("history_corrections_invalid")
         for reference in corrections:
             require_digest(reference)
-        if (
-            request["archive_policy"]
-            not in {"reject", "before_first_provider", "provider_gaps"}
-            or request["daily_policy"] != DAILY_POLICY
-        ):
-            raise HourlyImportError("history_policy_invalid")
-        for field in ("operation_id", "recovery_reference"):
-            if (
-                not isinstance(request[field], str)
-                or not 1 <= len(request[field]) <= 256
-            ):
-                raise HourlyImportError("history_operation_binding_invalid")
-        if (
-            type(request["expected_revision"]) is not int
-            or request["expected_revision"] < 0
-        ):
-            raise HourlyImportError("history_revision_invalid")
-        _validate_consumers(request["consumer_contract"])
         evaluated = utc(request.get("evaluated_at", context["evaluated_at"]))
         if evaluated > utc(context["evaluated_at"]):
             raise HourlyImportError("history_evaluation_in_future")
@@ -469,13 +427,6 @@ class WriterPlanning(WriterSources):
             request.get("detail_offset", 0),
             request.get("detail_limit", 100),
         )
-        if (
-            type(offset) is not int
-            or offset < 0
-            or type(limit) is not int
-            or not 1 <= limit <= 100
-        ):
-            raise HourlyImportError("history_detail_page_invalid")
         try:
             manifest, _, _ = await self.plan(request, context)
         except HourlyImportError as err:
