@@ -631,15 +631,6 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             await self.writer.async_advance_history(context=changed)
         self.assertEqual(self.writer.history_status()["status"], "completed")
 
-    async def test_blocked_operation_refuses_replay_after_effective_change(self):
-        apply = await self.blocked_operation()
-        with self.assertRaisesRegex(
-            core.HourlyImportError, "history_operation_replay_changed"
-        ):
-            await self.writer.async_accept_history(
-                apply, context=self.configured(name="Renamed")
-            )
-
     def with_sensor(self, thermostat=None, **changes):
         sensor = model.ConfiguredSensor(
             sensor_id=7,
@@ -674,6 +665,7 @@ class HistoryWriterTest(unittest.IsolatedAsyncioTestCase):
             {"name": "Study"},
             {"thermostat_id": 2},
             {"thermostat": {"slug": "zone_two"}},
+            {"thermostat": {"name": "Renamed"}},
         ):
             with (
                 self.subTest(changes),
