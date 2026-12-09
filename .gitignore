@@ -1,12 +1,11 @@
+# Kept byte-identical across the three ItsColby Home Assistant integrations; change all three together.
 __pycache__/
 *.py[cod]
-.coverage
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
 .local/
 .venv/
-venv/
 .env
 .env.*
 *.pem
