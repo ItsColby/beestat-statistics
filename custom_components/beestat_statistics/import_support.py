@@ -42,7 +42,6 @@ from .statistics_builder import (
     CumulativeStatisticSeed,
     StatisticsSeries,
     _local_midnight,
-    _parse_summary_day_or_none,
 )
 from .url_validation import normalize_api_base
 
@@ -114,8 +113,6 @@ class ImportResult:
     summary_overlap_days: int | None
     summary_fallback_reason: str | None
     cumulative_seed_count: int
-    legacy_imported_series: int = 0
-    legacy_imported_rows: int = 0
     hourly_blocked_reason: str | None = None
     coverage_incomplete: bool = False
 
@@ -126,7 +123,7 @@ def _combined_import_result(
     has_hourly: bool,
     hourly_blocked_reason: str | None,
 ) -> ImportResult:
-    """Report acknowledged counts separately from uncertain hourly effects."""
+    """Merge the hourly blocked reason and the mixed/hourly mode into the daily result."""
 
     if legacy is None:
         return ImportResult(
@@ -150,8 +147,6 @@ def _combined_import_result(
         legacy,
         summary_mode="mixed" if has_hourly else legacy.summary_mode,
         summary_fallback_reason=hourly_blocked_reason or legacy.summary_fallback_reason,
-        legacy_imported_series=legacy.imported_series,
-        legacy_imported_rows=legacy.imported_rows,
         hourly_blocked_reason=hourly_blocked_reason,
         coverage_incomplete=bool(hourly_blocked_reason or legacy.coverage_incomplete),
     )
@@ -373,13 +368,6 @@ def _writer_identity(
         parents.setdefault(sensor.sensor_id, sensor.thermostat_id)
     identity["sensor_parents"] = parents
     return identity
-
-
-def _latest_summary_day(rows: list[dict[str, Any]]) -> dt_date | None:
-    return max(
-        (day for row in rows if (day := _parse_summary_day_or_none(row)) is not None),
-        default=None,
-    )
 
 
 def _row_start_datetime(row: Mapping[str, Any]) -> datetime | None:

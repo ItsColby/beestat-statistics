@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
-from custom_components.beestat_statistics import config_model, coordinator
+from custom_components.beestat_statistics import config_model, config_rows, coordinator
 from custom_components.beestat_statistics.filter_runtime import parse_source_datetime
 
 
@@ -56,14 +56,14 @@ class CoordinatorHelpersTest(unittest.TestCase):
     def setUp(self) -> None:
         self.coordinator = coordinator
 
-    def test_latest_row_date_ignores_bad_dates(self) -> None:
+    def test_latest_iso_date_ignores_bad_dates(self) -> None:
         rows = [
             {"date": "2026-07-01", "sum_fan": 3600},
             {"date": "bad", "sum_fan": 9999},
             {"date": "2026-07-03", "sum_fan": 1800},
         ]
 
-        self.assertEqual(self.coordinator._latest_row_date(rows), date(2026, 7, 3))
+        self.assertEqual(config_rows.latest_iso_date(rows), date(2026, 7, 3))
 
     def test_profile_room_spread_uses_mapped_local_values_and_rejects_unknown(
         self,

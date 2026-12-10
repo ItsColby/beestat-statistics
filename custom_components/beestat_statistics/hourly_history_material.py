@@ -1,8 +1,8 @@
 """Read-only evidence the history query projects from an adopted root.
 
 Collects each quantity's proof hours, native rows and metadata, source holds,
-legacy days and the windows an unfinished operation will replace, then checks
-that the durable root did not move while they were read.
+legacy days and the windows an unfinished operation will replace. The reader
+calls `check_material` after projecting to confirm the durable root did not move.
 """
 
 from __future__ import annotations

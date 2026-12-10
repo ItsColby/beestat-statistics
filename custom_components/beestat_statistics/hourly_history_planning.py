@@ -358,7 +358,7 @@ class WriterPlanning(WriterSources):
             "contract_version": CONTRACT_VERSION,
             "request": normalized,
             "binding": self.binding(context),
-            # Retired input kept so sealed plan digests stay valid.
+            # Kept so plans sealed under v2026.12.2 still pass the accept-time digest check.
             "provider_order": {},
             "provider_supersedes": deepcopy(merged["provider_supersedes"]),
             "routine_policy": {"lookback_days": ROUTINE_LOOKBACK_DAYS},

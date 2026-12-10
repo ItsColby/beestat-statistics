@@ -41,6 +41,7 @@ from .config_rows import (
     as_bool,
     finite_float_or_none,
     isoformat_or_none,
+    latest_iso_date,
     optional_bool,
     parse_iso_date_prefix,
     row_resource_id,
@@ -1070,7 +1071,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                 for row in rows_tuple
                 if row_resource_id(row, "thermostat_id") == thermostat.thermostat_id
             ]
-            latest_date = _latest_row_date(thermostat_rows)
+            latest_date = latest_iso_date(thermostat_rows)
             lag_days = (today - latest_date).days if latest_date is not None else None
             changed_date, changed_source = self._filter_changed_date(
                 thermostat, thermostat_row
@@ -1325,17 +1326,6 @@ def _next_local_midnight(now: datetime, local_tz: ZoneInfo) -> datetime:
 
     local_day = now.astimezone(local_tz).date() + timedelta(days=1)
     return datetime.combine(local_day, time.min, tzinfo=local_tz).astimezone(UTC)
-
-
-def _latest_row_date(rows: list[dict[str, Any]]) -> date | None:
-    return max(
-        (
-            day
-            for row in rows
-            if (day := parse_iso_date_prefix(row.get("date"))) is not None
-        ),
-        default=None,
-    )
 
 
 def _filter_boundary_fast_retry_due(

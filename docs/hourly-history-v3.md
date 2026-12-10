@@ -12,6 +12,8 @@ Call `beestat_statistics.get_configuration` with `config_entry_id`.
 `daily_policy`, `services`, `limits`, `identity`, `root_revision`, `source_revision`,
 `coverage_revision`, `operation`, and `quantities`.
 
+Each entry of `quantities` contains:
+
 | Field | Meaning |
 |---|---|
 | `quantity_id` | Physical quantity within the explicit entry/account scope, e.g. `thermostat:101:fan_runtime_hours` or `sensor:201:temperature` |
@@ -41,7 +43,7 @@ components both contribute. Degree days store positive departures from 65°F in
 Measurement rows retain genuine sample mean/min/max. Rate rows have no invented
 extrema. All v3 metadata uses arithmetic mean and `has_sum: false`. VOC is
 eligible with multiplier 1 in the [historical source's ppb unit](usage.md#historical-statistics).
-Both concentration paths reject negative values, preserve valid zeroes and
+CO2 and VOC concentrations reject negative values, preserve valid zeroes and
 apply no upper cap.
 
 ## Read logical history

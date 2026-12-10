@@ -94,6 +94,61 @@ def test_coverage_schema_rejects_bad_page_and_quantity_limits(changes):
         COVERAGE_HISTORY_SCHEMA({**request, **changes})
 
 
+def _consumer(**changes):
+    consumer = {
+        "consumer_id": "fixture-history-consumer",
+        "version": "fixture-v3",
+        "history_contract": 3,
+        "daily_policy": _plan_request("fixture")["daily_policy"],
+    }
+    return {"contract_version": 3, "consumers": [{**consumer, **changes}]}
+
+
+@pytest.mark.parametrize(
+    ("schema", "changes"),
+    [
+        (PLAN_HISTORY_SCHEMA, {"archive_policy": "unknown"}),
+        (PLAN_HISTORY_SCHEMA, {"daily_policy": "other"}),
+        (PLAN_HISTORY_SCHEMA, {"expected_revision": True}),
+        (PLAN_HISTORY_SCHEMA, {"expected_revision": -1}),
+        (PLAN_HISTORY_SCHEMA, {"operation_id": "x" * 257}),
+        (PLAN_HISTORY_SCHEMA, {"consumer_contract": _consumer(history_contract=2)}),
+        (PLAN_HISTORY_SCHEMA, {"consumer_contract": _consumer(version="v" * 257)}),
+        (
+            PLAN_HISTORY_SCHEMA,
+            {
+                "consumer_contract": {
+                    "contract_version": 3,
+                    "consumers": [
+                        _consumer(consumer_id=f"c{index}")["consumers"][0]
+                        for index in range(17)
+                    ],
+                }
+            },
+        ),
+        (PLAN_HISTORY_SCHEMA, {"detail_limit": 0}),
+        (PLAN_HISTORY_SCHEMA, {"detail_limit": 101}),
+        (COVERAGE_HISTORY_SCHEMA, {"contract_version": 2}),
+        (COVERAGE_HISTORY_SCHEMA, {"period": "week"}),
+        (COVERAGE_HISTORY_SCHEMA, {"daily_policy": "other"}),
+    ],
+)
+def test_history_schemas_reject_bad_request_fields(schema, changes):
+    if schema is PLAN_HISTORY_SCHEMA:
+        request = _plan_request("fixture", "a" * 64)
+    else:
+        request = {
+            "config_entry_id": "fixture",
+            "contract_version": 3,
+            "quantity_ids": [QUANTITY],
+            "start": START,
+            "end": END,
+        }
+    schema(request)
+    with pytest.raises(probatio.Invalid):
+        schema({**request, **changes})
+
+
 @pytest.mark.parametrize("change_context", ["none", "configuration", "unload"])
 async def test_query_projection_off_loop_keeps_snapshot_and_rechecks_context(
     hass, freezer, monkeypatch, tmp_path, change_context

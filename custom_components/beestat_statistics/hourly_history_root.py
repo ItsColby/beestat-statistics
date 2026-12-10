@@ -14,6 +14,7 @@ from typing import Any
 from .const import HOURLY_V2_SUFFIX
 from .hourly_correction_store import validate_index
 from .hourly_history_contract import (
+    CONTRACT_VERSION,
     MAX_BATCH_HOURS,
     METHOD_VERSION,
     bounds,
@@ -175,7 +176,7 @@ def status(state: dict[str, Any] | None) -> dict[str, Any]:
         return {"status": "unselected", "root_revision": 0, "has_pending": False}
     operation = state["operation"]
     return {
-        "contract_version": 3,
+        "contract_version": CONTRACT_VERSION,
         "status": operation["status"],
         "operation_id": operation["operation_id"],
         "plan_digest": operation["plan_digest"],
