@@ -1,6 +1,7 @@
 # Using Beestat Statistics
 
-[Installation and connection](../README.md#get-connected)
+This guide assumes the integration is already set up; see
+[Installation and connection](../README.md#get-connected) if it is not.
 
 ## Choose what to include
 
@@ -156,7 +157,12 @@ alert thresholds, service reminders, comfort features, and available audio
 settings. These details are disabled by default and are read-only. Unsupported
 settings can be unavailable; they are not inferred.
 
+At startup the integration refreshes runtime data, then imports statistics in the
+background. Imports repeat on the configured interval, and values that depend on
+the clock are re-evaluated locally between polls. This does not make cached cloud
+values live: they are only as current as the last successful Beestat read. See
 [Startup and updates between polls](architecture.md#clocks-and-source-quality)
+for the details.
 
 ## Maintain a filter record
 
@@ -218,7 +224,7 @@ in **Filter due** advances it.
 enabled by default. **Filter due**, **Filter due soon**, and the runtime, recent
 rate, remaining-runtime, runtime due date, and maximum-age due date sensors are
 disabled by default. The sibling sensors publish only the quality attributes
-above; the full snapshot is on **Filter due date**.
+in this section; the full snapshot is on **Filter due date**.
 
 For automations, read the complete **Filter due date** attribute snapshot and
 `forecast_revision` rather than joining sibling sensors during sequential updates.

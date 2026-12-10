@@ -331,6 +331,28 @@ class StatisticsBuilderTest(unittest.TestCase):
         )
         self.assertTrue(all(item.source_rows == 1 for item in [*room, *thermostat]))
 
+    def test_whitespace_padded_timestamps_are_counted_in_point_series(self) -> None:
+        rows = [
+            {
+                "timestamp": " 2026-07-01T12:00:00Z ",
+                "temperature": 72,
+                "setpoint_heat": 68,
+            }
+        ]
+        room = statistics_builder.build_sensor_statistics(
+            {10: rows}, self.local_tz, self.config
+        )
+        thermostat = statistics_builder.build_thermostat_point_statistics(
+            {1: rows}, self.local_tz, self.config
+        )
+        self.assertEqual(
+            _series(room, "beestat:room_sensor_a_temperature").statistics[0]["mean"], 72
+        )
+        self.assertEqual(
+            _series(thermostat, "beestat:zone_a_heat_setpoint").statistics[0]["mean"],
+            68,
+        )
+
     def test_negative_stage_blocks_total_and_never_seeds_the_stage(self) -> None:
         rows = [
             {

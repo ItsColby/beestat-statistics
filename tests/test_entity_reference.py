@@ -120,7 +120,7 @@ class EntityReferenceTest(unittest.TestCase):
             "climate.zone_a",
         )
 
-    def test_mapping_form_defaults_hide_missing_source_and_recover(self) -> None:
+    def test_resolve_mapping_fields_hide_missing_source_and_recover(self) -> None:
         reference = {
             "registry_entry_id": "registry-a",
             "domain": "sensor",

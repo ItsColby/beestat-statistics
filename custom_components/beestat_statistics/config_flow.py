@@ -815,6 +815,8 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
     def _mapping_defaults(
         self, resource_id: int, *, thermostats: bool
     ) -> dict[str, Any]:
+        """Return the form defaults and record the fields shown for the submission."""
+
         key, fields, extra_fields = (
             (
                 CONF_THERMOSTATS,

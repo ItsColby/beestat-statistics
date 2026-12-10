@@ -79,6 +79,19 @@ def parse_iso_date_prefix(value: Any) -> date | None:
         return None
 
 
+def latest_iso_date(rows: Iterable[Mapping[str, Any]]) -> date | None:
+    """Return the newest valid `date` field among the rows."""
+
+    return max(
+        (
+            day
+            for row in rows
+            if (day := parse_iso_date_prefix(row.get("date"))) is not None
+        ),
+        default=None,
+    )
+
+
 def isoformat_or_none(value: date | None) -> str | None:
     return value.isoformat() if value is not None else None
 

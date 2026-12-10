@@ -170,8 +170,6 @@ class WriterIO:
             statistic_id, start, end
         )
         await self.guard(context)
-        if len(snapshot.rows) > MAX_BATCH_HOURS:
-            raise HourlyImportError("history_native_snapshot_incomplete")
         stamps = [row.start for row in snapshot.rows]
         if len(set(stamps)) != len(stamps) or any(
             not start <= stamp < end for stamp in stamps

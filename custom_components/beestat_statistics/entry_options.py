@@ -110,7 +110,7 @@ async def async_mark_filter_changed(
     if expected_boundary is not None:
         expected_at, expected_date, expected_request_id = expected_boundary
         if (
-            current.get(CONF_FILTER_CHANGED_AT) != _isoformat_or_none(expected_at)
+            current.get(CONF_FILTER_CHANGED_AT) != _utc_isoformat_or_none(expected_at)
             or current.get(CONF_FILTER_CHANGED_DATE) != isoformat_or_none(expected_date)
             or (previous_event.request_id if previous_event is not None else None)
             != expected_request_id
@@ -192,7 +192,7 @@ def _filter_change_event(
         prior_request_id=prior_event.request_id if prior_event is not None else None,
         prior_changed_at=previous.get(CONF_FILTER_CHANGED_AT),
         prior_changed_date=previous.get(CONF_FILTER_CHANGED_DATE),
-        changed_at=_isoformat_or_none(changed_at),
+        changed_at=_utc_isoformat_or_none(changed_at),
         changed_date=changed_date.isoformat(),
         recorded_at=datetime.now(UTC).isoformat(),
     )
@@ -207,13 +207,12 @@ def _filter_change_response(
 ) -> dict[str, Any]:
     saved = _saved_filter_options(coordinator, thermostat_id)
     event = parse_filter_change_event(saved.get(CONF_FILTER_CHANGE_EVENT))
-    # The receipt's own local date was fixed when the change was recorded; a later
-    # timezone change must not turn an identical retry into a different date.
+    # The receipt's own local date is not recomputed here, so a later timezone
+    # change cannot turn an identical retry into a different date.
     if (
         event is None
         or event.request_id != request_id
         or saved.get(CONF_FILTER_CHANGED_AT) != requested_at.isoformat()
-        or saved.get(CONF_FILTER_CHANGED_DATE) != event.changed_date
     ):
         status = "superseded"
     boundary_status = boundary_lifecycle_status(
@@ -300,7 +299,7 @@ async def _async_apply_filter_change(
             )
 
 
-def _isoformat_or_none(value: datetime | None) -> str | None:
+def _utc_isoformat_or_none(value: datetime | None) -> str | None:
     if value is None:
         return None
     if value.tzinfo is None:

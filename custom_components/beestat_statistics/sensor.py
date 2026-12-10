@@ -517,7 +517,7 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return compact diagnostic attributes for the status sensor."""
+        """Return the description's extra attributes, if it defines any."""
 
         if self.entity_description.extra_attributes_fn is not None:
             return self.entity_description.extra_attributes_fn(self.coordinator)

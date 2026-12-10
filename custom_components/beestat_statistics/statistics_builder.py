@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime, time
 from math import fsum, isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -29,6 +29,7 @@ from .const import (
     SUMMARY_SUM_STATISTICS,
     THERMOSTAT_POINT_STATISTICS,
 )
+from .filter_runtime import parse_source_datetime
 from .temperature import absolute_temperature_value
 
 
@@ -527,7 +528,7 @@ def _summary_rows_by_thermostat(
     rows_by_thermostat: dict[int, dict[date, dict[str, Any]]] = {}
     for row in summary_rows:
         thermostat_id = positive_resource_id(row.get("thermostat_id"))
-        local_day = _parse_summary_day_or_none(row)
+        local_day = parse_iso_date_prefix(row.get("date"))
         if thermostat_id is None or local_day is None:
             continue
         rows_by_thermostat.setdefault(thermostat_id, {})[local_day] = row
@@ -541,19 +542,13 @@ def _summary_rows_by_thermostat(
     }
 
 
-def _parse_summary_day_or_none(row: dict[str, Any]) -> date | None:
-    return parse_iso_date_prefix(row.get("date"))
-
-
 def _parse_timestamp_day(value: Any, local_tz: ZoneInfo) -> date | None:
-    if value is None:
+    parsed = parse_source_datetime(value)
+    if parsed is None:
         return None
     try:
-        parsed = datetime.fromisoformat(str(value))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=UTC)
         return parsed.astimezone(local_tz).date()
-    except OverflowError, ValueError:
+    except OverflowError:
         return None
 
 

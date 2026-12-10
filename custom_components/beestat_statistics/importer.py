@@ -38,7 +38,7 @@ from .api import (
 from .config_model import (
     build_sensor_statistics as build_sensor_specs,
 )
-from .config_rows import isoformat_or_none
+from .config_rows import isoformat_or_none, latest_iso_date
 from .configuration import configuration_response
 from .const import (
     DEFAULT_SUMMARY_OVERLAP_DAYS,
@@ -83,7 +83,6 @@ from .import_support import (
     _hourly_resource_identities,
     _iter_windows,
     _latest_cumulative_starts,
-    _latest_summary_day,
     _point_window,
     _sensor_thermostat_map,
     _thermostat_data_end_map,
@@ -590,8 +589,8 @@ class BeestatStatisticsImporter:
             cumulative_seed_count=result.cumulative_seed_count,
             coverage_incomplete=result.coverage_incomplete,
             writer_result={
-                "legacy_imported_series": result.legacy_imported_series,
-                "legacy_imported_rows": result.legacy_imported_rows,
+                "legacy_imported_series": result.imported_series,
+                "legacy_imported_rows": result.imported_rows,
                 "hourly_blocked_reason": result.hourly_blocked_reason,
             },
         )
@@ -808,7 +807,7 @@ class BeestatStatisticsImporter:
         )
         window_start = latest_day - timedelta(days=DEFAULT_SUMMARY_OVERLAP_DAYS)
         window_end = (
-            _latest_summary_day(cached_rows)
+            latest_iso_date(cached_rows)
             or temporal_context.evaluated_at.astimezone(
                 temporal_context.local_tz
             ).date()
