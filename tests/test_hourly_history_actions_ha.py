@@ -14,7 +14,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from custom_components import beestat_statistics as integration
 from custom_components.beestat_statistics import importer as importer_module
-from custom_components.beestat_statistics.api import BeestatApiError
+from custom_components.beestat_statistics.api import BeestatApiError, BeestatAuthError
 from custom_components.beestat_statistics.const import (
     CONF_HOURLY_HISTORY,
     DOMAIN,
@@ -153,3 +153,17 @@ async def test_status_and_revision_refresh_after_every_pass(hass, freezer):
     assert error == "history_capture_failed"
     assert coordinator.hourly_history_status == "error"
     assert coordinator.hourly_history_revision == (NOW + timedelta(hours=2)).isoformat()
+
+
+@pytest.mark.usefixtures("unload_entries")
+async def test_auth_failure_in_the_pass_is_raised_for_reauth(hass, freezer):
+    _, coordinator, importer = await _loaded(hass, freezer)
+    importer._async_existing_detailed_statistic_ids = AsyncMock(
+        return_value=frozenset()
+    )
+    importer._hourly.async_sync = AsyncMock(side_effect=BeestatAuthError("expired"))
+    with pytest.raises(BeestatAuthError):
+        await importer._async_sync_hourly(
+            coordinator.data, lookback_days=1, rebuilding=False
+        )
+    assert coordinator.hourly_history_status == "error"

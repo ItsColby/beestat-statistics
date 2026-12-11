@@ -92,10 +92,12 @@ def slots(hour: datetime, temperature: float = 70.0, count: int = 12):
     ]
 
 
-def data(horizon: datetime) -> Any:
+def data(horizon: datetime, **thermostat: Any) -> Any:
     return SimpleNamespace(
         config=CONFIG,
-        thermostat_rows=({"thermostat_id": 1, "data_end": horizon.isoformat()},),
+        thermostat_rows=(
+            {"thermostat_id": 1, "data_end": horizon.isoformat(), **thermostat},
+        ),
     )
 
 
@@ -108,13 +110,15 @@ def history(recorder, rows):
     return sync_module.HourlyHistory(None, FakeClient(rows), recorder)  # type: ignore[arg-type]
 
 
-def inventory():
-    return sync_module.build_inventory(CONFIG, [], {QUANTITY}, NOW)
+def inventory(adopted=None, now=NOW):
+    return sync_module.build_inventory(
+        CONFIG, [], {QUANTITY: {}} if adopted is None else adopted, now
+    )
 
 
-async def run(hist, horizon=NOW - timedelta(minutes=5)):
+async def run(hist, horizon=NOW - timedelta(minutes=5), adopted=None, now=NOW):
     return await hist.async_sync(
-        inventory(), data(horizon), evaluated_at=NOW, lookback_days=1
+        inventory(adopted, now), data(horizon), evaluated_at=now, lookback_days=1
     )
 
 
@@ -270,3 +274,90 @@ async def test_import_refuses_unknown_quantities(recorder, monkeypatch):
 async def test_import_refuses_malformed_files(recorder, monkeypatch):
     with pytest.raises(HourlyHistoryError, match="history_import_invalid"):
         await point_import(recorder, b"not json", monkeypatch)
+
+
+async def test_no_longer_ready_warning_is_logged_once_per_hour(recorder, caplog):
+    await run(history(recorder, slots(FIRST)))
+    hist = history(recorder, slots(FIRST, count=11))
+    with caplog.at_level(logging.WARNING):
+        await run(hist)
+        await run(hist)
+    assert caplog.text.count("no longer ready") == 1
+
+
+async def test_adopted_identities_survive_a_slug_rename(recorder):
+    saved = {
+        QUANTITY: {
+            "statistic_id": "beestat:old_room_temperature_hourly_v3",
+            "legacy_statistic_ids": ["beestat:old_room_temperature"],
+        }
+    }
+    (item,) = (
+        item
+        for item in inventory(saved).series
+        if item.descriptor["quantity_id"] == QUANTITY
+    )
+    assert item.descriptor["statistic_id"] == "beestat:old_room_temperature_hourly_v3"
+    assert item.descriptor["legacy_statistic_ids"] == [
+        "beestat:old_room_temperature",
+        "beestat:room_a_temperature",
+    ]
+    await run(history(recorder, slots(FIRST)), adopted=saved)
+    assert list(recorder.rows) == ["beestat:old_room_temperature_hourly_v3"]
+    assert recorder.metadata["beestat:old_room_temperature_hourly_v3"][
+        "statistic_id"
+    ] == ("beestat:old_room_temperature_hourly_v3")
+
+
+FALL_BACK = datetime(2026, 11, 1, 4, tzinfo=UTC)
+FALL_NOW = FALL_BACK + timedelta(hours=4, minutes=30)
+NEW_YORK = {QUANTITY: {"timezone": "America/New_York"}}
+
+
+def fall_back_rows():
+    return [row for hour in range(4) for row in slots(FALL_BACK + hour * HOUR)]
+
+
+@pytest.mark.parametrize("zone_source", ["thermostat", "adoption"])
+async def test_repeated_wall_clock_hours_are_never_ready_from_the_feed(
+    recorder, zone_source
+):
+    stored = [
+        HourlyStatisticRow(FALL_BACK + offset * HOUR, 55.0, 55.0, 55.0)
+        for offset in (1, 2)
+    ]
+    recorder.put(STATISTIC_ID, stored)
+    hist = history(recorder, fall_back_rows())
+    horizon = FALL_NOW - timedelta(minutes=5)
+    if zone_source == "thermostat":
+        feed = data(horizon, timezone="America/New_York")
+        adopted = None
+    else:
+        feed, adopted = data(horizon), NEW_YORK
+    await hist.async_sync(
+        inventory(adopted, FALL_NOW), feed, evaluated_at=FALL_NOW, lookback_days=1
+    )
+    rows = recorder.rows[STATISTIC_ID]
+    assert rows[FALL_BACK + HOUR].mean == 55.0
+    assert rows[FALL_BACK + 2 * HOUR].mean == 55.0
+    assert rows[FALL_BACK].mean == 70.0
+    assert rows[FALL_BACK + 3 * HOUR].mean == 70.0
+
+
+async def test_import_fills_a_repeated_wall_clock_hour(recorder, monkeypatch):
+    content = json.dumps(slots(FALL_BACK + 2 * HOUR)).encode()
+    monkeypatch.setattr(sync_module, "_read_upload", lambda hass, file_id: content)
+    hist = sync_module.HourlyHistory(FakeHass(content), None, recorder)  # type: ignore[arg-type]
+    result = await hist.async_import_points(
+        inventory(NEW_YORK, FALL_NOW),
+        data(FALL_NOW),
+        {
+            "file_id": "upload",
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "quantity_ids": [QUANTITY],
+            "start": FALL_BACK.isoformat(),
+            "end": (FALL_BACK + 4 * HOUR).isoformat(),
+        },
+        evaluated_at=FALL_NOW,
+    )
+    assert result["written"] == 1

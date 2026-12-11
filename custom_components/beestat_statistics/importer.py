@@ -138,7 +138,7 @@ class BeestatStatisticsImporter:
         return build_inventory(
             data.config,
             data.summary_rows,
-            adoption(entry) if enabled(entry) else (),
+            adoption(entry) if enabled(entry) else {},
             evaluated_at,
             existing,
         )
@@ -235,6 +235,9 @@ class BeestatStatisticsImporter:
                 evaluated_at=temporal.evaluated_at,
                 lookback_days=lookback_days,
             )
+        except BeestatAuthError:
+            error = "history_capture_failed"
+            raise
         except (ValueError, BeestatApiError) as err:
             _LOGGER.warning("Hourly sync paused (%s)", exception_fingerprint(err))
             error = (
@@ -247,15 +250,17 @@ class BeestatStatisticsImporter:
         return error, inventory.legacy_ids
 
     def _adopt(self, inventory: HourlyInventory, temporal: TemporalContext) -> None:
-        """Record each quantity's calendar timezone and adoption time once."""
+        """Record each quantity's timezone, adoption time and identities once."""
         entry = self._coordinator.beestat_config_entry
         saved = adoption(entry)
         added = {
             identifier: {
                 "timezone": temporal.local_tz.key,
                 "adopted_at": temporal.evaluated_at.isoformat(),
+                "statistic_id": descriptor["statistic_id"],
+                "legacy_statistic_ids": list(descriptor["legacy_statistic_ids"]),
             }
-            for identifier in inventory.descriptors
+            for identifier, descriptor in inventory.descriptors.items()
             if identifier not in saved
         }
         if added:

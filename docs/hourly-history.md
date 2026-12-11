@@ -176,6 +176,11 @@ for the enabled quantities:
 3. Write a full row for every ready hour whose stored row is absent or differs
    from Beestat's value.
 
+Both UTC hours of a local wall-clock hour that repeats when clocks fall back are
+never ready from the runtime feed, which merges their slots: nothing is written
+and a stored row is kept. The thermostat's time zone decides, else the
+quantity's saved one; only `import_hourly_points` fills those hours.
+
 A write is never null or clearing. An hour that was written and is no longer
 ready keeps its row and logs a warning. A provider revision of a ready hour
 overwrites the row. Rows edited by an administrator are authoritative: the pass
@@ -184,8 +189,8 @@ nothing to change submits nothing, an interrupted pass resumes from the same
 comparison, and a failed capture writes nothing and reports an error status.
 
 The status sensor carries `hourly_history_status` (`idle`, `syncing`, `error`)
-and `hourly_history_revision`, the time the last pass finished, including a pass that changed nothing.
-The revision is not stored; it is empty after a restart until a pass ends.
+and `hourly_history_revision`, the time the last pass finished, including a pass
+that changed nothing. The revision is not stored; it is empty after a restart until a pass ends.
 
 ## Import points from a file
 
@@ -213,4 +218,6 @@ writes only ready hours that have no stored row and returns `written` and
 Upgrading from v2026.12.x moves each adopted quantity's saved time zone and
 adoption time into the entry options and turns hourly history on; no Recorder row
 changes. The old journal file and `.objects` folder are no longer read and stay in
-place. Delete them after taking a backup. Downgrading to v2026.12.x needs them.
+place and are now unused; delete them after taking a backup. An earlier release
+cannot load a migrated entry, so a downgrade needs a backup taken before the
+upgrade.
