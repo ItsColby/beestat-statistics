@@ -205,7 +205,8 @@ def _validated_metadata(statistic_id: Any, metadata: Any) -> dict[str, Any]:
         or not isinstance(metadata["has_sum"], bool)
     ):
         raise HourlyRecorderError("invalid_metadata_quantity")
-    return dict(metadata)
+    # Recorder returns the StatisticMeanType enum; consumers compare plain ints.
+    return {**metadata, "mean_type": int(mean_type)}
 
 
 def _supported_fields(metadata: Mapping[str, Any]) -> set[str]:
