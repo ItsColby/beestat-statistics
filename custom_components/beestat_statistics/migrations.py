@@ -25,11 +25,12 @@ _LEGACY_MARKER = "hourly_import_contract"
 
 async def async_migrate_hourly_history(
     hass: HomeAssistant, entry: ConfigEntry, minor_version: int
-) -> None:
+) -> bool:
     """Carry adopted quantities of the retired hourly journal into entry options.
 
     The old journal and object folder are read-only inputs here and stay in
-    place; no Recorder row changes.
+    place; no Recorder row changes. Return False, changing nothing, when the
+    journal cannot be loaded now, so the next start retries.
     """
 
     data = dict(entry.data)
@@ -43,27 +44,43 @@ async def async_migrate_hourly_history(
                 private=True,
                 minor_version=1,
             ).async_load()
+        except HomeAssistantError:
+            _LOGGER.warning(
+                "Hourly history journal of %s could not be loaded; "
+                "migration will retry at the next start",
+                entry.title,
+            )
+            return False
+        try:
             selections = saved["history"]["selections"] if saved else {}
             adopted = {
                 identifier: {
                     "timezone": selection["timezone"],
                     "adopted_at": selection["adopted_at"],
+                    "statistic_id": selection["descriptor"]["statistic_id"],
+                    "legacy_statistic_ids": list(
+                        selection["descriptor"]["legacy_statistic_ids"]
+                    ),
                 }
                 for identifier, selection in selections.items()
                 if selection["descriptor"]["writer_status"] == "adopted"
             }
-        except KeyError, TypeError, HomeAssistantError:
-            _LOGGER.warning(
-                "Hourly history was not carried over; the saved journal is "
-                "unreadable. Enable hourly history in the options to restart it"
-            )
+        except KeyError, TypeError:
             adopted = {}
         if adopted:
             options[CONF_HOURLY_HISTORY] = True
             options[CONF_HOURLY_HISTORY_ADOPTION] = adopted
+        else:
+            _LOGGER.warning(
+                "Hourly history of %s was not carried over; its saved journal "
+                "is missing, unreadable or has no adopted quantity. Enable "
+                "hourly history in the options to restart it",
+                entry.title,
+            )
     hass.config_entries.async_update_entry(
         entry, data=data, options=options, minor_version=minor_version
     )
+    return True
 
 
 def _current_beestat_device_identifiers(

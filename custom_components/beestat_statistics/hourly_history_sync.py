@@ -13,17 +13,23 @@ import json
 import logging
 import math
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.core import HomeAssistant
 
 from .api import BeestatClient
 from .config_model import BeestatConfig
-from .const import CONF_HOURLY_HISTORY, CONF_HOURLY_HISTORY_ADOPTION
+from .config_rows import row_resource_id
+from .const import (
+    CONF_HOURLY_HISTORY,
+    CONF_HOURLY_HISTORY_ADOPTION,
+    HOURLY_V2_SUFFIX,
+)
 from .coordinator import BeestatRuntimeData
 from .hourly_history_contract import (
     CONTRACT_VERSION,
@@ -64,6 +70,7 @@ class HourlyInventory:
 
     series: tuple[HistorySeries, ...]
     resources: Mapping[str, Mapping[str, Any]]
+    adoption: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     @property
     def descriptors(self) -> dict[str, dict[str, Any]]:
@@ -94,14 +101,15 @@ def adoption(entry: BeestatStatisticsConfigEntry) -> dict[str, dict[str, str]]:
 def build_inventory(
     config: BeestatConfig,
     summary_rows: Iterable[Mapping[str, Any]],
-    adopted: Collection[str],
+    adopted: Mapping[str, Mapping[str, Any]],
     evaluated_at: datetime,
     existing: Collection[str] = (),
 ) -> HourlyInventory:
     """Describe eligible quantities.
 
     ``existing`` and the adopted quantities keep optional runtime series that the
-    daily writer already created, as its own retention rule does.
+    daily writer already created, as its own retention rule does. An adopted
+    quantity keeps the identities saved at adoption when display slugs change.
     """
     resources = _hourly_resource_identities(config)
     retained = {
@@ -124,11 +132,49 @@ def build_inventory(
             *retained,
         ),
     )
-    series = tuple(
-        replace(item, hours=(), blocked_reason=None)
-        for item in build_history_series(built, resources)
+    series = _bind_saved(
+        tuple(
+            replace(item, hours=(), blocked_reason=None)
+            for item in build_history_series(built, resources)
+        ),
+        adopted,
     )
-    return HourlyInventory(series, resources)
+    return HourlyInventory(series, resources, dict(adopted))
+
+
+def _bind_saved(
+    series: tuple[HistorySeries, ...], saved: Mapping[str, Mapping[str, Any]]
+) -> tuple[HistorySeries, ...]:
+    """Replace derived identities with those saved for an adopted quantity.
+
+    The saved legacy alias leads, so the legacy-day fallback keeps reading the
+    daily series that was maintained; the current alias follows.
+    """
+    bound: list[HistorySeries] = []
+    for item in series:
+        record = saved.get(item.descriptor["quantity_id"], {})
+        native = record.get("statistic_id")
+        aliases = record.get("legacy_statistic_ids")
+        if native is None or aliases is None:
+            bound.append(item)
+            continue
+        descriptor = dict(item.descriptor)
+        descriptor["statistic_id"] = native
+        descriptor["legacy_statistic_ids"] = list(
+            dict.fromkeys([*aliases, *descriptor["legacy_statistic_ids"]])
+        )
+        descriptor["representation"] = {
+            **descriptor["representation"],
+            "v2_statistic_id": aliases[0] + HOURLY_V2_SUFFIX,
+        }
+        bound.append(
+            replace(
+                item,
+                descriptor=descriptor,
+                metadata={**item.metadata, "statistic_id": native},
+            )
+        )
+    return tuple(bound)
 
 
 def history_configuration(
@@ -156,6 +202,7 @@ class HourlyHistory:
         self._hass = hass
         self._client = client
         self.recorder = recorder or HourlyRecorder(hass)
+        self._warned: set[tuple[str, datetime]] = set()
 
     async def async_sync(
         self,
@@ -187,6 +234,7 @@ class HourlyHistory:
             evaluated_at=now,
             horizons=horizons,
         )
+        built = _without_repeated_hours(built, inventory, data)
         return await self._write(built, start, end)
 
     async def async_import_points(
@@ -314,11 +362,21 @@ class HourlyHistory:
             source_end_by_thermostat=horizons,
             existing_statistic_ids=inventory.legacy_ids,
         )
-        native = {item.descriptor["statistic_id"] for item in inventory.series}
-        return tuple(
+        known = {item.descriptor["quantity_id"]: item for item in inventory.series}
+        derived = (
             item
             for item in build_history_series(built, inventory.resources)
-            if item.statistic_id in native
+            if item.descriptor["quantity_id"] in known
+        )
+        return _bind_saved(
+            tuple(derived),
+            {
+                identifier: {
+                    "statistic_id": item.descriptor["statistic_id"],
+                    "legacy_statistic_ids": item.descriptor["legacy_statistic_ids"],
+                }
+                for identifier, item in known.items()
+            },
         )
 
     async def _stored(
@@ -341,24 +399,75 @@ class HourlyHistory:
         for item in built:
             stored = await self._stored(item, start, end)
             changed: list[HourlyStatisticRow] = []
-            lost = 0
+            lost: list[datetime] = []
             for hour in item.hours:
                 row = _row(hour)
                 have = stored.get(hour.start)
                 if row is None:
-                    lost += have is not None
+                    if (
+                        have is not None
+                        and (key := (item.statistic_id, hour.start)) not in self._warned
+                    ):
+                        self._warned.add(key)
+                        lost.append(hour.start)
                 elif have is None or not _same(have, row):
                     changed.append(row)
             if lost:
                 _LOGGER.warning(
                     "%s hours of %s are stored but no longer ready; rows kept",
-                    lost,
+                    len(lost),
                     item.statistic_id,
                 )
             if changed:
                 self.recorder.submit(item.metadata, tuple(changed))
                 queued += len(changed)
         return queued
+
+
+def _without_repeated_hours(
+    series: tuple[HistorySeries, ...],
+    inventory: HourlyInventory,
+    data: BeestatRuntimeData,
+) -> tuple[HistorySeries, ...]:
+    """Mark hours of a repeated fall-back wall-clock hour as unplaced.
+
+    The runtime feed merges or misplaces the two occurrences, so neither UTC hour
+    is ready from it; a stored row is kept and only an explicit-offset file fills
+    them. The thermostat's own timezone wins over the quantity's saved one.
+    """
+    zones = {
+        thermostat_id: row["timezone"]
+        for row in data.thermostat_rows
+        if (thermostat_id := row_resource_id(row, "thermostat_id", "id")) is not None
+        and isinstance(row.get("timezone"), str)
+    }
+    result: list[HistorySeries] = []
+    for item in series:
+        name = zones.get(item.descriptor["thermostat_id"]) or inventory.adoption.get(
+            item.descriptor["quantity_id"], {}
+        ).get("timezone")
+        try:
+            zone = ZoneInfo(name) if name else None
+        except ZoneInfoNotFoundError, ValueError, OSError:
+            zone = None
+        if zone is None:
+            result.append(item)
+            continue
+        hours = tuple(
+            replace(hour, values=None, reason="missing_slots")
+            if _repeated_wall_hour(hour.start, zone)
+            else hour
+            for hour in item.hours
+        )
+        result.append(replace(item, hours=hours))
+    return tuple(result)
+
+
+def _repeated_wall_hour(start: datetime, zone: ZoneInfo) -> bool:
+    def wall(moment: datetime) -> datetime:
+        return moment.astimezone(zone).replace(tzinfo=None)
+
+    return wall(start) in (wall(start - _HOUR), wall(start + _HOUR))
 
 
 def _row(hour: HourlyBucket) -> HourlyStatisticRow | None:

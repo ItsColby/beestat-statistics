@@ -229,15 +229,19 @@ def _validated_entry_api_base(
     return api_base
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Move the previous minor version forward; reject any other schema."""
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Move the previous minor version forward; reject any other schema.
+
+    A False result leaves the entry unmigrated, so the next start retries.
+    """
 
     if (entry.version, entry.minor_version) == (
         CONFIG_ENTRY_VERSION,
         CONFIG_ENTRY_MINOR_VERSION - 1,
     ):
-        await async_migrate_hourly_history(hass, entry, CONFIG_ENTRY_MINOR_VERSION)
-        return
+        return await async_migrate_hourly_history(
+            hass, entry, CONFIG_ENTRY_MINOR_VERSION
+        )
     _LOGGER.error(
         "Cannot migrate Beestat Statistics config entry from version %s.%s; "
         "install the release that saved it, or an earlier one to migrate an older entry",
