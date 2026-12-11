@@ -93,11 +93,7 @@ class HourlyStatisticsTest(unittest.TestCase):
         )
 
     def item(self, series, suffix):
-        return next(
-            item
-            for item in series
-            if item.statistic_id == f"beestat:{suffix}_hourly_v2"
-        )
+        return next(item for item in series if item.statistic_id == f"beestat:{suffix}")
 
     def test_adjacent_hours_preserve_samples_without_daily_averaging(self):
         rows = self.sensor_rows(temperature=70) + self.sensor_rows(
@@ -116,9 +112,6 @@ class HourlyStatisticsTest(unittest.TestCase):
         )
         self.assertEqual([bucket.values["mean"] for bucket in item.hours], [70, 80])
         self.assertTrue(all(bucket.reason == "ready" for bucket in item.hours))
-        self.assertTrue(
-            all(item.statistic_id.endswith("_hourly_v2") for item in series)
-        )
         self.assertEqual(item.metadata["unit_of_measurement"], "°F")
         self.assertEqual(item.metadata["mean_type"], 1)
 
@@ -131,7 +124,7 @@ class HourlyStatisticsTest(unittest.TestCase):
         statistic_ids = [item.statistic_id for item in series]
         self.assertEqual(len(set(statistic_ids)), len(statistic_ids))
         self.assertLessEqual(
-            {f"{statistic_id}_hourly_v2" for statistic_id in existing},
+            {f"{statistic_id}" for statistic_id in existing},
             set(statistic_ids),
         )
         self.assertEqual(
@@ -165,7 +158,7 @@ class HourlyStatisticsTest(unittest.TestCase):
                 self.assertEqual(set(item.hours[0].values), {"increment"})
                 self.assertEqual(item.metadata["mean_type"], 0)
         self.assertNotIn(
-            "beestat:zone_a_dehumidifier_runtime_hours_hourly_v2",
+            "beestat:zone_a_dehumidifier_runtime_hours",
             {item.statistic_id for item in series},
         )
 
@@ -475,7 +468,7 @@ class HourlyStatisticsTest(unittest.TestCase):
         rows.insert(0, {**rows[0], "accessory_type": "ventilator", "accessory": 100})
         series = self.build(thermostat_rows=rows)
         self.assertNotIn(
-            "beestat:zone_a_ventilator_runtime_hours_hourly_v2",
+            "beestat:zone_a_ventilator_runtime_hours",
             {item.statistic_id for item in series},
         )
 

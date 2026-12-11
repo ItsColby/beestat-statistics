@@ -7,7 +7,7 @@ from dataclasses import dataclass
 DOMAIN = "beestat_statistics"
 
 API_BASE = "https://api.beestat.io/"
-CONFIG_ENTRY_MINOR_VERSION = 6
+CONFIG_ENTRY_MINOR_VERSION = 7
 CONFIG_ENTRY_UNIQUE_ID = "beestat_statistics"
 CONFIG_ENTRY_VERSION = 1
 CONFIG_TITLE = "Beestat Statistics"
@@ -27,6 +27,8 @@ CONF_ACCOUNT_FINGERPRINT = "account_fingerprint"
 CONF_CLIMATE_ENTITY_ID = "climate_entity_id"
 CONF_CLIMATE_ENTITY_REF = "climate_entity_ref"
 CONF_ENABLED = "enabled"
+CONF_HOURLY_HISTORY = "hourly_history"
+CONF_HOURLY_HISTORY_ADOPTION = "hourly_history_adoption"
 CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT = "filter_change_boundary_reconciled_at"
 CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END = "filter_change_boundary_source_data_end"
 CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS = (
@@ -78,6 +80,7 @@ MIN_SCAN_INTERVAL_SECONDS = 300
 SERVICE_IMPORT_STATISTICS = "import_statistics"
 SERVICE_GET_CONFIGURATION = "get_configuration"
 SERVICE_GET_HOURLY_COVERAGE = "get_hourly_coverage"
+SERVICE_IMPORT_HOURLY_POINTS = "import_hourly_points"
 SERVICE_GET_RAW_POINTS = "get_raw_points"
 SERVICE_REBUILD_STATISTICS = "rebuild_statistics"
 SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY = "repair_filter_change_boundary"

@@ -59,6 +59,7 @@ from custom_components.beestat_statistics.const import (
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
+    CONF_HOURLY_HISTORY,
     CONF_ID,
     CONF_INCLUDE_TEMPERATURE,
     CONF_MOTION_ENTITY_ID,
@@ -630,7 +631,7 @@ async def test_migrate_entry_rejects_entries_off_the_current_version(
         )
 
     for unsupported in (
-        entry_at(CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION - 1),
+        entry_at(CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION - 2),
         entry_at(CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION + 1),
         entry_at(CONFIG_ENTRY_VERSION + 1, 1),
     ):
@@ -1052,6 +1053,7 @@ async def test_options_flow_updates_import_options(hass: HomeAssistant) -> None:
     assert result["data"] == {
         CONF_POINT_LOOKBACK_DAYS: 60,
         CONF_SCAN_INTERVAL_SECONDS: 1200,
+        CONF_HOURLY_HISTORY: False,
     }
 
 

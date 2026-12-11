@@ -17,7 +17,6 @@ from .config_model import BeestatConfig, build_sensor_statistics
 from .config_rows import as_bool, finite_float_or_none, positive_resource_id
 from .const import (
     DETAILED_RUNTIME_FIELDS,
-    HOURLY_V2_SUFFIX,
     RUNTIME_FIELD_GROUPS,
     STATISTIC_MEAN_TYPE_ARITHMETIC,
     STATISTIC_MEAN_TYPE_NONE,
@@ -60,7 +59,7 @@ class HourlyBucket:
 
 @dataclass(frozen=True, slots=True)
 class HourlySeries:
-    """One successor series, with evidence but no Recorder side effects."""
+    """One quantity's hourly buckets, keyed by its legacy daily statistic ID."""
 
     metadata: dict[str, Any]
     hours: tuple[HourlyBucket, ...]
@@ -70,7 +69,7 @@ class HourlySeries:
 
     @property
     def statistic_id(self) -> str:
-        """Return the proposed successor ID."""
+        """Return the legacy daily statistic ID this quantity derives from."""
         return str(self.metadata["statistic_id"])
 
 
@@ -86,7 +85,7 @@ class _Quantity:
 
     @property
     def statistic_id(self) -> str:
-        return f"{STATISTIC_SOURCE}:{self.suffix}{HOURLY_V2_SUFFIX}"
+        return f"{STATISTIC_SOURCE}:{self.suffix}"
 
     @property
     def cumulative(self) -> bool:
@@ -266,7 +265,7 @@ def _retain_quantity(
 ) -> bool:
     return (
         not quantity.optional_runtime
-        or quantity.statistic_id.removesuffix(HOURLY_V2_SUFFIX) in existing
+        or quantity.statistic_id in existing
         or any(
             not as_bool(row.get("deleted"))
             and (_runtime_seconds(row, quantity.fields[0]) or 0) > 0

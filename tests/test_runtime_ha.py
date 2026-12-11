@@ -36,7 +36,6 @@ from custom_components.beestat_statistics.config_model import (
 from custom_components.beestat_statistics.const import (
     CLOUD_DATA_STALE_MINIMUM_MINUTES,
     DOMAIN,
-    HOURLY_V2_SUFFIX,
 )
 from custom_components.beestat_statistics.coordinator import (
     BeestatRuntimeDataCoordinator,
@@ -49,7 +48,6 @@ from custom_components.beestat_statistics.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.beestat_statistics.filter_forecast import build_filter_forecast
-from custom_components.beestat_statistics.hourly_import_core import WriterPartition
 from custom_components.beestat_statistics.import_evidence import (
     MAX_TRANSIENT_WINDOW_FAILURES,
     SkippedWindowEvidence,
@@ -332,8 +330,7 @@ async def test_sensor_runtime_is_read_once_for_all_enabled_statistics(
         thermostat_id=1,
         temporal_context=coordinator.capture_temporal_context(),
         allowed_statistic_ids=frozenset(
-            base.removesuffix(HOURLY_V2_SUFFIX)
-            for base in _hourly_resource_identities(data.config)
+            base for base in _hourly_resource_identities(data.config)
         ),
     )
 
@@ -416,10 +413,7 @@ async def test_legacy_partition_filters_acquisition_without_changing_output(
         hass, client, coordinator, point_lookback_days=1
     )
     summary = [{"thermostat_id": 1, "date": "2026-07-01", "sum_fan": 3600}]
-    all_legacy_ids = frozenset(
-        base.removesuffix(HOURLY_V2_SUFFIX)
-        for base in _hourly_resource_identities(config)
-    )
+    all_legacy_ids = frozenset(base for base in _hourly_resource_identities(config))
     owned_ids = all_legacy_ids if selected is None else selected
     temporal_context = coordinator.capture_temporal_context()
     expected = build_statistics(
@@ -1747,7 +1741,7 @@ async def test_daily_reprepares_current_config_and_calendar_before_submission(
 ):
     now = datetime(2026, 9, 10, 18, 30, tzinfo=UTC)
     freezer.move_to(now)
-    entry, coordinator, client = _coordinator_data(hass, evaluated_at=now)
+    _entry, coordinator, client = _coordinator_data(hass, evaluated_at=now)
     coordinator.data = replace(
         coordinator.data,
         config=BeestatConfig(
@@ -1779,19 +1773,6 @@ async def test_daily_reprepares_current_config_and_calendar_before_submission(
         hass, client, coordinator, point_lookback_days=1
     )
 
-    def partition(identity):
-        return WriterPartition(
-            frozenset(
-                key.removesuffix("_hourly_v2")
-                for key in identity["resources"]
-                if key != "beestat:zone_a_fan_runtime_hours_hourly_v2"
-            ),
-            True,
-        )
-
-    monkeypatch.setattr(
-        importer.hourly, "async_writer_partition", AsyncMock(side_effect=partition)
-    )
     monkeypatch.setattr(
         importer,
         "_async_existing_detailed_statistic_ids",
@@ -1829,7 +1810,6 @@ async def test_daily_reprepares_current_config_and_calendar_before_submission(
         writes.append((metadata["statistic_id"], list(rows)))
 
     monkeypatch.setattr(importer_module, "async_add_external_statistics", write)
-    identity = importer_module._writer_identity(entry, coordinator.data)
     async with importer._lock:
         await importer._async_import_legacy(
             coordinator.data,
@@ -1838,7 +1818,7 @@ async def test_daily_reprepares_current_config_and_calendar_before_submission(
             rebuild_start=None,
             rebuild_end=None,
             thermostat_id=None,
-            allowed_legacy_ids=partition(identity).legacy_statistic_ids,
+            excluded_legacy_ids=frozenset({"beestat:zone_a_fan_runtime_hours"}),
         )
     assert {key for key, _ in writes} == {
         item.statistic_id for item in prepared_snapshots[-1].series

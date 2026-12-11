@@ -1,8 +1,9 @@
-"""Pure, coverage-qualified projection of detached v3 history evidence.
+"""Hour and day coverage read from Recorder long-term statistics.
 
-The manager owns acquisition, native fencing, journal reconciliation and revision
-checks. This module never reads or writes those owners. A native row alone is
-not proof that a complete, admitted source hour was committed successfully.
+A stored native row is the only evidence an hour is ready: the sync pass writes a
+row only for an hour that passed the builder's honesty rules. Days fall back to a
+legacy daily value only for days before adoption, in the calendar the legacy
+writer used.
 """
 
 from __future__ import annotations
@@ -11,55 +12,26 @@ import math
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .const import STATISTIC_MEAN_TYPE_ARITHMETIC, STATISTIC_SOURCE
 from .hourly_history_contract import (
     CONTRACT_VERSION,
     DAILY_POLICY,
-    HOLD_REASONS,
-    MAX_BUCKETS,
     METADATA_FIELDS,
     METHOD_VERSION,
-    NATIVE_VERIFICATION,
+    HourlyHistoryError,
     bounds,
-    digest,
     utc,
 )
-from .hourly_rows import finite_number
+from .hourly_recorder import HourlyRecorder
+from .hourly_rows import HourlyStatisticRow, RecorderSnapshot, finite_number
 
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
-_REASONS = {
-    "missing_slots": "missing",
-    "invalid_slots": "invalid",
-    "source_conflict": "conflict",
-}
-_PROOF_REASONS = frozenset(
-    {
-        "ready",
-        "missing",
-        "invalid",
-        "provisional",
-        "pending",
-        "conflict",
-        "unassessed",
-        "unverified_native",
-        "blocked",
-    }
-)
-_KNOWN_FAILURES = frozenset(
-    {
-        "resource_identity_mismatch",
-        "source_timestamp_unplaced",
-        "source_horizon_unsettled",
-        "source_conflict",
-        "invalid_slots",
-        "missing_slots",
-        "source_evidence_invalid",
-    }
-)
+_READ_WINDOW = timedelta(days=20)
 
 
 @dataclass(frozen=True)
@@ -70,192 +42,75 @@ class _Query:
     period: str
     timezone: str
     evaluated_at: datetime
-    page_size: int
-    offset: int
 
 
-def history_response(
-    request: dict[str, Any], material: dict[str, Any], context: dict[str, Any]
+async def async_history_response(
+    recorder: HourlyRecorder,
+    request: Mapping[str, Any],
+    descriptors: Mapping[str, dict[str, Any]],
+    context: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Project an immutable manager snapshot without refreshing or reconciling it.
+    """Answer one contract-4 coverage request.
 
-    ``material`` contains descriptors, expected_metadata/native_metadata by
-    quantity, hours/native_rows/legacy_days lists by quantity, pending_affected
-    half-open windows, and root/source/coverage revisions. Proofs have an explicit
-    committed flag, status, slot counts, native expected fields and provenance.
+    ``descriptors`` maps quantity_id to its descriptor. ``context`` carries
+    identity, timezone, evaluated_at and ``adoption`` (quantity_id to the saved
+    timezone and adopted_at that own that quantity's legacy days).
     """
-
-    query = _query(request, context)
-    descriptors = _descriptors(material, query.quantities)
-    view_token = _view_token(query, material, context)
-    if request.get("view_token") is not None and request["view_token"] != view_token:
-        raise ValueError("history_view_changed")
-    per_quantity = (
-        (query.end - query.start) // _HOUR
-        if query.period == "hour"
-        else len(_day_windows(query))
+    start, end = bounds(request["start"], request["end"])
+    query = _Query(
+        tuple(request["quantity_ids"]),
+        start,
+        end,
+        request.get("period", "hour"),
+        context["timezone"],
+        utc(context["evaluated_at"]),
     )
-    total = per_quantity * len(descriptors)
-    if query.offset >= total:
-        raise ValueError("history_offset_out_of_range")
-    stop = min(total, query.offset + query.page_size)
-    page = _page(query, descriptors, material, per_quantity, stop)
+    ZoneInfo(query.timezone)  # Validate the calendar owner even for an hourly response.
+    if any(identifier not in descriptors for identifier in query.quantities):
+        raise HourlyHistoryError("history_quantity_unknown")
+    series = [
+        await _series(
+            recorder,
+            query,
+            descriptors[identifier],
+            context.get("adoption", {}).get(identifier),
+        )
+        for identifier in query.quantities
+    ]
     return {
         "contract_version": CONTRACT_VERSION,
         "identity": {
             key: context.get("identity", {}).get(key)
             for key in ("entry_id", "api_base", "account_anchors")
         },
-        "config_revision": context["config_revision"],
-        "root_revision": material["root_revision"],
-        "source_revision": material["source_revision"],
-        "coverage_revision": material["coverage_revision"],
         "method_version": METHOD_VERSION,
         "daily_policy": DAILY_POLICY,
-        "period": query.period,
         "start": query.start.isoformat(),
         "end": query.end.isoformat(),
-        "evaluated_at": query.evaluated_at.isoformat(),
+        "period": query.period,
         "timezone": query.timezone,
-        "native_verification": NATIVE_VERIFICATION,
-        "operation": material.get("operation"),
-        "view_token": view_token,
-        "pagination": {
-            "offset": query.offset,
-            "next_offset": stop if stop < total else None,
-            "has_more": stop < total,
-            "total_buckets": total,
-        },
-        "series": page,
+        "series": series,
     }
 
 
-def _query(request: Mapping[str, Any], context: Mapping[str, Any]) -> _Query:
-    # COVERAGE_HISTORY_SCHEMA owns the request shape (contract, quantities, period,
-    # policy, page size and offset); only the window and evaluation are checked here.
-    quantities = request["quantity_ids"]
-    start, end = bounds(request["start"], request["end"])
-    period = request.get("period", "hour")
-    page_size = request.get("page_size", MAX_BUCKETS)
-    offset = request.get("offset", 0)
-    evaluated_at = _evaluation(request, context, offset)
-    timezone = context["timezone"]
-    ZoneInfo(timezone)  # Validate the calendar owner even for an hourly response.
-    return _Query(
-        tuple(quantities),
-        start,
-        end,
-        period,
-        timezone,
-        evaluated_at,
-        page_size,
-        offset,
-    )
-
-
-def _evaluation(
-    request: Mapping[str, Any], context: Mapping[str, Any], offset: int
-) -> datetime:
-    if (offset or request.get("view_token") is not None) and (
-        not isinstance(request.get("view_token"), str) or "evaluated_at" not in request
-    ):
-        raise ValueError("history_page_requires_view_and_evaluation")
-    now = utc(context["evaluated_at"])
-    evaluation = utc(request.get("evaluated_at", now))
-    if evaluation > now:
-        raise ValueError("history_evaluation_in_future")
-    return evaluation
-
-
-def _descriptors(
-    material: Mapping[str, Any], quantities: tuple[str, ...]
-) -> list[dict[str, Any]]:
-    available: dict[str, dict[str, Any]] = {}
-    for descriptor in material.get("descriptors", []):
-        available[descriptor["quantity_id"]] = descriptor
-    if any(identifier not in available for identifier in quantities):
-        raise ValueError("history_quantity_unknown")
-    return [available[identifier] for identifier in quantities]
-
-
-def _view_token(
-    query: _Query, material: Mapping[str, Any], context: Mapping[str, Any]
-) -> str:
-    return digest(
-        {
-            "contract_version": CONTRACT_VERSION,
-            "method_version": METHOD_VERSION,
-            "daily_policy": DAILY_POLICY,
-            "quantity_ids": query.quantities,
-            "start": query.start.isoformat(),
-            "end": query.end.isoformat(),
-            "period": query.period,
-            "evaluated_at": query.evaluated_at.isoformat(),
-            "timezone": query.timezone,
-            "config_revision": context["config_revision"],
-            "identity": context.get("identity", {}),
-            "material": material,
-        }
-    )
-
-
-def _page(
+async def _series(
+    recorder: HourlyRecorder,
     query: _Query,
-    descriptors: list[dict[str, Any]],
-    material: Mapping[str, Any],
-    per_quantity: int,
-    stop: int,
-) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
-    cursor = 0
-    for descriptor in descriptors:
-        next_cursor = cursor + per_quantity
-        if query.offset < next_cursor and stop > cursor:
-            item = _series(query, descriptor, material)
-            result.append(
-                {
-                    **item,
-                    "buckets": item["buckets"][
-                        max(0, query.offset - cursor) : stop - cursor
-                    ],
-                }
-            )
-        cursor = next_cursor
-    return result
-
-
-def _series(
-    query: _Query, descriptor: dict[str, Any], material: Mapping[str, Any]
+    descriptor: dict[str, Any],
+    adoption: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    identifier = descriptor["quantity_id"]
-    proofs = _by_start(material.get("hours", {}).get(identifier, []))
-    native = _by_start(material.get("native_rows", {}).get(identifier, []))
-    pending = tuple(
-        bounds(window[0], window[1])
-        for window in material.get("pending_affected", {}).get(identifier, [])
+    snapshot = await recorder.async_snapshot_range(
+        descriptor["statistic_id"], query.start, query.end
     )
-    holds = _source_holds(material.get("source_holds", {}).get(identifier, []))
-    metadata_ok = _metadata_agrees(
-        descriptor,
-        material.get("expected_metadata", {}).get(identifier),
-        material.get("native_metadata", {}).get(identifier),
-    )
+    usable = _metadata_agrees(descriptor, snapshot.metadata)
+    native = {row.start: row for row in snapshot.rows} if usable else {}
     hours = [
-        _hour(
-            query,
-            descriptor,
-            stamp,
-            proofs.get(stamp),
-            native.get(stamp),
-            metadata_ok,
-            pending,
-            holds,
-        )
+        _hour(query, descriptor, stamp, native.get(stamp), snapshot.newest)
         for stamp in _hour_starts(query.start, query.end)
     ]
     buckets = hours
     if query.period == "day":
-        legacy = _by_start(material.get("legacy_days", {}).get(identifier, []))
+        legacy = await _legacy_days(recorder, query, descriptor, adoption)
         buckets = [
             _day(query, descriptor, first, end, hours, legacy.get(first))
             for first, end in _day_windows(query)
@@ -267,195 +122,86 @@ def _series(
     }
 
 
-def _by_start(rows: list[dict[str, Any]]) -> dict[datetime, dict[str, Any]]:
-    result: dict[datetime, dict[str, Any]] = {}
-    for row in rows:
-        start = utc(row["start"], whole_hour=True)
-        if start in result:
-            raise ValueError("history_duplicate_hour")
-        result[start] = row
-    return result
-
-
-def _source_holds(
-    holds: list[dict[str, Any]],
-) -> list[tuple[datetime, datetime, list[str], str]]:
-    result = []
-    for hold in holds:
-        start, end = utc(hold["start"]), utc(hold["end"])
-        if start >= end:
-            raise ValueError("history_source_hold_invalid")
-        reason = hold.get("reason", "source_conflict")
-        if reason not in HOLD_REASONS:
-            raise ValueError("history_source_hold_invalid")
-        result.append((start, end, _strings(hold.get("source_ids", [])), reason))
-    return result
-
-
 def _hour_starts(start: datetime, end: datetime) -> list[datetime]:
     return [start + index * _HOUR for index in range((end - start) // _HOUR)]
 
 
-def _metadata_agrees(descriptor: Mapping[str, Any], expected: Any, native: Any) -> bool:
-    if not isinstance(expected, Mapping) or not isinstance(native, Mapping):
-        return False
-    if expected.get("statistic_id") != descriptor["statistic_id"]:
-        return False
+def _expected_metadata(descriptor: Mapping[str, Any]) -> dict[str, Any]:
+    representation = descriptor["representation"]
+    return {
+        "statistic_id": descriptor["statistic_id"],
+        "source": STATISTIC_SOURCE,
+        "unit_of_measurement": representation["unit_of_measurement"],
+        "unit_class": representation["unit_class"],
+        "mean_type": STATISTIC_MEAN_TYPE_ARITHMETIC,
+        "has_sum": False,
+    }
+
+
+def _metadata_agrees(
+    descriptor: Mapping[str, Any], native: Mapping[str, Any] | None
+) -> bool:
+    if native is None:
+        return True  # No metadata means no rows: every hour is judged by absence.
+    expected = _expected_metadata(descriptor)
     return all(
-        field in expected
-        and field in native
-        and _same_scalar(expected[field], native[field])
+        field in native
+        and type(native[field]) is type(expected[field])
+        and native[field] == expected[field]
         for field in METADATA_FIELDS
     )
-
-
-def _same_scalar(expected: Any, actual: Any) -> bool:
-    if isinstance(expected, bool) or isinstance(actual, bool):
-        return type(expected) is type(actual) and bool(expected == actual)
-    return bool(expected == actual)
 
 
 def _hour(
     query: _Query,
     descriptor: Mapping[str, Any],
     start: datetime,
-    proof: dict[str, Any] | None,
-    native: dict[str, Any] | None,
-    metadata_ok: bool,
-    pending: tuple[tuple[datetime, datetime], ...],
-    holds: list[tuple[datetime, datetime, list[str], str]],
+    row: HourlyStatisticRow | None,
+    newest: datetime | None,
 ) -> dict[str, Any]:
     end = start + _HOUR
-    reason = _hour_reason(query, descriptor, start, proof, native, metadata_ok, pending)
-    active_holds = [
-        (source_ids, cause)
-        for first, stop, source_ids, cause in holds
-        if first < end and stop > start
-    ]
-    if active_holds and reason != "pending":
-        reason = (
-            "blocked"
-            if any(cause == "source_timestamp_unplaced" for _, cause in active_holds)
-            else "conflict"
-        )
+    measurement = descriptor["kind"] == "measurement"
+    if row is not None and _valid(row, measurement):
+        reason = "ready"
+    elif end > query.evaluated_at or newest is None or start > newest:
+        reason = "provisional"
+    else:
+        reason = "missing"
     bucket = _empty_bucket(start, end, query.evaluated_at, reason)
-    bucket["failure_reason"] = _failure_reason(descriptor, proof, reason)
-    if proof is not None:
-        bucket.update(
-            {
-                "valid_slots": _slot_count(proof.get("valid_slots", 0)),
-                "confidence": _strings(proof.get("confidence", [])),
-                "source_ids": _strings(proof.get("source_ids", [])),
-            }
-        )
-    if active_holds:
-        bucket["failure_reason"] = (
-            "source_timestamp_unplaced" if reason == "blocked" else "source_conflict"
-        )
-        bucket["source_ids"] = sorted(
-            set(bucket["source_ids"]).union(*(ids for ids, _ in active_holds))
-        )
-        if reason == "blocked":
-            bucket["valid_slots"] = 0
-    if reason != "ready" or native is None:
+    if reason != "ready" or row is None:
         return bucket
-    value = _logical_value(descriptor["kind"], native["mean"])
-    amount = value if descriptor["kind"] != "measurement" else None
+    value = _logical_value(descriptor["kind"], row.mean)
+    amount = None if measurement else value
     bucket.update(
         {
             "value": value,
-            "min": native.get("min") if descriptor["kind"] == "measurement" else None,
-            "max": native.get("max") if descriptor["kind"] == "measurement" else None,
+            "min": row.min if measurement else None,
+            "max": row.max if measurement else None,
             "verified_hours": 1,
             "observed_amount": amount,
             "complete_total": amount,
             "source_basis": "points",
-            "method_basis": METHOD_VERSION,
             "eligible_intervals": [[start.isoformat(), end.isoformat()]],
         }
     )
     return bucket
 
 
-def _hour_reason(
-    query: _Query,
-    descriptor: Mapping[str, Any],
-    start: datetime,
-    proof: dict[str, Any] | None,
-    native: dict[str, Any] | None,
-    metadata_ok: bool,
-    pending: tuple[tuple[datetime, datetime], ...],
-) -> str:
-    if any(first < start + _HOUR and end > start for first, end in pending):
-        return "pending"
-    if descriptor.get("admission") == "blocked":
-        return "blocked"
-    if start + _HOUR > query.evaluated_at:
-        return "provisional"
-    if proof is None:
-        return "unverified_native" if native is not None else "unassessed"
-    status = proof.get("status", "unassessed")
-    if not isinstance(status, str) or not status:
-        raise ValueError("history_proof_status_invalid")
-    if status != "ready":
-        normalized = _REASONS.get(status, status)
-        return normalized if normalized in _PROOF_REASONS else "blocked"
-    if proof.get("committed") is not True or not metadata_ok:
-        return "unverified_native"
-    if proof.get("valid_slots") != 12 or proof.get("expected_slots") != 12:
-        return "invalid"
-    if not _native_matches(descriptor, proof, native):
-        return "unverified_native"
-    return "ready"
-
-
-def _failure_reason(
-    descriptor: Mapping[str, Any], proof: Mapping[str, Any] | None, reason: str
-) -> str | None:
-    value = (
-        descriptor.get("blocked_reason")
-        if descriptor.get("admission") == "blocked"
-        else (proof or {}).get("status")
-    )
-    if isinstance(value, str) and value in _KNOWN_FAILURES:
-        return str(value)
-    return "source_evidence_invalid" if reason == "blocked" else None
-
-
-def _native_matches(
-    descriptor: Mapping[str, Any], proof: Mapping[str, Any], native: Any
-) -> bool:
-    if (
-        not isinstance(native, Mapping)
-        or finite_number(native.get("mean")) is None
-        or finite_number(proof.get("mean")) is None
-    ):
+def _valid(row: HourlyStatisticRow, measurement: bool) -> bool:
+    if finite_number(row.mean) is None or row.state is not None or row.sum is not None:
         return False
-    if any(native.get(field) is not None for field in ("state", "sum")):
-        return False
-    if any(native.get(field) != proof.get(field) for field in ("mean", "min", "max")):
-        return False
-    if descriptor["kind"] == "measurement":
-        return _measurement_valid(native)
-    return native.get("min") is None and native.get("max") is None
-
-
-def _measurement_valid(row: Mapping[str, Any]) -> bool:
-    mean, low, high = (
-        finite_number(row.get(field)) for field in ("mean", "min", "max")
-    )
+    if not measurement:
+        return row.min is None and row.max is None
+    low, high = finite_number(row.min), finite_number(row.max)
     return (
-        mean is not None
-        and low is not None
-        and high is not None
-        and low <= mean <= high
+        low is not None and high is not None and low <= finite_number(row.mean) <= high  # type: ignore[operator]
     )
 
 
 def _logical_value(kind: str, native_mean: Any) -> float:
     value = finite_number(native_mean)
     if value is None:
-        raise ValueError("history_nonfinite_value")
+        raise HourlyHistoryError("history_nonfinite_value")
     return value / {"runtime": 100, "degree_days": 24, "measurement": 1}[kind]
 
 
@@ -469,9 +215,6 @@ def _empty_bucket(
         "min": None,
         "max": None,
         "reason": reason,
-        "failure_reason": None,
-        "valid_slots": 0,
-        "expected_slots": 12,
         "verified_hours": 0,
         "expected_hours": 1,
         "closed_hours": int(end <= evaluated_at),
@@ -479,22 +222,8 @@ def _empty_bucket(
         "complete_total": None,
         "source_basis": "unavailable",
         "method_basis": METHOD_VERSION,
-        "confidence": [],
-        "source_ids": [],
         "eligible_intervals": [],
     }
-
-
-def _slot_count(value: Any) -> int:
-    if type(value) is not int or not 0 <= value <= 12:
-        raise ValueError("history_slot_count_invalid")
-    return value
-
-
-def _strings(value: Any) -> list[str]:
-    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
-        raise ValueError("history_provenance_invalid")
-    return sorted(set(value))
 
 
 def _sum(values: list[float]) -> float | None:
@@ -503,9 +232,9 @@ def _sum(values: list[float]) -> float | None:
     try:
         value = math.fsum(values)
     except OverflowError as err:
-        raise ValueError("history_aggregate_overflow") from err
+        raise HourlyHistoryError("history_aggregate_overflow") from err
     if not math.isfinite(value):
-        raise ValueError("history_aggregate_overflow")
+        raise HourlyHistoryError("history_aggregate_overflow")
     return value
 
 
@@ -518,9 +247,7 @@ def _day_windows(query: _Query) -> list[tuple[datetime, datetime]]:
         if any(
             stamp.minute or stamp.second or stamp.microsecond for stamp in (first, end)
         ):
-            raise ValueError("history_calendar_splits_utc_hour")
-        if end <= first:
-            raise ValueError("history_calendar_invalid")
+            raise HourlyHistoryError("history_calendar_splits_utc_hour")
         windows.append((first, end))
         day += _DAY
     return windows
@@ -532,15 +259,12 @@ def _day(
     first: datetime,
     end: datetime,
     hours: list[dict[str, Any]],
-    legacy: dict[str, Any] | None,
+    legacy: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     start, stop = max(query.start, first), min(query.end, end)
     first_index = (start - query.start) // _HOUR
     included = hours[first_index : first_index + (stop - start) // _HOUR]
     verified = [item for item in included if item["reason"] == "ready"]
-    complete_points = (
-        start == first and stop == end and len(verified) == (end - first) // _HOUR
-    )
     bucket = _point_day(query, descriptor, start, stop, included, verified)
     bucket.update(
         {
@@ -549,23 +273,13 @@ def _day(
             "calendar_hours": (end - first) // _HOUR,
         }
     )
-    if complete_points:
+    whole_day = start == first and stop == end
+    if whole_day and len(verified) == (end - first) // _HOUR:
         bucket.update({"reason": "ready", "eligible_intervals": _intervals(verified)})
         bucket["complete_total"] = bucket["observed_amount"]
         return bucket
-    fallback = _legacy_value(query, descriptor, first, end, legacy)
-    if (
-        start == first
-        and stop == end
-        and fallback is not None
-        and all(
-            item["reason"] not in {"pending", "conflict", "blocked"}
-            for item in included
-        )
-    ):
-        return _legacy_day(bucket, descriptor, first, end, legacy, fallback)
-    if legacy is not None:
-        bucket["legacy_reason"] = "legacy_day_not_eligible"
+    if whole_day and legacy is not None:
+        return _legacy_day(bucket, descriptor, first, end, legacy)
     return bucket
 
 
@@ -580,158 +294,35 @@ def _point_day(
     amount = descriptor["kind"] != "measurement"
     values = [item["value"] for item in verified]
     total = _sum(values) if amount else None
-    value = total if amount else _mean(values)
-    reason = "partial" if verified else _absent_day_reason(included)
+    reasons = {item["reason"] for item in included}
+    reason = (
+        "partial"
+        if verified
+        else "provisional"
+        if "provisional" in reasons
+        else "missing"
+    )
     bucket = _empty_bucket(start, end, query.evaluated_at, reason)
     bucket.update(
         {
-            "value": value,
-            "min": min((item["min"] for item in verified), default=None)
-            if not amount
-            else None,
-            "max": max((item["max"] for item in verified), default=None)
-            if not amount
-            else None,
-            "valid_slots": sum(item["valid_slots"] for item in included),
-            "expected_slots": len(included) * 12,
+            "value": total if amount else _mean(values),
+            "min": None if amount else min((i["min"] for i in verified), default=None),
+            "max": None if amount else max((i["max"] for i in verified), default=None),
             "verified_hours": len(verified),
             "expected_hours": len(included),
             "closed_hours": sum(item["closed_hours"] for item in included),
             "observed_amount": total if amount else None,
             "point_observed_amount": total if amount else None,
             "source_basis": "points" if verified else "unavailable",
-            "confidence": sorted(
-                {label for item in included for label in item["confidence"]}
-            ),
-            "source_ids": sorted(
-                {identifier for item in included for identifier in item["source_ids"]}
-            ),
             "observed_intervals": _intervals(verified),
             "coverage_reasons": dict(Counter(item["reason"] for item in included)),
-            "failure_reason": next(
-                (
-                    item["failure_reason"]
-                    for item in included
-                    if item["failure_reason"] is not None
-                ),
-                None,
-            ),
         }
     )
     return bucket
 
 
-def _absent_day_reason(hours: list[dict[str, Any]]) -> str:
-    reasons = {item["reason"] for item in hours}
-    return next(
-        (
-            reason
-            for reason in (
-                "pending",
-                "blocked",
-                "conflict",
-                "invalid",
-                "provisional",
-                "unverified_native",
-                "missing",
-                "unassessed",
-            )
-            if reason in reasons
-        ),
-        "unassessed",
-    )
-
-
 def _intervals(hours: list[dict[str, Any]]) -> list[list[str]]:
     return [[item["start"], item["end"]] for item in hours]
-
-
-def _legacy_value(
-    query: _Query,
-    descriptor: Mapping[str, Any],
-    first: datetime,
-    end: datetime,
-    legacy: dict[str, Any] | None,
-) -> float | None:
-    if (
-        legacy is None
-        or end > query.evaluated_at
-        or not _legacy_qualified(query, first, end, legacy)
-    ):
-        return None
-    if descriptor["kind"] == "measurement":
-        return (
-            _legacy_measurement_mean(legacy)
-            if legacy.get("method") == "legacy_sample_mean"
-            else None
-        )
-    return _legacy_difference(query, first, legacy)
-
-
-def _legacy_measurement_mean(row: Mapping[str, Any]) -> float | None:
-    mean = finite_number(row.get("mean"))
-    if mean is None:
-        return None
-    for field in ("min", "max"):
-        if row.get(field) is None:
-            continue
-        value = finite_number(row[field])
-        if (
-            value is None
-            or (field == "min" and value > mean)
-            or (field == "max" and value < mean)
-        ):
-            return None
-    return mean
-
-
-def _legacy_qualified(
-    query: _Query, first: datetime, end: datetime, legacy: Mapping[str, Any]
-) -> bool:
-    expected = {
-        "timezone": query.timezone,
-        "calendar_verified": True,
-        "complete": True,
-        "closed": True,
-        "adoption_day": False,
-        "native_verified": True,
-    }
-    if any(
-        key not in legacy
-        or type(legacy[key]) is not type(value)
-        or legacy[key] != value
-        for key, value in expected.items()
-    ):
-        return False
-    if utc(legacy["start"]) != first or utc(legacy["end"]) != end:
-        return False
-    return bool(_strings(legacy.get("source_ids", [])))
-
-
-def _legacy_difference(
-    query: _Query, first: datetime, legacy: Mapping[str, Any]
-) -> float | None:
-    if (
-        legacy.get("method") != "legacy_daily_cumulative"
-        or legacy.get("predecessor_valid") is not True
-    ):
-        return None
-    previous = finite_number(legacy.get("previous_sum"))
-    current = finite_number(legacy.get("sum"))
-    if (
-        previous is None
-        or current is None
-        or not 0 <= previous <= current
-        or "previous_start" not in legacy
-    ):
-        return None
-    zone = ZoneInfo(query.timezone)
-    prior = datetime.combine(
-        first.astimezone(zone).date() - _DAY, time.min, zone
-    ).astimezone(UTC)
-    if utc(legacy["previous_start"]) != prior:
-        return None
-    return current - previous
 
 
 def _legacy_day(
@@ -739,23 +330,20 @@ def _legacy_day(
     descriptor: Mapping[str, Any],
     first: datetime,
     end: datetime,
-    legacy: dict[str, Any] | None,
-    value: float,
+    legacy: Mapping[str, Any],
 ) -> dict[str, Any]:
-    assert legacy is not None
     amount = descriptor["kind"] != "measurement"
+    value = legacy["value"]
     return {
         **bucket,
         "value": value,
-        "min": legacy.get("min") if not amount else None,
-        "max": legacy.get("max") if not amount else None,
+        "min": None if amount else legacy["min"],
+        "max": None if amount else legacy["max"],
         "reason": "legacy_day",
         "source_basis": "legacy_daily",
         "method_basis": legacy["method"],
         "observed_amount": value if amount else None,
         "complete_total": value if amount else None,
-        "confidence": _strings(legacy.get("confidence", [])),
-        "source_ids": _strings(legacy["source_ids"]),
         "eligible_intervals": [
             [stamp.isoformat(), (stamp + _HOUR).isoformat()]
             for stamp in _hour_starts(first, end)
@@ -816,3 +404,156 @@ def _mean(values: list[float]) -> float | None:
         if scale
         else 0.0
     )
+
+
+async def _legacy_days(
+    recorder: HourlyRecorder,
+    query: _Query,
+    descriptor: Mapping[str, Any],
+    adoption: Mapping[str, Any] | None,
+) -> dict[datetime, dict[str, Any]]:
+    """Return closed days before adoption that the legacy writer stored.
+
+    The saved timezone and adoption time own the calendar; a missing or different
+    one yields no fallback rather than a substituted current value.
+    """
+    if (
+        adoption is None
+        or adoption.get("timezone") != query.timezone
+        or adoption.get("adopted_at") is None
+    ):
+        return {}
+    aliases = descriptor["legacy_statistic_ids"]
+    zone = ZoneInfo(query.timezone)
+    days = _eligible_days(query, zone, utc(adoption["adopted_at"]))
+    if not days:
+        return {}
+    rows = await _read_legacy_rows(
+        recorder,
+        aliases[0],
+        _midnight(days[0] - _DAY, zone),
+        _midnight(days[-1] + _DAY, zone),
+        _legacy_metadata(aliases[0], descriptor),
+        zone,
+    )
+    result: dict[datetime, dict[str, Any]] = {}
+    for day in days:
+        row = rows.get(_midnight(day, zone))
+        if row is not None:
+            numeric = _daily_numeric(
+                descriptor["kind"], row, rows.get(_midnight(day - _DAY, zone))
+            )
+            if numeric is not None:
+                result[_midnight(day, zone)] = numeric
+    return result
+
+
+def _midnight(day: date, zone: ZoneInfo) -> datetime:
+    return datetime.combine(day, time.min, zone).astimezone(UTC)
+
+
+def _eligible_days(query: _Query, zone: ZoneInfo, adopted_at: datetime) -> list[date]:
+    day = query.start.astimezone(zone).date()
+    adoption_day = adopted_at.astimezone(zone).date()
+    days: list[date] = []
+    while day < adoption_day and (start := _midnight(day, zone)) < query.end:
+        stop = _midnight(day + _DAY, zone)
+        if query.start <= start and stop <= min(query.end, query.evaluated_at):
+            days.append(day)
+        day += _DAY
+    return days
+
+
+def _legacy_metadata(alias: str, descriptor: Mapping[str, Any]) -> dict[str, Any]:
+    kind = descriptor["kind"]
+    if kind == "runtime":
+        unit, unit_class = "h", "duration"
+    elif kind == "degree_days":
+        unit, unit_class = "degree days", None
+    else:
+        unit, unit_class = (
+            descriptor["logical_unit"],
+            descriptor["representation"]["unit_class"],
+        )
+    return {
+        "statistic_id": alias,
+        "source": STATISTIC_SOURCE,
+        "unit_of_measurement": unit,
+        "unit_class": unit_class,
+        "mean_type": 1 if kind == "measurement" else 0,
+        "has_sum": kind != "measurement",
+    }
+
+
+async def _read_legacy_rows(
+    recorder: HourlyRecorder,
+    alias: str,
+    start: datetime,
+    end: datetime,
+    expected: dict[str, Any],
+    zone: ZoneInfo,
+) -> dict[datetime, HourlyStatisticRow]:
+    rows: dict[datetime, HourlyStatisticRow] = {}
+    while start < end:
+        stop = min(start + _READ_WINDOW, end)
+        snapshot: RecorderSnapshot = await recorder.async_snapshot_range(
+            alias, start, stop
+        )
+        if snapshot.metadata is not None and any(
+            snapshot.metadata.get(field) != expected[field] for field in expected
+        ):
+            return {}
+        for row in snapshot.rows:
+            if row.start.astimezone(zone).timetz().replace(tzinfo=None) == time.min:
+                rows[row.start] = row
+        start = stop
+    return rows
+
+
+def _daily_numeric(
+    kind: str, row: HourlyStatisticRow, previous: HourlyStatisticRow | None
+) -> dict[str, Any] | None:
+    if kind == "measurement":
+        return _measurement(row)
+    if previous is None or not _counter(row) or not _counter(previous):
+        return None
+    assert row.sum is not None and previous.sum is not None
+    if row.sum < previous.sum:
+        return None
+    return {
+        "method": "legacy_daily_cumulative",
+        "value": row.sum - previous.sum,
+    }
+
+
+def _counter(row: HourlyStatisticRow) -> bool:
+    return (
+        row.sum is not None
+        and finite_number(row.sum) is not None
+        and finite_number(row.state) is not None
+        and row.sum >= 0
+        and row.state == row.sum
+        and row.mean is None
+        and row.min is None
+        and row.max is None
+    )
+
+
+def _measurement(row: HourlyStatisticRow) -> dict[str, Any] | None:
+    if (
+        row.mean is None
+        or finite_number(row.mean) is None
+        or row.sum is not None
+        or row.state is not None
+    ):
+        return None
+    if row.min is not None and (finite_number(row.min) is None or row.min > row.mean):
+        return None
+    if row.max is not None and (finite_number(row.max) is None or row.max < row.mean):
+        return None
+    return {
+        "method": "legacy_sample_mean",
+        "value": row.mean,
+        "min": row.min,
+        "max": row.max,
+    }

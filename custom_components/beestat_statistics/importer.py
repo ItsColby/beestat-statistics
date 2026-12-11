@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable
-from copy import deepcopy
-from dataclasses import replace
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime, timedelta
 from datetime import date as dt_date
 from functools import partial
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.components.recorder.models.statistics import (
     StatisticData,
     StatisticMetaData,
@@ -39,11 +36,10 @@ from .config_model import (
     build_sensor_statistics as build_sensor_specs,
 )
 from .config_rows import isoformat_or_none, latest_iso_date
-from .configuration import configuration_response
 from .const import (
+    CONF_HOURLY_HISTORY_ADOPTION,
     DEFAULT_SUMMARY_OVERLAP_DAYS,
     DOMAIN,
-    HOURLY_V2_SUFFIX,
     STATISTIC_SOURCE,
     THERMOSTAT_POINT_STATISTICS,
 )
@@ -52,19 +48,17 @@ from .coordinator import (
     BeestatRuntimeDataCoordinator,
     TemporalContext,
 )
-from .hourly_history_contract import MAX_SOURCE_BYTES, unmapped_sensor
-from .hourly_history_contract import (
-    digest as history_digest,
+from .hourly_history_contract import HourlyHistoryError
+from .hourly_history_query import async_history_response
+from .hourly_history_sync import (
+    HourlyHistory,
+    HourlyInventory,
+    adoption,
+    build_inventory,
+    enabled,
+    history_configuration,
 )
-from .hourly_history_contract import (
-    quantity_id as history_quantity_id,
-)
-from .hourly_history_query import history_response
-from .hourly_history_runtime import async_refresh_history
-from .hourly_history_values import build_history_series
-from .hourly_import import HourlyImportManager
-from .hourly_sources import stage_source
-from .hourly_statistics import build_hourly_statistics
+from .hourly_recorder import HourlyRecorderError
 from .import_evidence import (
     MAX_TRANSIENT_WINDOW_FAILURES,
     SkippedWindowEvidence,
@@ -74,6 +68,7 @@ from .import_support import (
     ImportResult,
     PreparedImport,
     SummaryImportPlan,
+    _account_identity,
     _combined_import_result,
     _cumulative_seeds_during_period,
     _dedupe_rows,
@@ -87,7 +82,6 @@ from .import_support import (
     _sensor_thermostat_map,
     _thermostat_data_end_map,
     _validate_thermostat_id,
-    _writer_identity,
 )
 from .raw_points import (
     RawPointIdentity,
@@ -95,7 +89,7 @@ from .raw_points import (
     async_read_raw_points,
     validate_raw_point_identity,
 )
-from .runtime import BeestatStatisticsRuntime, entry_scan_interval_seconds
+from .runtime import BeestatStatisticsRuntime
 from .statistics_builder import (
     CumulativeStatisticSeed,
     _local_midnight,
@@ -127,8 +121,7 @@ class BeestatStatisticsImporter:
         self._point_lookback_days = point_lookback_days
         self._lock = asyncio.Lock()
         self._unloaded = False
-        self._history_worker: asyncio.Task[None] | None = None
-        self.hourly = HourlyImportManager(hass, coordinator.beestat_config_entry)
+        self._hourly = HourlyHistory(hass, client)
         coordinator.beestat_config_entry.async_on_unload(self._async_unload)
 
     @callback
@@ -136,298 +129,140 @@ class BeestatStatisticsImporter:
         """Prevent old service references from starting work after unload."""
 
         self._unloaded = True
-        self.hourly.close()
 
-    def _history_context(self) -> dict[str, Any]:
-        """Detach identity/configuration without acquiring or changing anything."""
+    def _hourly_inventory(
+        self, evaluated_at: datetime, existing: Collection[str] = ()
+    ) -> HourlyInventory:
+        entry = self._coordinator.beestat_config_entry
+        data = self._coordinator.data
+        return build_inventory(
+            data.config,
+            data.summary_rows,
+            adoption(entry) if enabled(entry) else (),
+            evaluated_at,
+            existing,
+        )
+
+    def history_configuration(self) -> dict[str, Any]:
+        """Project the hourly contract and quantities without a provider read."""
+        entry = self._coordinator.beestat_config_entry
+        data = self._coordinator.data
+        temporal = self._coordinator.capture_temporal_context()
+        return history_configuration(
+            self._hourly_inventory(temporal.evaluated_at),
+            _account_identity(entry, data),
+        )
+
+    def _history_entry_available(self) -> None:
         entry = self._coordinator.beestat_config_entry
         runtime = getattr(entry, "runtime_data", None)
-        data = self._coordinator.data
         if (
             self._unloaded
-            or data is None
+            or self._coordinator.data is None
             or entry.state is not ConfigEntryState.LOADED
             or runtime is None
             or runtime.importer is not self
-            or runtime.client is not self._client
         ):
-            raise ValueError("history_entry_unavailable")
-        temporal = self._coordinator.capture_temporal_context()
-        identity = _writer_identity(entry, data)
-
-        def config_revision(runtime_data: BeestatRuntimeData) -> str:
-            return history_digest(
-                configuration_response(
-                    entry_id=entry.entry_id,
-                    entry_data=entry.data,
-                    entry_options=entry.options,
-                    config=runtime_data.config,
-                    point_lookback_days=self._point_lookback_days,
-                    scan_interval_seconds=entry_scan_interval_seconds(entry),
-                )
-            )
-
-        revision = config_revision(data)
-        stop = temporal.evaluated_at.replace(minute=0, second=0, microsecond=0)
-        selected_quantity_ids = frozenset(self.hourly.history_quantity_ids())
-        inventory = build_hourly_statistics(
-            {},
-            {},
-            data.config,
-            start=stop - timedelta(hours=1),
-            end=stop,
-            evaluated_at=temporal.evaluated_at,
-            source_end_by_thermostat={},
-            existing_statistic_ids=(
-                *cumulative_statistic_ids(data.config, list(data.summary_rows)),
-                *(
-                    base.removesuffix(HOURLY_V2_SUFFIX)
-                    for base, resource in identity["resources"].items()
-                    if not unmapped_sensor(resource)
-                    and history_quantity_id(resource) in selected_quantity_ids
-                ),
-            ),
-        )
-        # Inventory describes method eligibility; it does not claim source data.
-        inventory = tuple(
-            replace(
-                item,
-                hours=(),
-                blocked_reason=None,
-            )
-            for item in inventory
-        )
-
-        def check_current() -> None:
-            current = self._coordinator.data
-            if (
-                self._unloaded
-                or entry.state is not ConfigEntryState.LOADED
-                or getattr(entry, "runtime_data", None) is not runtime
-                or current is None
-                or current.config != data.config
-                or _writer_identity(entry, current) != identity
-                or not self._coordinator.temporal_context_is_current(temporal)
-                or config_revision(current) != revision
-            ):
-                raise ValueError("history_context_changed")
-
-        return {
-            "identity": deepcopy(identity),
-            "config": deepcopy(data.config),
-            "config_revision": revision,
-            "timezone": temporal.local_tz.key,
-            "evaluated_at": temporal.evaluated_at.isoformat(),
-            "descriptors": [
-                item.descriptor for item in build_history_series(inventory, identity)
-            ],
-            "check_current": check_current,
-        }
-
-    def history_configuration(self) -> dict[str, Any]:
-        """Project cached capability and status without a provider/Recorder read."""
-        return self.hourly.history_configuration(self._history_context())
-
-    async def async_stage_hourly_source(
-        self, request: dict[str, Any]
-    ) -> dict[str, Any]:
-        async with self._lock:
-            context = self._history_context()
-            receipt = await self._hass.async_add_executor_job(
-                self._stage_uploaded_source, deepcopy(request), context["identity"]
-            )
-            context["check_current"]()
-            return receipt
-
-    def _stage_uploaded_source(
-        self, request: dict[str, Any], identity: dict[str, Any]
-    ) -> dict[str, Any]:
-        # The native context includes cleanup and must remain off the event loop.
-        # Both immutable objects are durably verified before the upload is freed.
-        with process_uploaded_file(self._hass, request["file_id"]) as path:
-            with path.open("rb") as source:
-                content = source.read(MAX_SOURCE_BYTES + 1)
-            return stage_source(
-                self.hourly._store,
-                content,
-                request["manifest"],
-                request["sha256"],
-                identity,
-            )
-
-    async def async_stage_hourly_correction(
-        self, request: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Stage a bounded uploaded correction under the import lock."""
-        async with self._lock:
-            context = self._history_context()
-            content = await self._hass.async_add_executor_job(
-                self._read_uploaded_correction, request["file_id"]
-            )
-            context["check_current"]()
-            receipt = await self.hourly._history_writer().stage_correction(
-                content, request["sha256"], context
-            )
-            context["check_current"]()
-            return receipt
-
-    def _read_uploaded_correction(self, file_id: str) -> bytes:
-        with (
-            process_uploaded_file(self._hass, file_id) as path,
-            path.open("rb") as source,
-        ):
-            return source.read(MAX_SOURCE_BYTES + 1)
-
-    async def async_plan_hourly_history(
-        self, request: dict[str, Any]
-    ) -> dict[str, Any]:
-        async with self._lock:
-            context = self._history_context()
-            response = await self.hourly.async_plan_history(request, context=context)
-            context["check_current"]()
-            return response
-
-    async def async_apply_hourly_history(
-        self, request: dict[str, Any]
-    ) -> dict[str, Any]:
-        if request["plan"]["config_entry_id"] != request["config_entry_id"]:
-            raise ValueError("history_plan_entry_mismatch")
-        # Service cancellation cannot cancel durably accepted work or prevent its
-        # entry worker from being scheduled after acceptance.
-        task = self._coordinator.beestat_config_entry.async_create_background_task(
-            self._hass,
-            self._async_accept_hourly_history(request),
-            f"{DOMAIN}_accept_hourly_history",
-        )
-        return await asyncio.shield(task)
-
-    async def _async_accept_hourly_history(
-        self, request: dict[str, Any]
-    ) -> dict[str, Any]:
-        async with self._lock:
-            context = self._history_context()
-            response = await self.hourly.async_accept_history(
-                {**request["plan"], "plan_digest": request["plan_digest"]},
-                context=context,
-            )
-            self._ensure_history_worker()
-            self._notify_history_changed()
-            return response
-
-    def _ensure_history_worker(self) -> None:
-        if self._unloaded or not self.hourly.has_pending_history:
-            return
-        if self._history_worker is None or self._history_worker.done():
-            self._history_worker = (
-                self._coordinator.beestat_config_entry.async_create_background_task(
-                    self._hass,
-                    self._async_run_hourly_history_operation(),
-                    f"{DOMAIN}_hourly_history",
-                )
-            )
-
-    def _notify_history_changed(self) -> None:
-        """Reuse status-entity updates for corrections to closed history."""
-        status = self.hourly.status().get("history_v3", {})
-        self._coordinator.hourly_history_revision = status.get("root_revision", 0)
-        self._coordinator.hourly_history_status = status.get("status", "legacy")
-        self._coordinator.async_update_listeners()
-
-    async def _async_run_hourly_history_operation(self) -> None:
-        try:
-            while not self._unloaded and self.hourly.has_pending_history:
-                async with self._lock:
-                    context = self._history_context()
-                    result = await self.hourly.async_advance_history(context=context)
-                    if result.get("status") == "completed":
-                        await self._async_collect_hourly_objects()
-                    self._notify_history_changed()
-                if result.get("status") in {"blocked", "completed"}:
-                    break
-                await asyncio.sleep(0)
-        except Exception as err:  # noqa: BLE001 - journal retains exact recovery intent
-            _LOGGER.warning("History operation paused (%s)", exception_fingerprint(err))
-            self._notify_history_changed()
+            raise HourlyHistoryError("history_entry_unavailable")
 
     async def async_get_hourly_history(self, request: dict[str, Any]) -> dict[str, Any]:
-        # A read must see pending suppression while a writer awaits native work.
-        request = deepcopy(request)
-        context = self._history_context()
-        material = await self.hourly.async_history_material(request, context=context)
-        context["check_current"]()
-        # Material is a detached readback. Keep the pure, potentially large
-        # digest/projection off the event loop without passing runtime owners.
-        projection_context = {
-            key: context[key]
-            for key in (
-                "identity",
-                "config_revision",
-                "timezone",
-                "evaluated_at",
-            )
-        }
-        response = await self._hass.async_add_executor_job(
-            history_response, request, material, projection_context
+        """Answer a coverage request from Recorder rows."""
+        self._history_entry_available()
+        entry = self._coordinator.beestat_config_entry
+        data = self._coordinator.data
+        temporal = self._coordinator.capture_temporal_context()
+        inventory = self._hourly_inventory(temporal.evaluated_at)
+        return await async_history_response(
+            self._hourly.recorder,
+            request,
+            inventory.descriptors,
+            {
+                "identity": _account_identity(entry, data),
+                "timezone": temporal.local_tz.key,
+                "evaluated_at": temporal.evaluated_at.isoformat(),
+                "adoption": adoption(entry),
+            },
         )
-        context["check_current"]()
-        await self.hourly.async_check_history_material(material, context=context)
-        context["check_current"]()
-        return response
 
-    async def _async_refresh_hourly_history(
-        self, *, lookback_days: int, rebuilding: bool
-    ) -> str | None:
-        """Refresh adopted v3 quantities on the existing locked import cadence."""
-        status = self.hourly.history_status()
-        if status["status"] == "unselected":
-            return None
+    async def async_import_hourly_points(
+        self, request: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Fill missing hours from an uploaded point file under the import lock."""
+        async with self._lock:
+            self._history_entry_available()
+            entry = self._coordinator.beestat_config_entry
+            if not enabled(entry):
+                raise HourlyHistoryError("history_disabled")
+            temporal = self._coordinator.capture_temporal_context()
+            result = await self._hourly.async_import_points(
+                self._hourly_inventory(temporal.evaluated_at),
+                self._coordinator.data,
+                request,
+                evaluated_at=temporal.evaluated_at,
+            )
+            self._set_hourly_status("idle")
+            return result
+
+    def _set_hourly_status(self, status: str, *, finished: bool = True) -> None:
+        """Publish status; the revision marks the end of every pass."""
+        self._coordinator.hourly_history_status = status
+        if finished:
+            self._coordinator.hourly_history_revision = datetime.now(UTC).isoformat()
+        self._coordinator.async_update_listeners()
+
+    async def _async_sync_hourly(
+        self, runtime_data: BeestatRuntimeData, *, lookback_days: int, rebuilding: bool
+    ) -> tuple[str | None, frozenset[str]]:
+        """Run one hourly pass; return its error code and the legacy ids it owns."""
+        entry = self._coordinator.beestat_config_entry
+        if not enabled(entry):
+            return None, frozenset()
+        temporal = self._coordinator.capture_temporal_context()
+        known = frozenset(_hourly_resource_identities(runtime_data.config))
+        existing = await self._async_existing_detailed_statistic_ids(
+            runtime_data, allowed_legacy_ids=known
+        )
+        inventory = self._hourly_inventory(temporal.evaluated_at, existing)
+        self._adopt(inventory, temporal)
         if rebuilding:
-            return "history_rebuild_requires_plan"
-        if status["status"] == "blocked":
-            return "history_operation_blocked"
-        if status["status"] != "completed":
-            self._ensure_history_worker()
-            return "history_operation_pending"
+            return None, inventory.legacy_ids
+        self._set_hourly_status("syncing", finished=False)
+        error: str | None = None
         try:
-            result = await async_refresh_history(
-                self, self._history_context(), lookback_days=lookback_days
+            await self._hourly.async_sync(
+                inventory,
+                runtime_data,
+                evaluated_at=temporal.evaluated_at,
+                lookback_days=lookback_days,
             )
-            # This pass owns the routine operation it accepted. Finish it under
-            # the same lock so the import records its effect, not its intent.
-            while result.get("status") in {"accepted", "in_progress"}:
-                try:
-                    result = await self.hourly.async_advance_history(
-                        context=self._history_context()
-                    )
-                except Exception as err:  # noqa: BLE001 - advance journals the hold before re-raising
-                    _LOGGER.warning(
-                        "History operation paused (%s)", exception_fingerprint(err)
-                    )
-                    return "history_operation_blocked"
         except (ValueError, BeestatApiError) as err:
-            _LOGGER.warning("History refresh paused (%s)", exception_fingerprint(err))
-            return "history_refresh_unverified"
+            _LOGGER.warning("Hourly sync paused (%s)", exception_fingerprint(err))
+            error = (
+                str(err)
+                if isinstance(err, (HourlyHistoryError, HourlyRecorderError))
+                else "history_capture_failed"
+            )
         finally:
-            self._ensure_history_worker()
-            self._notify_history_changed()
-        if result.get("status") == "blocked":
-            return "history_operation_blocked"
-        await self._async_collect_hourly_objects()
-        return None
+            self._set_hourly_status("error" if error else "idle")
+        return error, inventory.legacy_ids
 
-    async def _async_collect_hourly_objects(self) -> None:
-        """Reclaim superseded history objects; the caller holds the entry lock."""
-        try:
-            removed = await self.hourly.async_collect_history_objects(
-                context=self._history_context()
+    def _adopt(self, inventory: HourlyInventory, temporal: TemporalContext) -> None:
+        """Record each quantity's calendar timezone and adoption time once."""
+        entry = self._coordinator.beestat_config_entry
+        saved = adoption(entry)
+        added = {
+            identifier: {
+                "timezone": temporal.local_tz.key,
+                "adopted_at": temporal.evaluated_at.isoformat(),
+            }
+            for identifier in inventory.descriptors
+            if identifier not in saved
+        }
+        if added:
+            self._hass.config_entries.async_update_entry(
+                entry,
+                options={**entry.options, CONF_HOURLY_HISTORY_ADOPTION: saved | added},
             )
-        except (OSError, ValueError) as err:
-            _LOGGER.warning(
-                "History object collection skipped (%s)", exception_fingerprint(err)
-            )
-            return
-        if removed:
-            _LOGGER.debug("Removed %s superseded history objects", removed)
 
     async def async_get_raw_points(self, request: RawPointRequest) -> dict[str, Any]:
         """Run a bounded source read under the loaded entry's task lifecycle."""
@@ -520,41 +355,25 @@ class BeestatStatisticsImporter:
         async with self._lock:
             if self._unloaded:
                 raise RuntimeError("Beestat Statistics config entry is unloaded")
-            partition = await self.hourly.async_writer_partition(
-                _writer_identity(
-                    self._coordinator.beestat_config_entry, self._coordinator.data
-                )
-            )
-            self._ensure_history_worker()
-            blocked = partition.hourly_blocked_reason
             lookback_days = point_lookback_days or self._point_lookback_days
             runtime_data = await self._coordinator.async_refresh_runtime(
                 skip_sync=skip_sync,
                 summary_window=not force_full_summary,
             )
             _validate_thermostat_id(runtime_data, thermostat_id)
-            partition = await self.hourly.async_writer_partition(
-                _writer_identity(self._coordinator.beestat_config_entry, runtime_data)
-            )
-            blocked = blocked or partition.hourly_blocked_reason
-            history_blocked = await self._async_refresh_hourly_history(
+            blocked, excluded = await self._async_sync_hourly(
+                runtime_data,
                 lookback_days=lookback_days,
                 rebuilding=rebuild_start is not None
                 or rebuild_end is not None
                 or thermostat_id is not None,
             )
-            blocked = blocked or history_blocked
-            # A failed save can invalidate the manager's in-memory state, and
-            # settings may change during an await. Never reuse an old partition.
             if self._unloaded:
                 raise RuntimeError("Beestat Statistics config entry is unloaded")
             runtime_data = self._coordinator.data
-            partition = await self.hourly.async_writer_partition(
-                _writer_identity(self._coordinator.beestat_config_entry, runtime_data)
-            )
-            blocked = blocked or partition.hourly_blocked_reason
+            allowed = frozenset(_hourly_resource_identities(runtime_data.config))
             legacy_result: ImportResult | None = None
-            if partition.legacy_statistic_ids:
+            if allowed - excluded:
                 legacy_result = await self._async_import_legacy(
                     runtime_data,
                     lookback_days=lookback_days,
@@ -562,11 +381,11 @@ class BeestatStatisticsImporter:
                     rebuild_start=rebuild_start,
                     rebuild_end=rebuild_end,
                     thermostat_id=thermostat_id,
-                    allowed_legacy_ids=partition.legacy_statistic_ids,
+                    excluded_legacy_ids=excluded,
                 )
             result = _combined_import_result(
                 legacy_result,
-                has_hourly=partition.has_hourly,
+                has_hourly=bool(excluded),
                 hourly_blocked_reason=blocked,
             )
             self._record_import_result(result)
@@ -611,13 +430,17 @@ class BeestatStatisticsImporter:
         rebuild_start: dt_date | None,
         rebuild_end: dt_date | None,
         thermostat_id: int | None,
-        allowed_legacy_ids: frozenset[str],
+        excluded_legacy_ids: frozenset[str],
     ) -> ImportResult:
         """Keep enabled unadmitted quantities on their existing daily writer."""
 
         prepared: PreparedImport | None = None
         for attempt in range(_IMPORT_TEMPORAL_CONTEXT_ATTEMPTS):
             temporal_context = self._coordinator.capture_temporal_context()
+            allowed_legacy_ids = (
+                frozenset(_hourly_resource_identities(runtime_data.config))
+                - excluded_legacy_ids
+            )
             prepared = await self._async_prepare_import(
                 runtime_data,
                 lookback_days=lookback_days,
@@ -628,15 +451,9 @@ class BeestatStatisticsImporter:
                 temporal_context=temporal_context,
                 allowed_legacy_ids=allowed_legacy_ids,
             )
-            current_partition = await self.hourly.async_writer_partition(
-                _writer_identity(
-                    self._coordinator.beestat_config_entry, self._coordinator.data
-                )
-            )
             if (
                 self._coordinator.temporal_context_is_current(temporal_context)
                 and runtime_data.config == self._coordinator.data.config
-                and allowed_legacy_ids == current_partition.legacy_statistic_ids
             ):
                 break
             if attempt + 1 == _IMPORT_TEMPORAL_CONTEXT_ATTEMPTS:
@@ -649,7 +466,6 @@ class BeestatStatisticsImporter:
                 "Assistant timezone change"
             )
             runtime_data = self._coordinator.data
-            allowed_legacy_ids = current_partition.legacy_statistic_ids
 
         assert prepared is not None
 
@@ -741,10 +557,7 @@ class BeestatStatisticsImporter:
             runtime_data.config,
             existing_statistic_ids=existing_statistic_ids,
         )
-        known_ids = {
-            key.removesuffix(HOURLY_V2_SUFFIX)
-            for key in _hourly_resource_identities(runtime_data.config)
-        }
+        known_ids = _hourly_resource_identities(runtime_data.config)
         if any(item.statistic_id not in known_ids for item in series):
             raise ValueError("Legacy output has no verified resource identity")
         series = [item for item in series if item.statistic_id in allowed_legacy_ids]

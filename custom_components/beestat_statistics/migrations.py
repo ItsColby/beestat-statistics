@@ -3,17 +3,67 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import CONF_HOURLY_HISTORY, CONF_HOURLY_HISTORY_ADOPTION, DOMAIN
 from .coordinator import BeestatRuntimeData
 from .entity import is_beestat_only_device
 from .runtime import BeestatStatisticsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# Entry-data key the retired hourly journal used to bind its version.
+_LEGACY_MARKER = "hourly_import_contract"
+
+
+async def async_migrate_hourly_history(
+    hass: HomeAssistant, entry: ConfigEntry, minor_version: int
+) -> None:
+    """Carry adopted quantities of the retired hourly journal into entry options.
+
+    The old journal and object folder are read-only inputs here and stay in
+    place; no Recorder row changes.
+    """
+
+    data = dict(entry.data)
+    options = dict(entry.options)
+    if data.pop(_LEGACY_MARKER, None) is not None:
+        try:
+            saved = await Store[dict[str, Any]](
+                hass,
+                1,
+                f"beestat_statistics.{entry.entry_id}.hourly_import",
+                private=True,
+                minor_version=1,
+            ).async_load()
+            selections = saved["history"]["selections"] if saved else {}
+            adopted = {
+                identifier: {
+                    "timezone": selection["timezone"],
+                    "adopted_at": selection["adopted_at"],
+                }
+                for identifier, selection in selections.items()
+                if selection["descriptor"]["writer_status"] == "adopted"
+            }
+        except KeyError, TypeError, HomeAssistantError:
+            _LOGGER.warning(
+                "Hourly history was not carried over; the saved journal is "
+                "unreadable. Enable hourly history in the options to restart it"
+            )
+            adopted = {}
+        if adopted:
+            options[CONF_HOURLY_HISTORY] = True
+            options[CONF_HOURLY_HISTORY_ADOPTION] = adopted
+    hass.config_entries.async_update_entry(
+        entry, data=data, options=options, minor_version=minor_version
+    )
 
 
 def _current_beestat_device_identifiers(

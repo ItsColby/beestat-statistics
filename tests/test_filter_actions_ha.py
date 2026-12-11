@@ -40,8 +40,9 @@ from custom_components.beestat_statistics.entry_options import (
     FilterChangeConflictError,
     async_mark_filter_changed,
 )
-from custom_components.beestat_statistics.hourly_import import HourlyImportManager
-from custom_components.beestat_statistics.hourly_import_core import WriterPartition
+from custom_components.beestat_statistics.import_support import (
+    _hourly_resource_identities,
+)
 from custom_components.beestat_statistics.importer import BeestatStatisticsImporter
 from custom_components.beestat_statistics.statistics_builder import (
     detailed_runtime_statistic_ids,
@@ -317,14 +318,7 @@ async def test_queued_rebuild_is_visible_before_next_import_seed_read(
 
     importer = _importer(hass, coordinator, client, rows)
     fan_id = "beestat:zone_a_fan_runtime_hours"
-    partition = WriterPartition(
-        legacy_statistic_ids=frozenset({fan_id}),
-        has_hourly=True,
-        hourly_blocked_reason="history_operation_blocked",
-    )
-    assert not partition.legacy_statistic_ids.intersection(
-        detailed_runtime_statistic_ids(coordinator.data.config)
-    )
+    assert fan_id not in detailed_runtime_statistic_ids(coordinator.data.config)
     paused = asyncio.Event()
     release = threading.Event()
     followup_started = False
@@ -358,14 +352,15 @@ async def test_queued_rebuild_is_visible_before_next_import_seed_read(
     with (
         patch.object(coordinator, "async_refresh_runtime", new=refresh),
         patch.object(
-            HourlyImportManager,
-            "async_writer_partition",
-            new=AsyncMock(return_value=partition),
-        )
-        if fan_only_blocked_hourly
-        else nullcontext(),
-        patch.object(
-            HourlyImportManager, "history_status", return_value={"status": "blocked"}
+            BeestatStatisticsImporter,
+            "_async_sync_hourly",
+            new=AsyncMock(
+                side_effect=lambda *_args, **_kwargs: (
+                    "history_capture_failed",
+                    frozenset(_hourly_resource_identities(coordinator.data.config))
+                    - {fan_id},
+                )
+            ),
         )
         if fan_only_blocked_hourly
         else nullcontext(),
@@ -410,7 +405,7 @@ async def test_queued_rebuild_is_visible_before_next_import_seed_read(
                 )
                 assert result.cumulative_seed_count > 0
                 if fan_only_blocked_hourly:
-                    assert result.hourly_blocked_reason == "history_operation_blocked"
+                    assert result.hourly_blocked_reason == "history_capture_failed"
         finally:
             release.set()
         await async_wait_recording_done(hass)

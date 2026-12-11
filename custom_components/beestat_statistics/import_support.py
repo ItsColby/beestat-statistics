@@ -24,13 +24,11 @@ from .config_payload import thermostat_account_hashes
 from .config_rows import (
     as_bool,
     finite_float_or_none,
-    positive_resource_id,
     row_resource_id,
 )
 from .const import (
     API_BASE,
     CONF_API_BASE,
-    HOURLY_V2_SUFFIX,
     MAX_WINDOW_DAYS,
     THERMOSTAT_QUANTITIES,
 )
@@ -299,7 +297,7 @@ def _point_window(
 def _hourly_resource_identities(config: BeestatConfig) -> dict[str, dict[str, Any]]:
     candidates = [
         (
-            f"beestat:{thermostat.slug}_{quantity}{HOURLY_V2_SUFFIX}",
+            f"beestat:{thermostat.slug}_{quantity}",
             {
                 "thermostat_id": thermostat.thermostat_id,
                 "sensor_id": None,
@@ -312,7 +310,7 @@ def _hourly_resource_identities(config: BeestatConfig) -> dict[str, dict[str, An
     sensors = {sensor.sensor_id: sensor for sensor in config.sensors}
     candidates.extend(
         (
-            f"beestat:{spec.statistic_suffix}{HOURLY_V2_SUFFIX}",
+            f"beestat:{spec.statistic_suffix}",
             {
                 "thermostat_id": sensors[spec.sensor_id].thermostat_id,
                 "sensor_id": spec.sensor_id,
@@ -343,31 +341,6 @@ def _account_identity(
         "api_base": origin,
         "account_anchors": anchors,
     }
-
-
-def _writer_identity(
-    entry: BeestatStatisticsConfigEntry, data: BeestatRuntimeData
-) -> dict[str, Any]:
-    """Map eligible quantities separately from stable cached sensor topology."""
-
-    identity = _account_identity(entry, data)
-    identity["resources"] = _hourly_resource_identities(data.config)
-    parents: dict[int, int | None] = {}
-    for row in data.sensor_rows:
-        sensor_id = positive_resource_id(row.get("sensor_id", row.get("id")))
-        if sensor_id is None:
-            continue
-        parent = positive_resource_id(row.get("thermostat_id"))
-        if sensor_id in parents and parents[sensor_id] != parent:
-            raise ValueError("Sensor parent identity is ambiguous")
-        parents[sensor_id] = parent
-    for sensor in data.config.sensors:
-        # Keep provider topology independent of configured overrides. The
-        # manager checks both against adopted resources; unadmitted legacy
-        # quantities retain their existing configuration semantics.
-        parents.setdefault(sensor.sensor_id, sensor.thermostat_id)
-    identity["sensor_parents"] = parents
-    return identity
 
 
 def _row_start_datetime(row: Mapping[str, Any]) -> datetime | None:

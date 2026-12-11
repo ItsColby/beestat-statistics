@@ -1,16 +1,15 @@
-"""Pure v3 representations of already qualified five-minute observations.
+"""Native hourly representation of qualified five-minute observations.
 
-The existing hourly builder remains the single sample parser and arithmetic
-owner. This projection changes only native storage representation: component
-hours become mean percent, and degree days become mean Fahrenheit departure.
-Neither representation needs a cumulative predecessor or synthetic extrema.
+The hourly builder remains the single sample parser and arithmetic owner. This
+projection changes only the stored representation: runtime hours become mean
+percent, and degree days become mean Fahrenheit departure. Neither needs a
+cumulative predecessor or synthetic extrema, so every hour is one independent row.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from copy import deepcopy
 from dataclasses import dataclass, replace
 from math import isfinite
 from typing import Any
@@ -20,136 +19,70 @@ from .const import (
     STATISTIC_MEAN_TYPE_ARITHMETIC,
     STATISTIC_SOURCE,
 )
-from .hourly_history_contract import METHOD_VERSION, quantity_id, unmapped_sensor
-from .hourly_import_core import HourlyImportError
+from .hourly_history_contract import (
+    METHOD_VERSION,
+    HourlyHistoryError,
+    quantity_id,
+    unmapped_sensor,
+)
 from .hourly_statistics import HourlyBucket, HourlySeries
 
-_V3_SUFFIX = "_hourly_v3"
 _STATISTIC_ID = re.compile(r"beestat:[a-z0-9_]+")
+_DEGREE_DAYS = {"heating_degree_days", "cooling_degree_days"}
 
 
 @dataclass(frozen=True, slots=True)
 class HistorySeries:
-    """An explicit physical descriptor, native mean rows and their coverage."""
+    """A physical descriptor, its expected native metadata and hourly buckets."""
 
     descriptor: dict[str, Any]
     metadata: dict[str, Any]
     hours: tuple[HourlyBucket, ...]
-    rejected_timestamps: int = 0
     blocked_reason: str | None = None
 
     @property
     def statistic_id(self) -> str:
-        """Return the stable v3 Recorder identity."""
+        """Return the native Recorder identity."""
         return str(self.metadata["statistic_id"])
 
 
 def build_history_series(
-    series: tuple[HourlySeries, ...],
-    identity: dict[str, Any],
-    *,
-    saved: dict[str, dict[str, Any]] | None = None,
+    series: tuple[HourlySeries, ...], resources: Mapping[str, Mapping[str, Any]]
 ) -> tuple[HistorySeries, ...]:
-    """Project v2 builder output without reinterpreting raw source samples.
+    """Project builder output without reinterpreting raw source samples.
 
-    ``identity.resources`` maps each input v2 ID to its physical resource and
-    quantity. ``saved`` maps physical quantity IDs to committed descriptors;
-    those bindings keep their original native IDs when display slugs change.
-    Proven new legacy aliases are appended without losing the original alias.
-    Account/entry admission and persistence belong to the calling manager.
-
-    This is a description, not admission: unsaved writers remain unselected.
+    ``resources`` maps each legacy daily statistic ID to its physical resource and
+    quantity. A sensor without a parent thermostat stays daily-only and is omitted.
     """
-    resources = identity.get("resources")
-    if not isinstance(resources, Mapping):
-        raise TypeError("history_quantity_identity_missing")
-    bindings = _saved_bindings(saved or {})
-    owners = {item["statistic_id"]: key for key, item in bindings.items()}
-    aliases = {
-        alias: key
-        for key, item in bindings.items()
-        for alias in item["legacy_statistic_ids"]
-    }
-    used: set[str] = set()
-    parents: dict[int, int] = {
-        item["sensor_id"]: item["thermostat_id"]
-        for item in bindings.values()
-        if item["sensor_id"] is not None
-    }
     result: list[HistorySeries] = []
+    quantities: set[str] = set()
+    natives: set[str] = set()
     for item in series:
         resource = resources.get(item.statistic_id)
-        if not isinstance(resource, Mapping):
-            raise TypeError("history_quantity_identity_missing")
-        if _daily_only(item, resource, parents, aliases):
+        if resource is None:
+            raise HourlyHistoryError("history_quantity_identity_missing")
+        if unmapped_sensor(resource):
             continue
-        physical_id = quantity_id(resource)
-        if physical_id in used:
-            raise HourlyImportError("history_quantity_identity_ambiguous")
-        used.add(physical_id)
-        _check_parent(resource, parents)
         descriptor, metadata, factor = _descriptor(item, resource)
-        if old := bindings.get(physical_id):
-            descriptor = _bind_saved(descriptor, old)
-            metadata["statistic_id"] = descriptor["statistic_id"]
-        native_id = descriptor["statistic_id"]
-        if native_id in owners and owners[native_id] != physical_id:
-            raise HourlyImportError("history_statistic_identity_collision")
-        owners[native_id] = physical_id
-        for alias in descriptor["legacy_statistic_ids"]:
-            if alias in aliases and aliases[alias] != physical_id:
-                raise HourlyImportError("history_legacy_identity_collision")
-            aliases[alias] = physical_id
-        blocked = item.blocked_reason
-        if blocked:
-            descriptor["blocked_reason"] = blocked
-            descriptor["admission"] = "blocked"
+        if (
+            descriptor["quantity_id"] in quantities
+            or descriptor["statistic_id"] in natives
+        ):
+            raise HourlyHistoryError("history_quantity_identity_ambiguous")
+        quantities.add(descriptor["quantity_id"])
+        natives.add(descriptor["statistic_id"])
         hours = tuple(_hour(hour, factor) for hour in item.hours)
-        result.append(
-            HistorySeries(
-                descriptor,
-                metadata,
-                hours,
-                item.rejected_timestamps,
-                blocked,
-            )
-        )
+        result.append(HistorySeries(descriptor, metadata, hours, item.blocked_reason))
     return tuple(result)
-
-
-def _daily_only(
-    item: HourlySeries,
-    resource: Mapping[str, Any],
-    parents: dict[int, int],
-    aliases: Mapping[str, str],
-) -> bool:
-    if not unmapped_sensor(resource):
-        return False
-    # Saved ownership cannot be erased by unbinding or reusing its alias.
-    _check_parent(resource, parents)
-    if item.statistic_id.removesuffix(HOURLY_V2_SUFFIX) in aliases:
-        raise HourlyImportError("history_legacy_identity_collision")
-    return True
-
-
-def _check_parent(resource: Mapping[str, Any], parents: dict[int, int]) -> None:
-    sensor = resource.get("sensor_id")
-    if sensor is not None:
-        thermostat = resource["thermostat_id"]
-        if sensor in parents and parents[sensor] != thermostat:
-            raise HourlyImportError("history_sensor_parent_changed")
-        parents[sensor] = thermostat
 
 
 def _descriptor(
     item: HourlySeries, resource: Mapping[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any], float | None]:
-    base = item.statistic_id
+    legacy = item.statistic_id
     quantity = resource["quantity"]
-    if _STATISTIC_ID.fullmatch(base) is None or not base.endswith(HOURLY_V2_SUFFIX):
-        raise HourlyImportError("history_source_statistic_identity_invalid")
-    if not base.endswith(f"_{quantity}{HOURLY_V2_SUFFIX}"):
-        raise HourlyImportError("history_source_quantity_mismatch")
+    if _STATISTIC_ID.fullmatch(legacy) is None or not legacy.endswith(f"_{quantity}"):
+        raise HourlyHistoryError("history_source_quantity_mismatch")
     metadata = {
         **item.metadata,
         "source": STATISTIC_SOURCE,
@@ -165,15 +98,15 @@ def _descriptor(
         metadata["name"] = (
             str(item.metadata["name"]).removesuffix(" Hourly") + " Hourly Rate"
         )
-    elif quantity in {"heating_degree_days", "cooling_degree_days"}:
+    elif quantity in _DEGREE_DAYS:
         kind, logical_unit, factor = "degree_days", "°F·day", 24.0
         metadata.update(unit_of_measurement="°F", unit_class="temperature_delta")
         metadata["name"] = (
             str(item.metadata["name"]).removesuffix(" Hourly") + " Hourly Departure"
         )
     if bool(item.metadata.get("has_sum")) != (factor is not None):
-        raise HourlyImportError("history_source_representation_mismatch")
-    native = _native_statistic_id(base, kind)
+        raise HourlyHistoryError("history_source_representation_mismatch")
+    native = _native_statistic_id(legacy, kind)
     metadata["statistic_id"] = native
     descriptor = {
         "quantity_id": quantity_id(resource),
@@ -184,106 +117,25 @@ def _descriptor(
         "logical_unit": logical_unit,
         "method_version": METHOD_VERSION,
         "statistic_id": native,
-        "legacy_statistic_ids": [base.removesuffix(HOURLY_V2_SUFFIX)],
+        "legacy_statistic_ids": [legacy],
         "representation": {
             "kind": "arithmetic_mean",
             "native_field": "mean",
             "unit_of_measurement": metadata["unit_of_measurement"],
             "unit_class": metadata.get("unit_class"),
             "logical_multiplier": 1 / factor if factor is not None else 1.0,
-            "v2_statistic_id": base,
+            "v2_statistic_id": legacy + HOURLY_V2_SUFFIX,
         },
-        "admission": "eligible",
-        "writer_status": "unselected",
     }
     return descriptor, metadata, factor
 
 
-def _native_statistic_id(base: str, kind: str) -> str:
-    native = base.removesuffix(HOURLY_V2_SUFFIX)
+def _native_statistic_id(legacy: str, kind: str) -> str:
     if kind == "runtime":
-        native = native.removesuffix("_runtime_hours") + "_runtime_rate"
+        legacy = legacy.removesuffix("_runtime_hours") + "_runtime_rate"
     elif kind == "degree_days":
-        native = native.removesuffix("_degree_days") + "_temperature_departure"
-    return native + _V3_SUFFIX
-
-
-def _saved_bindings(saved: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Reject ambiguous persisted owners before considering current inputs."""
-    result: dict[str, dict[str, Any]] = {}
-    native_owners: set[str] = set()
-    alias_owners: set[str] = set()
-    parents: dict[int, int] = {}
-    for key, descriptor in saved.items():
-        if (
-            not isinstance(descriptor, dict)
-            or quantity_id(descriptor) != key
-            or descriptor.get("quantity_id") != key
-        ):
-            raise HourlyImportError("history_saved_identity_invalid")
-        _check_parent(descriptor, parents)
-        native = descriptor.get("statistic_id")
-        if (
-            not isinstance(native, str)
-            or _STATISTIC_ID.fullmatch(native) is None
-            or not native.endswith(_V3_SUFFIX)
-        ):
-            raise HourlyImportError("history_saved_statistic_identity_invalid")
-        if native in native_owners:
-            raise HourlyImportError("history_statistic_identity_collision")
-        native_owners.add(native)
-        aliases = descriptor.get("legacy_statistic_ids")
-        if (
-            not isinstance(aliases, list)
-            or not aliases
-            or any(
-                not isinstance(alias, str)
-                or _STATISTIC_ID.fullmatch(alias) is None
-                or alias.endswith((HOURLY_V2_SUFFIX, _V3_SUFFIX))
-                for alias in aliases
-            )
-        ):
-            raise HourlyImportError("history_saved_legacy_identity_invalid")
-        if alias_owners.intersection(aliases):
-            raise HourlyImportError("history_legacy_identity_collision")
-        alias_owners.update(aliases)
-        result[key] = deepcopy(descriptor)
-    return result
-
-
-def _bind_saved(current: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any]:
-    # The saved key already fixed quantity_id, quantity and sensor_id, and
-    # _check_parent fixed the sensor's parent, so only these can differ.
-    for field in ("kind", "logical_unit", "method_version"):
-        if saved.get(field) != current[field]:
-            raise HourlyImportError("history_saved_quantity_contract_changed")
-    old_representation = saved.get("representation")
-    if not isinstance(old_representation, dict) or any(
-        old_representation.get(key) != value
-        for key, value in current["representation"].items()
-        if key != "v2_statistic_id"
-    ):
-        raise HourlyImportError("history_saved_representation_changed")
-    old_v2 = old_representation.get("v2_statistic_id")
-    if (
-        not isinstance(old_v2, str)
-        or _STATISTIC_ID.fullmatch(old_v2) is None
-        or not old_v2.endswith(f"_{current['quantity']}{HOURLY_V2_SUFFIX}")
-        or old_v2.removesuffix(HOURLY_V2_SUFFIX) not in saved["legacy_statistic_ids"]
-        or saved["statistic_id"] != _native_statistic_id(old_v2, current["kind"])
-    ):
-        raise HourlyImportError("history_saved_representation_changed")
-    return {
-        **current,
-        "statistic_id": saved["statistic_id"],
-        "legacy_statistic_ids": list(
-            dict.fromkeys(
-                [*saved["legacy_statistic_ids"], *current["legacy_statistic_ids"]]
-            )
-        ),
-        "representation": deepcopy(old_representation),
-        "writer_status": saved.get("writer_status", "unselected"),
-    }
+        legacy = legacy.removesuffix("_degree_days") + "_temperature_departure"
+    return legacy + "_hourly_v3"
 
 
 def _hour(hour: HourlyBucket, factor: float | None) -> HourlyBucket:

@@ -12,8 +12,7 @@ open its options.
   and future imports. Newly discovered active sources are included unless
   explicitly excluded. Excluding a source requires confirmation; its existing
   Recorder statistics remain. Inactive sources can be included deliberately.
-  After hourly adoption, additional hourly quantities still need an explicit
-  statistics selection; source discovery alone does not adopt them.
+  Hourly history follows the same selection.
 - **Confirm automatic mappings** previews available HomeKit matches and saves
   them as explicit entity-registry references. Review again if the preview
   changes before save.
@@ -69,9 +68,9 @@ first account identity directly. Confirming a replacement clears source
 selections and per-source overrides, including mappings, filter policy, and
 saved filter changes. Recorder history remains. Sources missing
 from the new account stop updating; a new source with the same stable slug may
-continue an existing legacy statistics series. Adopted hourly statistics require
-their saved account/resource identity and block continuation after incompatible
-account changes.
+continue an existing legacy statistics series. Hourly history keeps its saved
+per-quantity timezone and adoption time; a replaced account starts new native
+series.
 
 Configuration is managed in the UI; YAML configuration is not supported, so
 remove any `beestat_statistics` entry from `configuration.yaml`. Use
@@ -110,12 +109,9 @@ daily statistics continuity. Entity identity uses numeric source IDs. Excluding
 or removing a source leaves its history intact.
 
 Daily imports are the default. Recorder stores each daily aggregate as one
-hourly row. Adopt [hourly history](#qualified-independent-hour-history) for
-qualified individual hours and update existing charts to use the adopted IDs.
-Enabled quantities without an hourly reservation continue daily imports.
-
-Show [qualified coverage](hourly-history-v3.md#consumer-display-semantics) beside
-hourly charts and partial amounts.
+hourly row. Turn on **Hourly history** in the timing options for
+[individual-hour statistics](#hourly-history) and point charts at the hourly IDs.
+Quantities whose hours are not yet ready keep their daily imports.
 
 ### Context and health entities
 
@@ -130,7 +126,7 @@ hourly charts and partial amounts.
 | Runtime summary latest date / lag / stale | Age of daily summary coverage. |
 | Cloud data end / lag / stale | Age of the source's data horizon, independent of a successful request. |
 | Status / sync timestamps | Acquisition and import health. |
-| Import partial / skipped windows | Whether source windows were omitted or selected hourly coverage is incomplete; skipped-window counts describe acquisition gaps. Import partial's `last_import_hourly_coverage_incomplete` and `last_import_hourly_blocked_reason` attributes identify an hourly cause when no window was skipped. Writer details report the continuing daily import counts and the same hourly cause in `hourly_blocked_reason`. |
+| Import partial / skipped windows | Whether source windows were omitted or selected hourly coverage is incomplete; skipped-window counts describe acquisition gaps. Import partial's `last_import_hourly_coverage_incomplete` and `last_import_hourly_blocked_reason` attributes identify an hourly cause when no window was skipped. The status sensor's `hourly_history_status` (`idle`, `syncing`, `error`) and `hourly_history_revision` (end of the last pass) describe the hourly sync. |
 
 Profiles do not establish live hold state. Reported sensor use is separate from
 configured membership and Follow Me weighting; missing metadata is unknown.
@@ -264,7 +260,7 @@ response_variable: beestat_configuration
 
 The response includes timing, saved overrides, effective mappings and filter
 quality, comfort profiles, allowed cached hardware/Ecobee settings, and
-`hourly_statistics` mode, revision, selected identities and pending/error state.
+`hourly_statistics` identities, daily policy and quantities.
 It does not include the API key, but contains private local names and IDs; do not attach
 this response to public issues.
 
@@ -286,8 +282,7 @@ data:
 On the Beestat service device, **Refresh runtime** updates current data and
 **Import statistics** also writes Recorder statistics. `skip_sync: true` skips
 Beestat sync requests only. Imports and rebuilds still read the network and use
-the entry's per-quantity writer selection. See
-[hourly reconciliation and holds](hourly-history-v3.md#routine-corrections-after-adoption).
+the entry's hourly history option. See the [sync rule](hourly-history.md#sync-rule).
 
 To rewrite statistics after an older source correction:
 
@@ -301,24 +296,20 @@ data:
 
 Omit `thermostat_id` to rebuild all configured sources. Daily mode reads the full
 available summary baseline, including history before the write start, to seed
-cumulative totals. Hourly history uses actual point observations and verified
-per-hour proofs within its 366-elapsed-day bound.
+cumulative totals. Hourly history uses actual point observations within its
+366-elapsed-day bound.
 Measurement writes obey the selected local dates; cumulative writes continue from
 the start through the latest available source interval so later totals remain
 consistent. `end_date` is therefore not a hard write boundary for cumulative
-series. The start cannot follow the end. A rebuild does not admit quantities or
-replace missing hourly observations.
+series. The start cannot follow the end. A rebuild does not write hourly rows.
 
-### Qualified independent-hour history
+### Hourly history
 
-Use `get_configuration` to [discover identities](hourly-history-v3.md#discover-identities)
-and `get_hourly_coverage` to [query history](hourly-history-v3.md#read-logical-history).
-
-Follow the [hourly history guide](hourly-history-v3.md) for compatibility and
-recovery, [`stage_hourly_source`](hourly-history-v3.md#stage-an-immutable-source-chunk)
-and [`stage_hourly_correction`](hourly-history-v3.md#stage-a-reviewed-quantity-correction)
-for evidence, and [the admission procedure](hourly-history-v3.md#plan-and-apply-one-exact-operation)
-for `plan_hourly_history` and `apply_hourly_history`.
+With **Hourly history** on, each import also writes a statistics row for every
+hour whose twelve five-minute slots are all present. Use `get_configuration`
+for identities and `get_hourly_coverage` (contract 4) to read logical history; see
+[hourly history](hourly-history.md). `import_hourly_points` fills hours that
+have no row from an uploaded point file.
 
 ### Read source points without importing
 
@@ -419,11 +410,10 @@ data:
   no rows is distinct from an unsupported skipped window. Increase lookback only
   when the desired point history is available; use rebuild for older summary
   corrections.
-- **Hourly holds or incomplete charts:** inspect `hourly_statistics` and
-  `get_hourly_coverage`. Missing observations, pending reconciliation, changed
-  source identity and incompatible metadata need different recovery. Preserve the
-  saved intent when reconciliation is pending. See
-  [what native charts show during a hold and how to recover](hourly-history-v3.md#routine-corrections-after-adoption).
+- **Missing hourly rows:** inspect `hourly_history_status` and
+  `get_hourly_coverage`. An hour with a missing slot or a short horizon stays
+  empty until Beestat supplies it; `import_hourly_points` can fill older gaps.
+  See the [sync rule](hourly-history.md#sync-rule).
 - **Unexpected filter estimate:** inspect the effective date source, boundary
   status, recent complete-day count, and runtime quality before changing policy.
   Use corrections for erroneous records, not another replacement action.
@@ -441,5 +431,5 @@ To uninstall, remove the integration entry, remove its Marketplace download if
 present, and restart Home Assistant after removing the integration files.
 Native integration entities are removed and future imports stop; imported
 external statistics may remain. Shared HomeKit/Ecobee devices are preserved.
-The hourly journal and its object store stay after removal. Delete them only
-when you no longer need the [recovery set](hourly-history-v3.md#recovery-set).
+A pre-upgrade hourly journal and object store stay after removal; see
+[upgrading](hourly-history.md#upgrading).

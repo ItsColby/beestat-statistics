@@ -21,9 +21,7 @@ from pytest_homeassistant.components.recorder.common import (
 )
 
 from custom_components.beestat_statistics import hourly_recorder
-from custom_components.beestat_statistics.hourly_history_contract import (
-    MAX_BATCH_HOURS,
-)
+from custom_components.beestat_statistics.hourly_history_contract import MAX_HOURS
 from custom_components.beestat_statistics.hourly_recorder import (
     HourlyRecorder,
     HourlyRecorderError,
@@ -38,7 +36,8 @@ pytestmark = pytest.mark.usefixtures("started_recorder")
 
 HOUR = timedelta(hours=1)
 START = datetime(2026, 9, 10, 16, tzinfo=UTC)  # New York noon.
-RUNTIME_ID = "beestat:contract_fan_runtime_hours_hourly_v2"
+MONTH_HOURS = 744
+RUNTIME_ID = "beestat:contract_fan_runtime_hours_hourly_v3"
 RATE_ID = "beestat:contract_heat_runtime_rate_hourly_v3"
 
 
@@ -86,45 +85,6 @@ async def _metadata_readback(hass, statistic_id):
     )
 
 
-async def test_start_only_measurement_upsert_clears_values_and_daily_omits_them(hass):
-    statistic_id = "beestat:contract_temperature_hourly_v2"
-    metadata = hourly_metadata(statistic_id, measurement=True)
-    async_add_external_statistics(
-        hass,
-        metadata,
-        [
-            {
-                "start": START + index * HOUR,
-                "mean": value,
-                "min": value - 1,
-                "max": value + 1,
-            }
-            for index, value in enumerate((70.0, 100.0, 74.0))
-        ],
-    )
-    original = (await _read(hass, {statistic_id}, types={"mean", "min", "max"}))[
-        statistic_id
-    ]
-    metadata_before = await _metadata_readback(hass, statistic_id)
-    for _replay in range(2):
-        async_add_external_statistics(hass, metadata, [{"start": START + HOUR}])
-        hourly = (await _read(hass, {statistic_id}, types={"mean", "min", "max"}))[
-            statistic_id
-        ]
-        assert len(hourly) == 3
-        assert hourly[0] == original[0]
-        assert hourly[2] == original[2]
-        assert [hourly[1][field] for field in ("mean", "min", "max")] == [None] * 3
-        assert await _metadata_readback(hass, statistic_id) == metadata_before
-    daily = (
-        await _read(hass, {statistic_id}, period="day", types={"mean", "min", "max"})
-    )[statistic_id]
-    assert len(daily) == 1
-    assert (daily[0]["mean"], daily[0]["min"], daily[0]["max"]) == (72, 69, 75)
-    # Native reduction has no coverage field distinguishing this partial day.
-    assert set(daily[0]) == {"start", "end", "mean", "min", "max"}
-
-
 async def test_same_id_reset_cannot_repair_both_ranges(hass):
     resumed = START + 3 * HOUR
     metadata = hourly_metadata(RUNTIME_ID)
@@ -146,83 +106,6 @@ async def test_same_id_reset_cannot_repair_both_ranges(hass):
     assert narrow[0]["change"] == 0.25
 
 
-async def test_native_readback_distinguishes_partial_intent_and_third_state(hass):
-    """Prove native readback distinguishability, not future Store recovery logic."""
-
-    metadata = hourly_metadata(RUNTIME_ID)
-    async_add_external_statistics(hass, metadata, _counter_rows(START, (0.25, 0.75)))
-    prior = (await _read(hass, {RUNTIME_ID}, types={"state", "sum"}))[RUNTIME_ID]
-    intended = [
-        {**row, "state": total, "sum": total}
-        for row, total in zip(prior, (0.5, 1.0), strict=True)
-    ]
-    # Separate native submissions need not have the same completion state.
-    async_add_external_statistics(hass, metadata, _counter_rows(START, (0.5,)))
-    partial_result = (await _read(hass, {RUNTIME_ID}, types={"state", "sum"}))[
-        RUNTIME_ID
-    ]
-    assert partial_result[0] == intended[0]
-    assert partial_result[1] == prior[1]
-    assert partial_result != prior
-    assert partial_result != intended
-
-    async_add_external_statistics(hass, metadata, _counter_rows(START + HOUR, (0.875,)))
-    conflicted = (await _read(hass, {RUNTIME_ID}, types={"state", "sum"}))[RUNTIME_ID]
-    assert len(conflicted) == 2
-    assert conflicted[0] == intended[0]
-    assert conflicted[1] not in (prior[1], intended[1])
-    assert conflicted[1]["sum"] == 0.875
-
-
-async def test_cancelled_wait_requires_native_reconciliation_before_stable_replay(hass):
-    recorder = get_instance(hass)
-    paused = asyncio.Event()
-    submitted = asyncio.Event()
-    release = threading.Event()
-    writer = None
-    metadata = hourly_metadata(RUNTIME_ID)
-
-    class GateRecorderTask(RecorderTask):
-        def run(self, instance):
-            instance.hass.loop.call_soon_threadsafe(paused.set)
-            wait_for_event(release, 10)
-
-    async def submit_and_wait():
-        async_add_external_statistics(
-            hass, metadata, _counter_rows(START, (0.25, 0.75))
-        )
-        submitted.set()
-        await recorder.async_block_till_done()
-
-    recorder.queue_task(GateRecorderTask())
-    try:
-        await wait_within(paused.wait(), timeout=5)
-        writer = asyncio.create_task(submit_and_wait())
-        await wait_within(submitted.wait(), timeout=5)
-        assert not writer.done()
-        assert await _read(hass, {RUNTIME_ID}, drain=False) == {}
-        writer.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await writer
-        assert await _read(hass, {RUNTIME_ID}, drain=False) == {}
-    finally:
-        release.set()
-        if writer is not None:
-            writer.cancel()
-            await asyncio.gather(writer, return_exceptions=True)
-
-    # Cancellation of the waiter did not cancel the queued database import.
-    reconciled = (await _read(hass, {RUNTIME_ID}))[RUNTIME_ID]
-    assert [row["sum"] for row in reconciled] == [0.25, 0.75]
-    metadata_before = await _metadata_readback(hass, RUNTIME_ID)
-    for _replay in range(2):
-        async_add_external_statistics(
-            hass, metadata, _counter_rows(START, (0.25, 0.75))
-        )
-        assert (await _read(hass, {RUNTIME_ID}))[RUNTIME_ID] == reconciled
-        assert await _metadata_readback(hass, RUNTIME_ID) == metadata_before
-
-
 async def test_bounded_month_snapshot_includes_all_slots_without_predecessor_or_tail(
     hass,
 ):
@@ -233,7 +116,7 @@ async def test_bounded_month_snapshot_includes_all_slots_without_predecessor_or_
     assert missing.metadata is None and not missing.rows
     rows = tuple(
         HourlyStatisticRow(start + index * HOUR, mean=125 + index / 10)
-        for index in range(-1, MAX_BATCH_HOURS + 2)
+        for index in range(-1, MONTH_HOURS + 2)
     )
     adapter.submit(_rate_metadata(), rows)
     original = hourly_recorder.statistics_during_period
@@ -242,7 +125,7 @@ async def test_bounded_month_snapshot_includes_all_slots_without_predecessor_or_
     ) as read:
         snapshot = await adapter.async_snapshot_range(RATE_ID, start, end)
     assert snapshot.rows == rows[1:-2]
-    assert len(snapshot.rows) == MAX_BATCH_HOURS
+    assert len(snapshot.rows) == MONTH_HOURS
     assert read.call_args.args[1:5] == (start, end, {RATE_ID}, "hour")
     assert read.call_args.args[5:7] == (
         {"unitless": "%"},
@@ -318,7 +201,7 @@ async def test_temperature_departure_uses_delta_conversion_and_native_mean_only_
         (START, START - HOUR, "invalid_snapshot_range"),
         (
             START,
-            START + (MAX_BATCH_HOURS + 1) * HOUR,
+            START + (MAX_HOURS + 1) * HOUR,
             "invalid_snapshot_range",
         ),
         (START + timedelta(minutes=1), START + HOUR, "invalid_statistic_timestamp"),
@@ -477,16 +360,14 @@ async def test_snapshot_bound_rejects_overflow_without_truncation(hass):
                 "max": None,
                 "last_reset": None,
             }
-            for index in range(MAX_BATCH_HOURS + 1)
+            for index in range(MONTH_HOURS + 1)
         ]
     }
     with (
         patch.object(hourly_recorder, "statistics_during_period", return_value=native),
         pytest.raises(HourlyRecorderError, match="recorder_snapshot_too_large"),
     ):
-        await adapter.async_snapshot_range(
-            RATE_ID, START, START + MAX_BATCH_HOURS * HOUR
-        )
+        await adapter.async_snapshot_range(RATE_ID, START, START + MONTH_HOURS * HOUR)
 
 
 async def test_metadata_change_during_projection_blocks_complete_snapshot(hass):

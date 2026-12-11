@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import unittest
 from copy import deepcopy
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from custom_components.beestat_statistics import config_model
 from custom_components.beestat_statistics import hourly_history_values as values
 from custom_components.beestat_statistics import hourly_statistics as hourly
+from custom_components.beestat_statistics.hourly_history_contract import (
+    DESCRIPTOR_KEYS,
+    REPRESENTATION_KEYS,
+)
 from custom_components.beestat_statistics.hourly_rows import finite_number
-from tests import history_contract as contract
 
 
 class HourlyHistoryValuesTest(unittest.TestCase):
@@ -95,7 +97,7 @@ class HourlyHistoryValuesTest(unittest.TestCase):
         )
         resources = {}
         for item in result:
-            base = item.statistic_id.removesuffix("_hourly_v2")
+            base = item.statistic_id
             thermostat = next(
                 (
                     item
@@ -121,11 +123,11 @@ class HourlyHistoryValuesTest(unittest.TestCase):
                     "sensor_id": sensor.sensor_id,
                     "quantity": base.removeprefix(f"beestat:{sensor.slug}_"),
                 }
-        return result, {"resources": resources}
+        return result, resources
 
     def convert(self, **kwargs):
-        series, identity = self.build(**kwargs)
-        return values.build_history_series(series, identity)
+        series, resources = self.build(**kwargs)
+        return values.build_history_series(series, resources)
 
     def item(self, result, quantity, *, sensor=False):
         return next(
@@ -182,16 +184,16 @@ class HourlyHistoryValuesTest(unittest.TestCase):
             (65, "heating_degree_days", 0),
         ):
             with self.subTest(temperature=temperature):
-                source, identity = self.build(
+                source, resources = self.build(
                     rows={1: self.thermostat_rows(outdoor_temperature=temperature)}
                 )
                 converted = self.item(
-                    values.build_history_series(source, identity), quantity
+                    values.build_history_series(source, resources), quantity
                 )
                 before = next(
                     item
                     for item in source
-                    if item.statistic_id.endswith(f"_{quantity}_hourly_v2")
+                    if item.statistic_id.endswith(f"_{quantity}")
                 )
                 self.assertEqual(converted.hours[0].values, {"mean": departure})
                 self.assertEqual(converted.metadata["unit_class"], "temperature_delta")
@@ -246,38 +248,21 @@ class HourlyHistoryValuesTest(unittest.TestCase):
                 for i in range(10, 17)
             ),
         )
-        source, identity = self.build(
+        source, resources = self.build(
             config=config,
             rows={i: self.thermostat_rows(thermostat_id=i) for i in (1, 2)},
             sensors={i: self.sensor_rows(sensor_id=i) for i in range(10, 17)},
         )
         preimage = deepcopy(source)
-        result = values.build_history_series(source, identity)
+        result = values.build_history_series(source, resources)
         voc = self.item(result, "voc_concentration", sensor=True)
-        self.assertEqual(
-            {item.descriptor["admission"] for item in result if item is not voc},
-            {"eligible"},
-        )
         self.assertEqual(voc.hours[0].values, {"mean": 75, "min": 75, "max": 75})
         self.assertIsNone(voc.blocked_reason)
-        self.assertEqual(voc.descriptor["admission"], "eligible")
-        # Every quantity kind's real descriptor is
-        # the consumer-visible series descriptor of the history response.
-        contract.assert_key_sets(
-            self,
-            (
-                (
-                    "descriptor",
-                    [item.descriptor for item in result],
-                    contract.DESCRIPTOR,
-                ),
-                (
-                    "representation",
-                    [item.descriptor["representation"] for item in result],
-                    contract.REPRESENTATION,
-                ),
-            ),
-        )
+        for item in result:
+            self.assertEqual(set(item.descriptor), DESCRIPTOR_KEYS)
+            self.assertEqual(
+                set(item.descriptor["representation"]), REPRESENTATION_KEYS
+            )
         self.assertTrue(
             all(
                 not item.metadata["has_sum"] and item.metadata["mean_type"] == 1
@@ -292,116 +277,24 @@ class HourlyHistoryValuesTest(unittest.TestCase):
             )
         )
 
-    def test_saved_physical_owner_keeps_original_ids_and_aliases_after_rename(self):
-        source, identity = self.build()
-        previous = values.build_history_series(source, identity)
-        saved = {item.descriptor["quantity_id"]: item.descriptor for item in previous}
-        before = deepcopy(saved)
-        renamed = tuple(
-            replace(
-                item,
-                metadata={
-                    **item.metadata,
-                    "statistic_id": item.statistic_id.replace(
-                        "beestat:zone_", "beestat:renamed_"
-                    ),
-                },
-            )
-            for item in source
-        )
-        renamed_identity = {
-            "resources": {
-                key.replace("beestat:zone_", "beestat:renamed_"): resource
-                for key, resource in identity["resources"].items()
-            }
-        }
-        current = values.build_history_series(renamed, renamed_identity, saved=saved)
-        for old, new in zip(previous, current, strict=True):
-            self.assertEqual(new.statistic_id, old.statistic_id)
-            self.assertEqual(
-                new.descriptor["representation"], old.descriptor["representation"]
-            )
-            self.assertTrue(
-                set(old.descriptor["legacy_statistic_ids"])
-                <= set(new.descriptor["legacy_statistic_ids"])
-            )
-        self.assertIn(
-            "beestat:renamed_fan_runtime_hours",
-            self.item(current, "fan_runtime_hours").descriptor["legacy_statistic_ids"],
-        )
-        self.assertEqual(saved, before)
-
-    def test_inventory_only_descriptors_do_not_claim_admission_or_create_rows(self):
-        source, identity = self.build()
-        inventory = tuple(replace(item, hours=()) for item in source)
-        result = values.build_history_series(inventory, identity)
-        self.assertEqual(len(result), len(source))
-        self.assertTrue(all(not item.hours for item in result))
-        self.assertTrue(
-            all(item.descriptor["writer_status"] == "unselected" for item in result)
-        )
-        self.assertEqual(
-            self.item(result, "fan_runtime_hours").descriptor["admission"], "eligible"
-        )
-        self.assertEqual(
-            self.item(result, "voc_concentration", sensor=True).descriptor["admission"],
-            "eligible",
-        )
-
     def test_unmapped_daily_exception_does_not_accept_malformed_sensor_identity(self):
-        source, identity = self.build()
+        source, resources = self.build()
         for malformed in (
             {"sensor_id": True, "thermostat_id": None, "quantity": "temperature"},
             {"sensor_id": 10, "quantity": "temperature"},
         ):
-            changed = deepcopy(identity)
-            changed["resources"]["beestat:room_temperature_hourly_v2"] = malformed
+            changed = deepcopy(resources)
+            changed["beestat:room_temperature"] = malformed
             with (
                 self.subTest(resource=malformed),
                 self.assertRaisesRegex(ValueError, "quantity_identity_invalid"),
             ):
                 values.build_history_series(source, changed)
 
-    def test_physical_parent_unit_and_alias_collisions_fail_closed(self):
-        source, identity = self.build()
-        saved = {
-            item.descriptor["quantity_id"]: item.descriptor
-            for item in values.build_history_series(source, identity)
-        }
+    def test_duplicate_physical_identity_fails_closed(self):
+        source, resources = self.build()
         with self.assertRaisesRegex(ValueError, "identity_ambiguous"):
-            values.build_history_series((source[0], source[0]), identity)
-        for parent in (2, None):
-            changed = deepcopy(identity)
-            changed["resources"]["beestat:room_temperature_hourly_v2"][
-                "thermostat_id"
-            ] = parent
-            with (
-                self.subTest(parent=parent),
-                self.assertRaisesRegex(ValueError, "sensor_parent_changed"),
-            ):
-                values.build_history_series(source, changed, saved=saved)
-        rebound = deepcopy(identity)
-        rebound["resources"]["beestat:zone_fan_runtime_hours_hourly_v2"] = {
-            "thermostat_id": None,
-            "sensor_id": 99,
-            "quantity": "temperature",
-        }
-        with self.assertRaisesRegex(ValueError, "legacy_identity_collision"):
-            values.build_history_series(source, rebound, saved=saved)
-        changed_saved = deepcopy(saved)
-        changed_saved["thermostat:1:fan_runtime_hours"]["logical_unit"] = "min"
-        with self.assertRaisesRegex(ValueError, "quantity_contract_changed"):
-            values.build_history_series(source, identity, saved=changed_saved)
-        changed_identity = deepcopy(identity)
-        for resource in changed_identity["resources"].values():
-            resource["thermostat_id"] = 2
-        only_thermostats = tuple(
-            item
-            for item in source
-            if identity["resources"][item.statistic_id]["sensor_id"] is None
-        )
-        with self.assertRaisesRegex(ValueError, "statistic_identity_collision"):
-            values.build_history_series(only_thermostats, changed_identity, saved=saved)
+            values.build_history_series((source[0], source[0]), resources)
 
     def test_finite_number_accepts_only_finite_real_numbers(self):
         self.assertEqual(finite_number(3), 3.0)

@@ -1,16 +1,7 @@
 {
   "services": {
-    "stage_hourly_correction": {
-      "service": "mdi:database-edit-outline"
-    },
-    "stage_hourly_source": {
+    "import_hourly_points": {
       "service": "mdi:database-import-outline"
-    },
-    "plan_hourly_history": {
-      "service": "mdi:clipboard-search-outline"
-    },
-    "apply_hourly_history": {
-      "service": "mdi:database-check-outline"
     },
     "get_hourly_coverage": {
       "service": "mdi:chart-box-outline"
