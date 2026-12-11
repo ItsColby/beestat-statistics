@@ -83,25 +83,22 @@ Identity normalization removes duplicate source rows before aggregation; the las
 
 ### Qualified hourly history
 
-The config-entry importer owns one
-[`HourlyImportManager`](../custom_components/beestat_statistics/hourly_import.py),
-[`HistoryWriter`](../custom_components/beestat_statistics/hourly_history_writer.py),
-[Recorder adapter](../custom_components/beestat_statistics/hourly_recorder.py), and
-[versioned journal](../custom_components/beestat_statistics/hourly_storage.py).
-Scheduled imports, manual imports, rebuilds and explicit admission share one
-importer lock. Daily summaries remain available to the filter engine.
+Recorder long-term statistics are the only store of record; the integration
+keeps no journal, plan or proof state. Inside the importer lock,
+[`HourlyHistory`](../custom_components/beestat_statistics/hourly_history_sync.py)
+reads five-minute points, builds hours with
+[`hourly_statistics.py`](../custom_components/beestat_statistics/hourly_statistics.py),
+waits for the [Recorder adapter](../custom_components/beestat_statistics/hourly_recorder.py),
+and writes full rows for ready hours that are absent or differ. It never writes a
+null or clearing row. The entry option `hourly_history` enables it; the saved time
+zone and adoption time per quantity live in entry options. Daily summaries remain
+available to the filter engine.
 
-The `hourly_import_contract` entry marker binds the journal version and adoption
-token. Atomic Store writes require uncached disk readback. Source identity, unit,
-marker, journal, or native conflicts block unverified effects. On unload,
-admission stops and the replacement manager drains surviving save tasks before
-loading. See
-[writer selection and replay](hourly-history-v3.md#plan-and-apply-one-exact-operation),
-the [recovery set](hourly-history-v3.md#recovery-set), and the
-[invalidation fence](hourly-history-v3.md#routine-corrections-after-adoption).
-
-Coverage projection and view-token hashing use detached worker inputs, followed by
-configuration, identity, timezone and root-revision checks before returning.
+[`hourly_history_query.py`](../custom_components/beestat_statistics/hourly_history_query.py)
+answers `get_hourly_coverage` from stored rows and, for days before adoption, from
+the legacy daily statistics. Migration from the retired journal reads its saved
+selections once ([`migrations.py`](../custom_components/beestat_statistics/migrations.py)).
+See the [contract and sync rule](hourly-history.md#sync-rule).
 
 [`get_raw_points`](usage.md#read-source-points-without-importing) holds the
 importer lock and checks the cached resource identity before and after the read.

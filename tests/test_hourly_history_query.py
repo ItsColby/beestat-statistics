@@ -1,644 +1,414 @@
-"""Logical history proof, calendar and revision behavior."""
+"""Hour and day coverage read from stored native rows."""
 
 from __future__ import annotations
 
 import copy
 import unittest
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from custom_components.beestat_statistics import hourly_history_query as query_module
-from tests import history_contract as contract
+from custom_components.beestat_statistics.hourly_history_contract import (
+    AMOUNT_SUMMARY_KEYS,
+    BUCKET_KEYS,
+    DAY_BUCKET_KEYS,
+    DESCRIPTOR_KEYS,
+    MEASUREMENT_SUMMARY_KEYS,
+    METHOD_VERSION,
+    RESPONSE_KEYS,
+    SERIES_KEYS,
+    HourlyHistoryError,
+)
+from custom_components.beestat_statistics.hourly_rows import (
+    HourlyStatisticRow,
+    RecorderSnapshot,
+)
 
-history_response = query_module.history_response
-METHOD = "five_minute_complete_hour_v3"
-POLICY = "complete_points_else_legacy_day"
 HOUR = timedelta(hours=1)
-START = datetime(2026, 9, 10, 4, tzinfo=UTC)
-QUANTITY = "thermostat:1:heat_runtime"
+NEW_YORK = ZoneInfo("America/New_York")
+RUNTIME = "thermostat:1:heat_runtime_hours"
+TEMPERATURE = "sensor:10:temperature"
+RUNTIME_ID = "beestat:zone_heat_runtime_rate_hourly_v3"
+TEMPERATURE_ID = "beestat:room_temperature_hourly_v3"
+LEGACY_RUNTIME_ID = "beestat:zone_heat_runtime_hours"
+RUNTIME_METADATA = {
+    "statistic_id": RUNTIME_ID,
+    "source": "beestat",
+    "unit_of_measurement": "%",
+    "unit_class": "unitless",
+    "mean_type": 1,
+    "has_sum": False,
+}
+TEMPERATURE_METADATA = {
+    "statistic_id": TEMPERATURE_ID,
+    "source": "beestat",
+    "unit_of_measurement": "°F",
+    "unit_class": "temperature",
+    "mean_type": 1,
+    "has_sum": False,
+}
+LEGACY_METADATA = {
+    "statistic_id": LEGACY_RUNTIME_ID,
+    "source": "beestat",
+    "unit_of_measurement": "h",
+    "unit_class": "duration",
+    "mean_type": 0,
+    "has_sum": True,
+}
 
 
-class HourlyHistoryQueryTest(unittest.TestCase):
-    """Use synthetic, explicit source proof rather than inferred wall-clock coverage."""
+def descriptor(quantity, native, kind, unit, representation_unit, unit_class, legacy):
+    return {
+        "quantity_id": quantity,
+        "thermostat_id": 1,
+        "sensor_id": None if kind != "measurement" else 10,
+        "quantity": quantity.rsplit(":", 1)[1],
+        "kind": kind,
+        "logical_unit": unit,
+        "method_version": METHOD_VERSION,
+        "statistic_id": native,
+        "legacy_statistic_ids": [legacy],
+        "representation": {
+            "kind": "arithmetic_mean",
+            "native_field": "mean",
+            "unit_of_measurement": representation_unit,
+            "unit_class": unit_class,
+            "logical_multiplier": 0.01 if kind == "runtime" else 1.0,
+            "v2_statistic_id": legacy + "_hourly_v2",
+        },
+    }
 
+
+DESCRIPTORS = {
+    RUNTIME: descriptor(
+        RUNTIME, RUNTIME_ID, "runtime", "h", "%", "unitless", LEGACY_RUNTIME_ID
+    ),
+    TEMPERATURE: descriptor(
+        TEMPERATURE,
+        TEMPERATURE_ID,
+        "measurement",
+        "°F",
+        "°F",
+        "temperature",
+        "beestat:room_temperature",
+    ),
+}
+
+
+class FakeRecorder:
+    """Serve detached snapshots the way the native adapter does."""
+
+    def __init__(self):
+        self.rows: dict[str, list[HourlyStatisticRow]] = {}
+        self.metadata: dict[str, dict] = {}
+
+    def put(self, statistic_id, metadata, rows):
+        self.metadata[statistic_id] = metadata
+        self.rows[statistic_id] = sorted(rows, key=lambda row: row.start)
+
+    async def async_snapshot_range(self, statistic_id, start, end):
+        rows = self.rows.get(statistic_id, [])
+        return RecorderSnapshot(
+            tuple(row for row in rows if start <= row.start < end),
+            self.metadata.get(statistic_id),
+            rows[-1].start if rows else None,
+        )
+
+
+def request(start, end, *quantities, period="hour"):
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "quantity_ids": list(quantities or (RUNTIME,)),
+        "period": period,
+    }
+
+
+class HourlyHistoryQueryTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.start = datetime(2026, 9, 10, 4, tzinfo=UTC)
+        self.recorder = FakeRecorder()
         self.context = {
             "identity": {
                 "entry_id": "fixture",
                 "api_base": "https://api.beestat.io/",
                 "account_anchors": ["account-1"],
             },
-            "config_revision": "config-1",
             "timezone": "America/New_York",
-            "evaluated_at": (START + 48 * HOUR).isoformat(),
+            "evaluated_at": self.start + timedelta(days=3),
+            "adoption": {},
         }
-        self.material = {
-            "descriptors": [],
-            "hours": {},
-            "native_rows": {},
-            "native_metadata": {},
-            "expected_metadata": {},
-            "legacy_days": {},
-            "pending_affected": {},
-            "root_revision": 1,
-            "source_revision": "source-1",
-            "coverage_revision": 1,
-        }
-        self.add_quantity()
 
-    def add_quantity(self, quantity=QUANTITY, kind="runtime"):
-        statistic = f"beestat:fixture_{len(self.material['descriptors'])}_hourly_v3"
-        descriptor = {
-            "quantity_id": quantity,
-            "thermostat_id": 1,
-            "sensor_id": None,
-            "quantity": quantity.rsplit(":", 1)[1],
-            "kind": kind,
-            "logical_unit": {
-                "runtime": "h",
-                "degree_days": "°F·d",
-                "measurement": "°F",
-            }[kind],
-            "method_version": METHOD,
-            "statistic_id": statistic,
-            "legacy_statistic_ids": [f"{statistic}_legacy"],
-            "representation": {"kind": "arithmetic_mean"},
-            "admission": "eligible",
-            "writer_status": "adopted",
-        }
-        metadata = {
-            "statistic_id": statistic,
-            "source": "beestat",
-            "unit_of_measurement": "%" if kind == "runtime" else "°F",
-            "unit_class": {
-                "runtime": "unitless",
-                "degree_days": "temperature_delta",
-                "measurement": "temperature",
-            }[kind],
-            "mean_type": 1,
-            "has_sum": False,
-        }
-        self.material["descriptors"].append(descriptor)
-        self.material["expected_metadata"][quantity] = metadata
-        self.material["native_metadata"][quantity] = dict(metadata)
-        for key in ("hours", "native_rows", "legacy_days", "pending_affected"):
-            self.material[key][quantity] = []
-        return quantity
-
-    def point(
-        self,
-        start=START,
-        mean=125.0,
-        *,
-        quantity=QUANTITY,
-        low=None,
-        high=None,
-        **changes,
-    ):
-        proof = {
-            "start": start.isoformat(),
-            "status": "ready",
-            "committed": True,
-            "valid_slots": 12,
-            "expected_slots": 12,
-            "mean": mean,
-            "min": low,
-            "max": high,
-            "source_ids": ["chunk-1"],
-            "confidence": ["ordered_provider"],
-            **changes,
-        }
-        self.material["hours"][quantity].append(proof)
-        self.material["native_rows"][quantity].append(
-            {
-                "start": start.isoformat(),
-                "mean": mean,
-                "min": low,
-                "max": high,
-                "state": None,
-                "sum": None,
-            }
+    async def ask(self, start, end, *quantities, period="hour", context=None):
+        return await query_module.async_history_response(
+            self.recorder,
+            request(start, end, *quantities, period=period),
+            DESCRIPTORS,
+            context or self.context,
         )
-        return proof
 
-    def legacy(self, *, quantity=QUANTITY, start=START, end=None, **changes):
-        end = end or start + 24 * HOUR
-        evidence = {
-            "start": start.isoformat(),
-            "end": end.isoformat(),
-            "timezone": self.context["timezone"],
-            "calendar_verified": True,
-            "complete": True,
-            "closed": True,
-            "adoption_day": False,
-            "native_verified": True,
-            "source_ids": ["legacy-1"],
-            "confidence": ["legacy_summary_precision"],
-            "method": "legacy_daily_cumulative",
-            "predecessor_valid": True,
-            "previous_start": (start - 24 * HOUR).isoformat(),
-            "previous_sum": 10,
-            "sum": 12.5,
-            **changes,
-        }
-        self.material["legacy_days"][quantity].append(evidence)
-        return evidence
+    def put_runtime(self, start, means, metadata=RUNTIME_METADATA):
+        self.recorder.put(
+            RUNTIME_ID,
+            metadata,
+            [
+                HourlyStatisticRow(start + index * HOUR, mean=mean)
+                for index, mean in enumerate(means)
+            ],
+        )
 
-    def request(self, start=START, end=None, **changes):
-        return {
-            "contract_version": 3,
-            "quantity_ids": [QUANTITY],
-            "start": start.isoformat(),
-            "end": (end or start + HOUR).isoformat(),
-            "period": "hour",
-            "daily_policy": POLICY,
-            **changes,
-        }
-
-    def result(self, request=None):
-        return history_response(request or self.request(), self.material, self.context)
-
-    def bucket(self, request=None):
-        return self.result(request)["series"][0]["buckets"][0]
-
-    def test_first_complete_hour_is_amount_without_predecessor_or_heat_clamp(self):
-        self.point(mean=175)
-        result = self.result()
-        series = result["series"][0]
-        self.assertEqual(series["buckets"][0]["value"], 1.75)
+    async def test_ready_hour_is_a_logical_amount_and_absent_hours_are_not_zero(self):
+        self.put_runtime(self.start, [50.0, 150.0, 0.0])
+        end = self.start + 5 * HOUR
+        series = (await self.ask(self.start, end))["series"][0]
+        buckets = series["buckets"]
+        self.assertEqual([item["reason"] for item in buckets[:3]], ["ready"] * 3)
+        self.assertEqual([item["value"] for item in buckets[:3]], [0.5, 1.5, 0.0])
         self.assertEqual(
-            series["buckets"][0]["eligible_intervals"],
-            [[START.isoformat(), (START + HOUR).isoformat()]],
+            [(item["reason"], item["value"]) for item in buckets[3:]],
+            [("provisional", None)] * 2,
         )
-        self.assertEqual(series["summary"]["complete_total"], 1.75)
-        self.assertIsNone(series["buckets"][0]["min"])
-        self.assertIsNone(series["buckets"][0]["max"])
-
-    def test_degree_day_amount_uses_fixed_twenty_four_hour_denominator(self):
-        identifier = self.add_quantity(
-            "thermostat:1:heating_degree_days", "degree_days"
-        )
-        self.point(mean=12, quantity=identifier)
-        bucket = self.bucket(self.request(quantity_ids=[identifier]))
-        self.assertEqual(bucket["value"], 0.5)
-
-    def test_measurement_has_genuine_extrema_and_hour_weighted_summary(self):
-        identifier = self.add_quantity("sensor:2:temperature", "measurement")
-        self.point(mean=70, low=68, high=72, quantity=identifier)
-        self.point(START + HOUR, mean=74, low=73, high=76, quantity=identifier)
-        series = self.result(
-            self.request(end=START + 2 * HOUR, quantity_ids=[identifier])
-        )["series"][0]
-        self.assertEqual(series["summary"]["observed_mean"], 72)
-        self.assertEqual(series["summary"]["observed_min"], 68)
-        self.assertEqual(series["summary"]["observed_max"], 76)
-        self.assertEqual(series["summary"]["summary_basis"], "verified_point_hours")
-
-    def test_voc_hour_and_day_queries_preserve_large_finite_means(self):
-        identifier = self.add_quantity("sensor:2:voc_concentration", "measurement")
-        descriptor = self.material["descriptors"][-1]
-        descriptor.update(sensor_id=2, logical_unit="ppb")
-        for key in ("expected_metadata", "native_metadata"):
-            self.material[key][identifier].update(
-                unit_of_measurement="ppb", unit_class="unitless"
-            )
-        for index in range(2):
-            self.point(
-                START + index * HOUR,
-                mean=1e308,
-                low=1e308,
-                high=1e308,
-                quantity=identifier,
-            )
-        for period in ("hour", "day"):
-            with self.subTest(period=period):
-                series = self.result(
-                    self.request(
-                        end=START + 2 * HOUR,
-                        quantity_ids=[identifier],
-                        period=period,
-                    )
-                )["series"][0]
-                self.assertEqual(series["summary"]["observed_mean"], 1e308)
-                for bucket in series["buckets"]:
-                    self.assertEqual(bucket["value"], 1e308)
-                    self.assertEqual(bucket["min"], 1e308)
-                    self.assertEqual(bucket["max"], 1e308)
-
-    def test_missing_proof_native_and_committed_states_stay_distinct(self):
-        self.assertEqual(self.bucket()["reason"], "unassessed")
-        self.point(committed=False)
-        self.assertEqual(self.bucket()["reason"], "unverified_native")
-        self.material["hours"][QUANTITY].clear()
-        self.assertEqual(self.bucket()["reason"], "unverified_native")
-        self.material["native_rows"][QUANTITY].clear()
-        self.material["hours"][QUANTITY].append(
-            {"start": START.isoformat(), "status": "missing_slots", "valid_slots": 0}
-        )
-        self.assertEqual(self.bucket()["reason"], "missing")
-        self.assertIsNone(self.bucket()["value"])
-
-    def test_metadata_or_row_change_invalidates_previously_committed_hour(self):
-        self.point()
-        self.material["native_metadata"][QUANTITY]["unit_class"] = "temperature"
-        self.assertEqual(self.bucket()["reason"], "unverified_native")
-        self.material["native_metadata"][QUANTITY] = dict(
-            self.material["expected_metadata"][QUANTITY]
-        )
-        self.material["native_rows"][QUANTITY][0]["mean"] = 150
-        self.assertEqual(self.bucket()["reason"], "unverified_native")
-        self.assertIsNone(self.bucket()["value"])
-
-    def test_blocked_descriptors_and_unrecognized_proof_codes_are_sanitized(self):
-        descriptor = self.material["descriptors"][0]
-        descriptor.update(
-            admission="blocked", blocked_reason="resource_identity_mismatch"
-        )
-        self.assertEqual(self.bucket()["reason"], "blocked")
-        self.assertEqual(self.bucket()["failure_reason"], "resource_identity_mismatch")
-        descriptor.update(admission="eligible")
-        self.point(status="unexpected provider payload")
-        self.assertEqual(self.bucket()["reason"], "blocked")
-        self.assertEqual(self.bucket()["failure_reason"], "source_evidence_invalid")
-        self.material["hours"][QUANTITY][0]["status"] = "source_conflict"
-        self.assertEqual(self.bucket()["reason"], "conflict")
-        self.assertEqual(self.bucket()["failure_reason"], "source_conflict")
-
-    def test_gap_is_not_zero_and_observed_zero_is_not_missing(self):
-        self.point(mean=0)
-        self.point(START + HOUR, mean=None, status="missing_slots", valid_slots=0)
-        series = self.result(self.request(end=START + 2 * HOUR))["series"][0]
-        self.assertEqual([item["value"] for item in series["buckets"]], [0, None])
-        self.assertEqual(series["summary"]["observed_amount"], 0)
+        self.assertEqual(series["summary"]["verified_hours"], 3)
+        self.assertEqual(series["summary"]["observed_amount"], 2.0)
         self.assertIsNone(series["summary"]["complete_total"])
-        self.assertEqual(series["summary"]["verified_hours"], 1)
-        self.assertEqual(series["summary"]["expected_hours"], 2)
 
-    def test_blocked_day_preserves_reason_and_qualification_with_pending_priority(
-        self,
-    ):
-        self.material["descriptors"][0].update(
-            admission="blocked",
-            blocked_reason="resource_identity_mismatch",
+    async def test_hour_before_the_newest_stored_row_without_a_row_is_missing(self):
+        self.recorder.put(
+            RUNTIME_ID,
+            RUNTIME_METADATA,
+            [HourlyStatisticRow(self.start + HOUR, mean=50.0)],
         )
-        request = self.request(end=START + 24 * HOUR, period="day")
-        bucket = self.bucket(request)
-        self.assertEqual(bucket["reason"], "blocked")
-        self.assertEqual(bucket["failure_reason"], "resource_identity_mismatch")
-        self.assertIsNone(bucket["value"])
-        self.material["pending_affected"][QUANTITY] = [
-            [START.isoformat(), (START + HOUR).isoformat()]
-        ]
-        bucket = self.bucket(request)
-        self.assertEqual(bucket["reason"], "pending")
-        self.assertEqual(bucket["failure_reason"], "resource_identity_mismatch")
-
-    def test_current_bucket_remains_provisional_and_elapsed_time_does_not_commit(self):
-        self.context["evaluated_at"] = (START + timedelta(minutes=30)).isoformat()
-        self.point()
-        self.assertEqual(self.bucket()["reason"], "provisional")
-        self.context["evaluated_at"] = (START + 2 * HOUR).isoformat()
-        self.material["hours"][QUANTITY][0]["committed"] = False
-        self.assertEqual(self.bucket()["reason"], "unverified_native")
-
-    def test_pending_suppresses_only_affected_hours_and_prevents_daily_legacy_fallback(
-        self,
-    ):
-        self.point()
-        self.point(START + HOUR)
-        self.material["pending_affected"][QUANTITY] = [
-            [START.isoformat(), (START + HOUR).isoformat()]
-        ]
-        response = self.result(self.request(end=START + 2 * HOUR))
-        self.assertEqual(
-            [item["value"] for item in response["series"][0]["buckets"]], [None, 1.25]
-        )
-        self.legacy()
-        bucket = self.bucket(self.request(end=START + 24 * HOUR, period="day"))
-        self.assertEqual(bucket["value"], 1.25)
-        self.assertEqual(bucket["source_basis"], "points")
-        self.assertEqual(bucket["coverage_reasons"]["pending"], 1)
-        self.assertEqual(bucket["eligible_intervals"], [])
-
-    def test_daily_complete_points_win_over_legacy_and_component_hours_exceed_day(self):
-        for index in range(24):
-            self.point(START + index * HOUR, mean=125)
-        self.legacy()
-        bucket = self.bucket(self.request(end=START + 24 * HOUR, period="day"))
-        self.assertEqual(bucket["value"], 30)
-        self.assertEqual(bucket["complete_total"], 30)
-        self.assertEqual(bucket["source_basis"], "points")
-        self.assertEqual(len(bucket["eligible_intervals"]), 24)
-
-    def test_immutable_source_hold_suppresses_old_proof_and_legacy_fallback(self):
-        self.point()
-        self.point(START + HOUR)
-        self.legacy()
-        self.material["source_holds"] = {
-            QUANTITY: [
-                {
-                    "start": START.isoformat(),
-                    "end": (START + HOUR).isoformat(),
-                    "reason": "source_conflict",
-                    "source_ids": ["challenging-source"],
-                }
-            ]
-        }
-        buckets = self.result(self.request(end=START + 2 * HOUR))["series"][0][
+        buckets = (await self.ask(self.start, self.start + 3 * HOUR))["series"][0][
             "buckets"
         ]
-        self.assertEqual(buckets[0]["reason"], "conflict")
-        self.assertEqual(buckets[0]["failure_reason"], "source_conflict")
-        self.assertIsNone(buckets[0]["value"])
-        self.assertIn("challenging-source", buckets[0]["source_ids"])
-        self.assertEqual(buckets[1]["value"], 1.25)
-        day = self.bucket(self.request(end=START + 24 * HOUR, period="day"))
-        self.assertEqual(day["value"], 1.25)
-        self.assertEqual(day["source_basis"], "points")
-        self.assertIsNone(day["complete_total"])
-
-    def test_daily_fallback_selects_legacy_once_and_retains_partial_point_coverage(
-        self,
-    ):
-        self.point()
-        self.legacy()
-        result = self.result(self.request(end=START + 24 * HOUR, period="day"))
-        bucket = result["series"][0]["buckets"][0]
-        self.assertEqual(bucket["value"], 2.5)
-        self.assertEqual(bucket["point_observed_amount"], 1.25)
-        self.assertEqual(bucket["observed_amount"], 2.5)
-        self.assertEqual(bucket["verified_hours"], 1)
-        self.assertEqual(bucket["source_basis"], "legacy_daily")
-        self.assertEqual(bucket["confidence"], ["legacy_summary_precision"])
-        self.assertEqual(len(bucket["eligible_intervals"]), 24)
-        self.assertEqual(result["series"][0]["summary"]["complete_total"], 2.5)
-
-    def test_unproven_legacy_day_does_not_fill_gaps(self):
-        modifications = (
-            {"predecessor_valid": False},
-            {"complete": False},
-            {"native_verified": False},
-            {"adoption_day": True},
-            {"adoption_day": None},
-            {"previous_start": (START - 48 * HOUR).isoformat()},
-            {"sum": 9},
-            {"calendar_verified": False},
-            {"timezone": "UTC"},
-        )
-        for changes in modifications:
-            with self.subTest(changes=changes):
-                self.material["legacy_days"][QUANTITY].clear()
-                self.legacy(**changes)
-                bucket = self.bucket(self.request(end=START + 24 * HOUR, period="day"))
-                self.assertIsNone(bucket["value"])
-                self.assertEqual(bucket["eligible_intervals"], [])
-                self.assertEqual(bucket["legacy_reason"], "legacy_day_not_eligible")
-
-    def test_missing_legacy_adoption_evidence_is_not_treated_as_false(self):
-        evidence = self.legacy()
-        del evidence["adoption_day"]
-        self.assertIsNone(
-            self.bucket(self.request(end=START + 24 * HOUR, period="day"))["value"]
-        )
-
-    def test_partial_requested_calendar_day_cannot_be_complete_or_use_legacy_total(
-        self,
-    ):
-        self.legacy()
-        for index in range(6, 24):
-            self.point(START + index * HOUR, mean=100)
-        bucket = self.bucket(
-            self.request(start=START + 6 * HOUR, end=START + 24 * HOUR, period="day")
-        )
-        self.assertEqual(bucket["value"], 18)
-        self.assertEqual(bucket["calendar_hours"], 24)
-        self.assertEqual(bucket["expected_hours"], 18)
-        self.assertIsNone(bucket["complete_total"])
-        self.assertEqual(bucket["eligible_intervals"], [])
-
-    def test_local_dst_days_use_actual_twenty_three_and_twenty_five_hours(self):
-        cases = (
-            (datetime(2026, 3, 8, 5, tzinfo=UTC), 23),
-            (datetime(2026, 11, 1, 4, tzinfo=UTC), 25),
-        )
-        for first, count in cases:
-            with self.subTest(count=count):
-                self.material["hours"][QUANTITY].clear()
-                self.material["native_rows"][QUANTITY].clear()
-                for index in range(count):
-                    self.point(first + index * HOUR, mean=100)
-                self.context["evaluated_at"] = (first + 48 * HOUR).isoformat()
-                bucket = self.bucket(
-                    self.request(start=first, end=first + count * HOUR, period="day")
-                )
-                self.assertEqual(bucket["value"], count)
-                self.assertEqual(bucket["expected_hours"], count)
-                self.assertEqual(bucket["closed_hours"], count)
-                self.assertEqual(len(bucket["eligible_intervals"]), count)
-
-    def test_calendar_boundary_that_splits_utc_hour_is_rejected(self):
-        self.context["timezone"] = "Asia/Kolkata"
-        with self.assertRaisesRegex(ValueError, "history_calendar_splits_utc_hour"):
-            self.result(self.request(end=START + 24 * HOUR, period="day"))
-
-    def test_legacy_measurement_fallback_is_sample_mean_with_distinct_method_basis(
-        self,
-    ):
-        for quantity, mean, extrema in (
-            ("sensor:2:temperature", 68, {"min": 66, "max": 70}),
-            ("thermostat:1:indoor_humidity", 45, {}),
-        ):
-            with self.subTest(quantity=quantity):
-                self.add_quantity(quantity, "measurement")
-                self.legacy(
-                    quantity=quantity, method="legacy_sample_mean", mean=mean, **extrema
-                )
-                request = self.request(
-                    end=START + 24 * HOUR, period="day", quantity_ids=[quantity]
-                )
-                series = self.result(request)["series"][0]
-                bucket = series["buckets"][0]
-                self.assertEqual(
-                    (bucket["value"], bucket["min"], bucket["max"]),
-                    (mean, extrema.get("min"), extrema.get("max")),
-                )
-                self.assertEqual(bucket["method_basis"], "legacy_sample_mean")
-                self.assertIsNone(series["summary"]["observed_mean"])
-                self.assertEqual(series["summary"]["legacy_days"], 1)
-
-    def test_paging_keeps_evaluation_fixed_and_applies_limit_across_series(self):
-        second = self.add_quantity("thermostat:1:fan_runtime")
-        for identifier in (QUANTITY, second):
-            self.point(quantity=identifier)
-            self.point(START + HOUR, quantity=identifier)
-        request = self.request(
-            end=START + 2 * HOUR, quantity_ids=[QUANTITY, second], page_size=3
-        )
-        first = self.result(request)
         self.assertEqual(
-            first["pagination"],
-            {"offset": 0, "next_offset": 3, "has_more": True, "total_buckets": 4},
+            [item["reason"] for item in buckets], ["missing", "ready", "provisional"]
         )
-        self.assertEqual([len(item["buckets"]) for item in first["series"]], [2, 1])
-        self.context["evaluated_at"] = (START + 50 * HOUR).isoformat()
-        next_page = self.result(
-            {
-                **request,
-                "offset": 3,
-                "page_size": 1,
-                "view_token": first["view_token"],
-                "evaluated_at": first["evaluated_at"],
-            }
-        )
-        self.assertEqual(next_page["view_token"], first["view_token"])
-        self.assertEqual(next_page["series"][0]["descriptor"]["quantity_id"], second)
-        self.assertEqual(len(next_page["series"][0]["buckets"]), 1)
-        self.assertFalse(next_page["pagination"]["has_more"])
-        self.assertEqual(
-            next_page["series"][0]["summary"], first["series"][1]["summary"]
-        )
-        self.assertEqual(next_page["series"][0]["summary"]["scope"], "query")
-        self.assertEqual(next_page["series"][0]["summary"]["start"], request["start"])
-        self.assertEqual(next_page["series"][0]["summary"]["end"], request["end"])
 
-    def test_mixed_revision_or_native_change_rejects_later_page(self):
-        self.point()
-        self.point(START + HOUR)
-        request = self.request(end=START + 2 * HOUR, page_size=1)
-        first = self.result(request)
-        following = {
-            **request,
-            "offset": 1,
-            "view_token": first["view_token"],
-            "evaluated_at": first["evaluated_at"],
-        }
-        for field in ("root_revision", "source_revision", "coverage_revision"):
-            old = self.material[field]
-            self.material[field] = "changed"
-            with self.assertRaisesRegex(ValueError, "history_view_changed"):
-                self.result(following)
-            self.material[field] = old
-        self.material["native_rows"][QUANTITY][0]["mean"] = 150
-        with self.assertRaisesRegex(ValueError, "history_view_changed"):
-            self.result(following)
-
-    def test_full_capacity_year_can_page_beyond_the_previous_offset_limit(self):
-        quantities = [QUANTITY] + [
-            self.add_quantity(f"thermostat:{index}:heat_runtime")
-            for index in range(2, 65)
+    async def test_hour_ending_after_evaluation_is_provisional_even_with_newer_rows(
+        self,
+    ):
+        self.context["evaluated_at"] = self.start + HOUR + timedelta(minutes=30)
+        self.put_runtime(self.start + 2 * HOUR, [50.0])
+        buckets = (await self.ask(self.start, self.start + 3 * HOUR))["series"][0][
+            "buckets"
         ]
-        request = self.request(
-            end=START + timedelta(days=366), quantity_ids=quantities, page_size=1
+        self.assertEqual(
+            [item["reason"] for item in buckets], ["missing", "provisional", "ready"]
         )
-        first = self.result(request)
-        total = 64 * 366 * 24
-        self.assertEqual(first["pagination"]["total_buckets"], total)
-        last = self.result(
-            {
-                **request,
-                "offset": total - 1,
-                "view_token": first["view_token"],
-                "evaluated_at": first["evaluated_at"],
+        self.assertEqual([item["closed_hours"] for item in buckets], [1, 0, 0])
+
+    async def test_changed_native_metadata_makes_stored_rows_unusable(self):
+        self.put_runtime(
+            self.start, [50.0], {**RUNTIME_METADATA, "unit_of_measurement": "s"}
+        )
+        bucket = (await self.ask(self.start, self.start + HOUR))["series"][0][
+            "buckets"
+        ][0]
+        self.assertNotEqual(bucket["reason"], "ready")
+        self.assertIsNone(bucket["value"])
+
+    async def test_measurement_keeps_extrema_and_rejects_inconsistent_rows(self):
+        self.recorder.put(
+            TEMPERATURE_ID,
+            TEMPERATURE_METADATA,
+            [
+                HourlyStatisticRow(self.start, mean=72.0, min=70.0, max=75.0),
+                HourlyStatisticRow(self.start + HOUR, mean=72.0, min=73.0, max=75.0),
+            ],
+        )
+        series = (await self.ask(self.start, self.start + 2 * HOUR, TEMPERATURE))[
+            "series"
+        ][0]
+        first, second = series["buckets"]
+        self.assertEqual(
+            (first["reason"], first["value"], first["min"], first["max"]),
+            ("ready", 72.0, 70.0, 75.0),
+        )
+        self.assertNotEqual(second["reason"], "ready")
+        self.assertEqual(series["summary"]["observed_mean"], 72.0)
+        self.assertEqual(series["summary"]["summary_basis"], "verified_point_hours")
+
+    async def test_large_finite_measurement_means_stay_finite(self):
+        big = 1.5e308
+        self.recorder.put(
+            TEMPERATURE_ID,
+            TEMPERATURE_METADATA,
+            [
+                HourlyStatisticRow(
+                    self.start + index * HOUR, mean=big, min=big, max=big
+                )
+                for index in range(2)
+            ],
+        )
+        summary = (await self.ask(self.start, self.start + 2 * HOUR, TEMPERATURE))[
+            "series"
+        ][0]["summary"]
+        self.assertEqual(summary["observed_mean"], big)
+
+    async def test_complete_day_is_ready_and_a_partial_day_is_not(self):
+        day = datetime(2026, 9, 10, 4, tzinfo=UTC)
+        self.put_runtime(day, [50.0] * 23)
+        window = (day, day + timedelta(days=1))
+        partial_day = (await self.ask(*window, period="day"))["series"][0]["buckets"][0]
+        self.assertEqual(partial_day["reason"], "partial")
+        self.assertEqual(partial_day["verified_hours"], 23)
+        self.assertEqual(partial_day["expected_hours"], 24)
+        self.put_runtime(day, [50.0] * 24)
+        complete = (await self.ask(*window, period="day"))["series"][0]
+        self.assertEqual(complete["buckets"][0]["reason"], "ready")
+        self.assertEqual(complete["buckets"][0]["value"], 12.0)
+        self.assertEqual(complete["summary"]["complete_total"], 12.0)
+
+    async def test_dst_days_have_twenty_three_and_twenty_five_hours(self):
+        for local_day, hours in (
+            (datetime(2026, 3, 8, tzinfo=NEW_YORK), 23),
+            (datetime(2026, 11, 1, tzinfo=NEW_YORK), 25),
+        ):
+            with self.subTest(day=local_day.date()):
+                first = local_day.replace(tzinfo=NEW_YORK).astimezone(UTC)
+                end = (
+                    (local_day + timedelta(days=1))
+                    .replace(tzinfo=NEW_YORK)
+                    .astimezone(UTC)
+                )
+                self.context["evaluated_at"] = end + timedelta(days=1)
+                self.put_runtime(first, [100.0] * hours)
+                bucket = (await self.ask(first, end, period="day"))["series"][0][
+                    "buckets"
+                ][0]
+                self.assertEqual((end - first) // HOUR, hours)
+                self.assertEqual(bucket["calendar_hours"], hours)
+                self.assertEqual(bucket["reason"], "ready")
+                self.assertEqual(bucket["value"], float(hours))
+
+    async def test_calendar_that_splits_a_utc_hour_is_rejected(self):
+        self.context["timezone"] = "Asia/Kathmandu"
+        with self.assertRaisesRegex(HourlyHistoryError, "calendar_splits_utc_hour"):
+            await self.ask(self.start, self.start + 2 * HOUR, period="day")
+
+    def put_legacy_days(self, first_day, totals):
+        self.recorder.put(
+            LEGACY_RUNTIME_ID,
+            LEGACY_METADATA,
+            [
+                HourlyStatisticRow(
+                    (first_day + timedelta(days=index))
+                    .replace(tzinfo=NEW_YORK)
+                    .astimezone(UTC),
+                    state=total,
+                    sum=total,
+                )
+                for index, total in enumerate(totals)
+            ],
+        )
+
+    async def test_closed_day_before_adoption_uses_the_legacy_daily_value(self):
+        self.put_legacy_days(datetime(2026, 9, 9, tzinfo=NEW_YORK), (10.0, 14.5))
+        self.context["adoption"] = {
+            RUNTIME: {
+                "timezone": "America/New_York",
+                "adopted_at": "2026-09-12T00:00:00+00:00",
             }
-        )
-        self.assertEqual(last["view_token"], first["view_token"])
-        self.assertFalse(last["pagination"]["has_more"])
-        self.assertEqual(last["series"][0]["descriptor"]["quantity_id"], quantities[-1])
-        self.assertEqual(last["series"][0]["buckets"][0]["end"], request["end"])
+        }
+        window = (self.start, self.start + timedelta(days=1))
+        series = (await self.ask(*window, period="day"))["series"][0]
+        bucket = series["buckets"][0]
+        self.assertEqual(bucket["reason"], "legacy_day")
+        self.assertEqual(bucket["source_basis"], "legacy_daily")
+        self.assertEqual(bucket["method_basis"], "legacy_daily_cumulative")
+        self.assertEqual(bucket["value"], 4.5)
+        self.assertEqual(series["summary"]["legacy_days"], 1)
 
-    def test_pages_require_token_and_fixed_evaluation_and_reject_future_evaluation(
-        self,
-    ):
-        for changes in ({"offset": 1}, {"view_token": "old"}):
+    async def test_legacy_fallback_needs_the_saved_calendar_and_adoption(self):
+        self.put_legacy_days(datetime(2026, 9, 9, tzinfo=NEW_YORK), (10.0, 14.5))
+        window = (self.start, self.start + timedelta(days=1))
+        for adoption in (
+            {},
+            {
+                RUNTIME: {
+                    "timezone": "America/Chicago",
+                    "adopted_at": "2026-09-12T00:00:00+00:00",
+                }
+            },
+            {RUNTIME: {"timezone": "America/New_York", "adopted_at": None}},
+            {
+                RUNTIME: {
+                    "timezone": "America/New_York",
+                    "adopted_at": "2026-09-10T04:00:00+00:00",
+                }
+            },
+        ):
+            with self.subTest(adoption=adoption):
+                self.context["adoption"] = adoption
+                bucket = (await self.ask(*window, period="day"))["series"][0][
+                    "buckets"
+                ][0]
+                self.assertNotEqual(bucket["reason"], "legacy_day")
+
+    async def test_complete_hourly_day_wins_over_a_legacy_value(self):
+        self.put_legacy_days(datetime(2026, 9, 9, tzinfo=NEW_YORK), (10.0, 14.5))
+        self.put_runtime(self.start, [50.0] * 24)
+        self.context["adoption"] = {
+            RUNTIME: {
+                "timezone": "America/New_York",
+                "adopted_at": "2026-09-12T00:00:00+00:00",
+            }
+        }
+        bucket = (
+            await self.ask(self.start, self.start + timedelta(days=1), period="day")
+        )["series"][0]["buckets"][0]
+        self.assertEqual((bucket["reason"], bucket["value"]), ("ready", 12.0))
+
+    async def test_response_key_sets_are_the_contract(self):
+        self.put_runtime(self.start, [50.0] * 24)
+        self.recorder.put(
+            TEMPERATURE_ID,
+            TEMPERATURE_METADATA,
+            [HourlyStatisticRow(self.start, mean=72.0, min=70.0, max=75.0)],
+        )
+        window = (self.start, self.start + timedelta(days=1))
+        hourly = await self.ask(*window, RUNTIME, TEMPERATURE)
+        daily = await self.ask(*window, RUNTIME, TEMPERATURE, period="day")
+        for response, bucket_keys in ((hourly, BUCKET_KEYS), (daily, DAY_BUCKET_KEYS)):
+            self.assertEqual(set(response), RESPONSE_KEYS)
+            self.assertEqual(response["contract_version"], 4)
+            for series in response["series"]:
+                self.assertEqual(set(series), SERIES_KEYS)
+                self.assertEqual(set(series["descriptor"]), DESCRIPTOR_KEYS)
+                self.assertTrue(series["buckets"])
+                for bucket in series["buckets"]:
+                    self.assertEqual(set(bucket), bucket_keys)
+            amount, measurement = response["series"]
+            self.assertEqual(set(amount["summary"]), AMOUNT_SUMMARY_KEYS)
+            self.assertEqual(set(measurement["summary"]), MEASUREMENT_SUMMARY_KEYS)
+
+    async def test_invalid_requests_fail_with_stable_codes(self):
+        for args, code in (
+            ((self.start, self.start + timedelta(days=367)), "window_invalid"),
+            ((self.start + timedelta(minutes=1), self.start + 2 * HOUR), "whole_hour"),
+            ((self.start, self.start), "window_invalid"),
+        ):
             with (
-                self.subTest(changes=changes),
-                self.assertRaisesRegex(
-                    ValueError, "history_page_requires_view_and_evaluation"
-                ),
+                self.subTest(code=code),
+                self.assertRaisesRegex(HourlyHistoryError, code),
             ):
-                self.result(self.request(**changes))
-        with self.assertRaisesRegex(ValueError, "history_evaluation_in_future"):
-            self.result(self.request(evaluated_at=(START + 49 * HOUR).isoformat()))
+                await self.ask(*args)
+        with self.assertRaisesRegex(HourlyHistoryError, "quantity_unknown"):
+            await self.ask(self.start, self.start + HOUR, "thermostat:9:fan")
 
-    def test_window_longer_than_a_year_is_rejected(self):
-        with self.assertRaises(ValueError):
-            self.result(self.request(end=START + timedelta(days=367)))
-
-    def test_response_does_not_mutate_detached_sources_or_request(self):
-        self.point()
-        request = self.request()
-        before = copy.deepcopy((request, self.material, self.context))
-        self.result(request)
-        self.assertEqual((request, self.material, self.context), before)
-
-    def test_measurement_and_legacy_day_key_sets_are_a_consumer_contract(self):
-        # Descriptors here are fixtures, so the writer test pins those; this
-        # covers the bucket and summary shapes a single writer source cannot.
-        rejected = self.add_quantity("thermostat:1:cool_runtime")
-        measurement = self.add_quantity("sensor:2:temperature", "measurement")
-        self.point()
-        self.point(mean=70, low=68, high=72, quantity=measurement)
-        quantities = [QUANTITY, rejected, measurement]
-        hour = self.result(self.request(quantity_ids=quantities))["series"]
-        day_request = self.request(
-            end=START + 24 * HOUR, period="day", quantity_ids=quantities
+    async def test_answering_does_not_mutate_its_inputs(self):
+        self.put_runtime(self.start, [50.0])
+        descriptors, context = copy.deepcopy(DESCRIPTORS), copy.deepcopy(self.context)
+        asked = request(self.start, self.start + HOUR)
+        before = copy.deepcopy(asked)
+        await query_module.async_history_response(
+            self.recorder, asked, descriptors, context
         )
-        point_day = self.result(day_request)["series"]
-        self.legacy()
-        self.legacy(quantity=rejected, timezone="America/Chicago")
-        self.legacy(
-            quantity=measurement, method="legacy_sample_mean", mean=68, min=66, max=70
-        )
-        legacy_day = self.result(day_request)["series"]
-        all_series = [*hour, *point_day, *legacy_day]
-        # The slices below assume the request order per response.
-        self.assertEqual(len(all_series), 9)
-        contract.assert_key_sets(self, (("series", all_series, contract.SERIES),))
         self.assertEqual(
-            [item["buckets"][0]["source_basis"] for item in legacy_day],
-            ["legacy_daily", "unavailable", "legacy_daily"],
-        )
-        contract.assert_key_sets(
-            self,
-            (
-                (
-                    "amount summary",
-                    [item["summary"] for item in all_series[0::3] + all_series[1::3]],
-                    contract.AMOUNT_SUMMARY,
-                ),
-                (
-                    "measurement summary",
-                    [item["summary"] for item in all_series[2::3]],
-                    contract.MEASUREMENT_SUMMARY,
-                ),
-                (
-                    "hour bucket",
-                    [bucket for item in hour for bucket in item["buckets"]],
-                    contract.BUCKET,
-                ),
-                (
-                    "day bucket",
-                    [
-                        bucket
-                        for item in [*point_day, legacy_day[0], legacy_day[2]]
-                        for bucket in item["buckets"]
-                    ],
-                    contract.DAY_BUCKET,
-                ),
-                (
-                    "rejected legacy day bucket",
-                    legacy_day[1]["buckets"],
-                    contract.DAY_BUCKET | {"legacy_reason"},
-                ),
-            ),
+            (descriptors, context, asked), (DESCRIPTORS, self.context, before)
         )
 
-    def test_public_identity_excludes_internal_resource_map_and_operation_is_preserved(
-        self,
-    ):
-        self.context["identity"]["resources"] = {"private": {"sensor_id": 123}}
-        self.material["operation"] = {"status": "blocked", "root_revision": 1}
-        response = self.result()
-        self.assertEqual(
-            set(response["identity"]), {"entry_id", "api_base", "account_anchors"}
-        )
-        self.assertEqual(response["operation"], self.material["operation"])
+
+if __name__ == "__main__":
+    unittest.main()

@@ -34,15 +34,13 @@ class HourlyStatisticRow:
 
 @dataclass(frozen=True, slots=True)
 class RecorderSnapshot:
-    """Native metadata and rows with bounded acquisition coverage.
+    """Native metadata and every stored row in the requested range.
 
-    A snapshot holds every row in the requested range, including an authoritative
-    empty result for a new ID; the native adapter raises rather than return a
-    partial one. All metadata-supported numeric fields are acquired, with
-    unsupported fields represented as None. A missing required projection cannot
-    be interpreted as a cleared row. Callers fence changes to the snapshot
-    before authorizing effects.
+    ``newest`` is the start of the statistic's latest stored row anywhere, or None
+    when it has none. The native adapter raises rather than return a partial
+    snapshot; unsupported fields are None.
     """
 
     rows: tuple[HourlyStatisticRow, ...] = ()
     metadata: Mapping[str, Any] | None = None
+    newest: datetime | None = None

@@ -42,6 +42,7 @@ from .const import (
     SERVICE_GET_CONFIGURATION,
     SERVICE_GET_HOURLY_COVERAGE,
     SERVICE_GET_RAW_POINTS,
+    SERVICE_IMPORT_HOURLY_POINTS,
     SERVICE_IMPORT_STATISTICS,
     SERVICE_REBUILD_STATISTICS,
     SERVICE_RECORD_FILTER_CHANGE,
@@ -58,21 +59,8 @@ from .filter_forecast import (
     filter_forecast_quality_attributes,
     forecast_for,
 )
-from .hourly_history_contract import (
-    MAX_QUANTITIES,
-    ROUTINE_QUANTITIES_EXCEEDED,
-    SERVICE_APPLY_HOURLY_HISTORY,
-    SERVICE_PLAN_HOURLY_HISTORY,
-    SERVICE_STAGE_HOURLY_CORRECTION,
-    SERVICE_STAGE_HOURLY_SOURCE,
-)
-from .hourly_history_service import (
-    APPLY_HISTORY_SCHEMA,
-    COVERAGE_HISTORY_SCHEMA,
-    PLAN_HISTORY_SCHEMA,
-    STAGE_CORRECTION_SCHEMA,
-    STAGE_HISTORY_SCHEMA,
-)
+from .hourly_history_contract import CONTRACT_VERSION, HourlyHistoryError
+from .hourly_history_service import COVERAGE_HISTORY_SCHEMA, IMPORT_POINTS_SCHEMA
 from .import_support import UnknownThermostatError
 from .raw_points import parse_raw_point_request
 from .runtime import (
@@ -190,31 +178,13 @@ def async_register_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.ONLY,
     )
 
-    for service, method, schema in (
-        (
-            SERVICE_STAGE_HOURLY_SOURCE,
-            "async_stage_hourly_source",
-            STAGE_HISTORY_SCHEMA,
-        ),
-        (
-            SERVICE_STAGE_HOURLY_CORRECTION,
-            "async_stage_hourly_correction",
-            STAGE_CORRECTION_SCHEMA,
-        ),
-        (SERVICE_PLAN_HOURLY_HISTORY, "async_plan_hourly_history", PLAN_HISTORY_SCHEMA),
-        (
-            SERVICE_APPLY_HOURLY_HISTORY,
-            "async_apply_hourly_history",
-            APPLY_HISTORY_SCHEMA,
-        ),
-    ):
-        hass.services.async_register(
-            DOMAIN,
-            service,
-            partial(_async_handle_history_service, hass, method),
-            schema=schema,
-            supports_response=SupportsResponse.ONLY,
-        )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_IMPORT_HOURLY_POINTS,
+        partial(_async_handle_import_points, hass),
+        schema=IMPORT_POINTS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
 
     async_register_admin_service(
         hass,
@@ -318,10 +288,7 @@ async def _async_handle_get_configuration(
             )
             for thermostat in data.config.thermostats
         },
-        hourly_statistics={
-            **runtime.importer.hourly.status(),
-            "history_v3": runtime.importer.history_configuration(),
-        },
+        hourly_statistics={"history_v3": runtime.importer.history_configuration()},
     )
 
 
@@ -329,6 +296,12 @@ async def _async_handle_hourly_service(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
     entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    if call.data["contract_version"] != CONTRACT_VERSION:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="hourly_contract_unsupported",
+            translation_placeholders={"contract": str(CONTRACT_VERSION)},
+        )
     importer = runtime.importer
     try:
         return await importer.async_get_hourly_history(dict(call.data))
@@ -336,6 +309,12 @@ async def _async_handle_hourly_service(
         entry.async_start_reauth_if_available(hass)
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="beestat_auth_failed"
+        ) from None
+    except HourlyHistoryError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="hourly_request_invalid",
+            translation_placeholders={"code": str(err)},
         ) from None
     except Exception as err:  # noqa: BLE001 - sanitize the service boundary
         _LOGGER.warning(
@@ -358,24 +337,24 @@ async def _admin_required(hass: HomeAssistant, call: ServiceCall, key: str) -> N
         raise ServiceValidationError(translation_domain=DOMAIN, translation_key=key)
 
 
-async def _async_handle_history_service(
-    hass: HomeAssistant, method: str, call: ServiceCall
+async def _async_handle_import_points(
+    hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
-    """Keep evidence admission and history effects behind an active admin."""
+    """Let only an active admin fill missing hours from an uploaded point file."""
     await _admin_required(hass, call, "hourly_history_admin_required")
     _entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
     try:
-        response: ServiceResponse = await getattr(runtime.importer, method)(
+        response: ServiceResponse = await runtime.importer.async_import_hourly_points(
             dict(call.data)
         )
         return response
+    except HourlyHistoryError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="hourly_request_invalid",
+            translation_placeholders={"code": str(err)},
+        ) from None
     except Exception as err:  # noqa: BLE001 - no private payload or raw errors in output
-        if str(err) == ROUTINE_QUANTITIES_EXCEEDED:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="hourly_routine_quantities_exceeded",
-                translation_placeholders={"limit": str(MAX_QUANTITIES)},
-            ) from None
         _LOGGER.warning(
             "History action did not complete (%s)", exception_fingerprint(err)
         )

@@ -64,8 +64,8 @@ get_hourly_coverage:
       required: true
       selector:
         number:
-          min: 3
-          max: 3
+          min: 4
+          max: 4
           mode: box
     quantity_ids:
       required: true
@@ -83,44 +83,7 @@ get_hourly_coverage:
         select:
           options:
             - complete_points_else_legacy_day
-    page_size:
-      selector:
-        number:
-          min: 1
-          max: 4096
-          mode: box
-    offset:
-      selector:
-        number:
-          min: 0
-          mode: box
-    view_token:
-      selector:
-        text: {}
-    evaluated_at:
-      selector:
-        text: {}
-stage_hourly_source:
-  fields:
-    config_entry_id:
-      required: true
-      selector:
-        config_entry:
-          integration: beestat_statistics
-    file_id:
-      required: true
-      selector:
-        file:
-          accept: application/json,application/x-ndjson,.json,.jsonl
-    sha256:
-      required: true
-      selector:
-        text: {}
-    manifest:
-      required: true
-      selector:
-        object: {}
-stage_hourly_correction:
+import_hourly_points:
   fields:
     config_entry_id:
       required: true
@@ -136,22 +99,6 @@ stage_hourly_correction:
       required: true
       selector:
         text: {}
-plan_hourly_history:
-  fields:
-    config_entry_id:
-      required: true
-      selector:
-        config_entry:
-          integration: beestat_statistics
-    source_ids:
-      required: true
-      selector:
-        text:
-          multiple: true
-    correction_ids:
-      selector:
-        text:
-          multiple: true
     quantity_ids:
       required: true
       selector:
@@ -160,74 +107,11 @@ plan_hourly_history:
     start:
       required: true
       selector:
-        text: {}
+        datetime: {}
     end:
       required: true
       selector:
-        text: {}
-    archive_policy:
-      required: true
-      selector:
-        select:
-          options:
-            - reject
-            - before_first_provider
-            - provider_gaps
-    daily_policy:
-      required: true
-      selector:
-        select:
-          options:
-            - complete_points_else_legacy_day
-    operation_id:
-      required: true
-      selector:
-        text: {}
-    expected_revision:
-      required: true
-      selector:
-        number:
-          min: 0
-          mode: box
-    consumer_contract:
-      required: true
-      selector:
-        object: {}
-    recovery_reference:
-      required: true
-      selector:
-        text: {}
-    evaluated_at:
-      selector:
-        text: {}
-    detail_offset:
-      default: 0
-      selector:
-        number:
-          min: 0
-          mode: box
-    detail_limit:
-      default: 100
-      selector:
-        number:
-          min: 1
-          max: 100
-          mode: box
-apply_hourly_history:
-  fields:
-    config_entry_id:
-      required: true
-      selector:
-        config_entry:
-          integration: beestat_statistics
-    plan_digest:
-      required: true
-      selector:
-        text: {}
-    plan:
-      required: true
-      selector:
-        object: {}
+        datetime: {}
 repair_filter_change_boundary:
   fields:
     config_entry_id:

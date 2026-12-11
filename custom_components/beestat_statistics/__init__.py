@@ -19,7 +19,12 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .api import BeestatAuthError, BeestatClient, exception_fingerprint
-from .const import CONF_API_BASE, DOMAIN
+from .const import (
+    CONF_API_BASE,
+    CONFIG_ENTRY_MINOR_VERSION,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+)
 from .coordinator import BeestatRuntimeDataCoordinator
 from .entity import (
     async_register_service_device,
@@ -35,6 +40,7 @@ from .issues import (
 from .migrations import (
     _async_migrate_homekit_device_assignments,
     _current_beestat_device_identifiers,
+    async_migrate_hourly_history,
 )
 from .runtime import (
     BeestatStatisticsConfigEntry,
@@ -224,8 +230,14 @@ def _validated_entry_api_base(
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reject entries outside the supported schema; Core skips this at the current one."""
+    """Move the previous minor version forward; reject any other schema."""
 
+    if (entry.version, entry.minor_version) == (
+        CONFIG_ENTRY_VERSION,
+        CONFIG_ENTRY_MINOR_VERSION - 1,
+    ):
+        await async_migrate_hourly_history(hass, entry, CONFIG_ENTRY_MINOR_VERSION)
+        return
     _LOGGER.error(
         "Cannot migrate Beestat Statistics config entry from version %s.%s; "
         "install the release that saved it, or an earlier one to migrate an older entry",

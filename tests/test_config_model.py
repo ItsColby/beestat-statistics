@@ -9,7 +9,8 @@ from unittest.mock import patch
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.beestat_statistics import config_model, hourly_import_core
+from custom_components.beestat_statistics import config_model
+from custom_components.beestat_statistics.hourly_history_contract import quantity_id
 
 
 @dataclass
@@ -1172,10 +1173,7 @@ class SensorQuantityContractTest(unittest.TestCase):
         for spec in specs:
             with self.subTest(field=spec.field):
                 resource = {"thermostat_id": 1, "sensor_id": 10, "quantity": spec.field}
-                self.assertEqual(
-                    hourly_import_core._validate_resource(resource),
-                    (1, 10, spec.field),
-                )
+                self.assertEqual(quantity_id(resource), f"sensor:10:{spec.field}")
 
 
 def _sensor(sensors, sensor_id: int):

@@ -67,8 +67,8 @@ async def _runtime(hass, freezer, monkeypatch, payloads):
         ),
         (coordinator, ("async_refresh_runtime", "async_record_import_result")),
         (
-            importer.hourly,
-            ("async_accept_history", "async_advance_history", "async_refresh_history"),
+            importer._hourly,
+            ("async_sync", "async_import_points"),
         ),
     ):
         for method in methods:

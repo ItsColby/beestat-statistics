@@ -1,7 +1,7 @@
-"""Native Recorder boundary for the importer-owned hourly write protocol.
+"""Native Recorder boundary for hourly statistics.
 
-The caller owns serialization, durable intent and checkpoint authority. A queued
-submission is not completion: only a later snapshot establishes effects.
+The caller serializes passes. A queued submission is not completion: only a later
+snapshot, which fences the Recorder queue first, shows what was stored.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Any, Literal, cast
 from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
+    get_last_statistics,
     get_metadata,
     statistics_during_period,
     valid_statistic_id,
@@ -23,7 +24,7 @@ from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.recorder import get_instance
 
-from .hourly_history_contract import MAX_BATCH_HOURS, METADATA_FIELDS
+from .hourly_history_contract import MAX_HOURS, METADATA_FIELDS
 from .hourly_rows import HourlyStatisticRow, RecorderSnapshot, finite_number
 
 _FIELDS = ("mean", "min", "max", "state", "sum")
@@ -52,17 +53,15 @@ class HourlyRecorder:
     async def async_snapshot_range(
         self, statistic_id: str, start: datetime, end: datetime
     ) -> RecorderSnapshot:
-        """Read exactly the requested UTC hours, with an exclusive end bound.
+        """Read the requested UTC hours (exclusive end) and the newest stored hour.
 
-        A v3 quantity/month batch has at most 744 slots. Its proof does not
-        require a cumulative predecessor or any later retained row. Empty
-        ranges of stored data still return metadata when the ID exists.
+        An ID with no stored data still returns its metadata when it exists.
         """
 
         _validate_id(statistic_id)
         start, end = _utc_hour(start), _utc_hour(end)
         hours = (end - start) // timedelta(hours=1)
-        if not 1 <= hours <= MAX_BATCH_HOURS:
+        if not 1 <= hours <= MAX_HOURS:
             raise HourlyRecorderError("invalid_snapshot_range")
         await self.async_barrier()
         return await get_instance(self._hass).async_add_executor_job(
@@ -72,7 +71,7 @@ class HourlyRecorder:
     def submit(
         self, metadata: dict[str, Any], rows: tuple[HourlyStatisticRow, ...]
     ) -> None:
-        """Queue one fully validated batch; an all-null row is a start-only upsert."""
+        """Queue one validated batch of rows; the caller supplies every column."""
 
         metadata = _validated_metadata(metadata.get("statistic_id"), metadata)
         fields = _supported_fields(metadata)
@@ -148,7 +147,16 @@ class HourlyRecorder:
         after = get_metadata(self._hass, statistic_ids={statistic_id})
         if _single_metadata(statistic_id, after) != metadata:
             raise HourlyRecorderError("metadata_changed_during_snapshot")
-        return RecorderSnapshot(detached, metadata)
+        newest = None
+        if metadata is not None:
+            last = get_last_statistics(
+                self._hass, 1, statistic_id, False, {"mean"}
+            ).get(statistic_id)
+            if last:
+                newest = _utc_hour(
+                    datetime.fromtimestamp(_number(last[0]["start"]), UTC)
+                )
+        return RecorderSnapshot(detached, metadata, newest)
 
 
 def _validate_no_reset(rows: list[Any]) -> None:

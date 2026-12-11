@@ -305,7 +305,7 @@
       "message": "The statistics import did not finish. Check the integration status and Home Assistant logs before trying again."
     },
     "hourly_statistics_failed": {
-      "message": "The hourly statistics action did not finish. Read the current hourly status and coverage, then review the selection and revision before retrying."
+      "message": "The hourly statistics action did not finish. Check the Home Assistant logs and retry."
     },
     "raw_points_admin_required": {
       "message": "An active Home Assistant administrator must call this action."
@@ -325,11 +325,14 @@
     "request_id_reused": {
       "message": "This request ID already belongs to a different replacement. Use a new ID for a new replacement."
     },
-    "hourly_routine_quantities_exceeded": {
-      "message": "The adopted hourly quantities exceed the routine refresh limit of {limit}, so this adoption was not applied. Disable quantities you no longer need to recover, then plan again."
-    },
     "hourly_history_admin_required": {
       "message": "An active Home Assistant administrator must call this hourly history action."
+    },
+    "hourly_contract_unsupported": {
+      "message": "Only hourly history contract {contract} is supported. Update the consumer to contract {contract}."
+    },
+    "hourly_request_invalid": {
+      "message": "The hourly history request was refused ({code}). Check the quantity IDs, whole-hour window and that hourly history is enabled."
     }
   },
   "issues": {
@@ -379,7 +382,7 @@
     },
     "get_hourly_coverage": {
       "name": "Get hourly Beestat coverage",
-      "description": "Read qualified logical history and bounded Recorder verification without contacting Beestat, importing statistics, reconciling pending work, or changing retained state.",
+      "description": "Read hourly history from Recorder statistics without contacting Beestat or changing anything.",
       "fields": {
         "config_entry_id": {
           "name": "Configuration entry",
@@ -395,7 +398,7 @@
         },
         "contract_version": {
           "name": "Contract version",
-          "description": "Set to 3 for qualified logical history."
+          "description": "Set to 4."
         },
         "quantity_ids": {
           "name": "Quantity IDs",
@@ -403,27 +406,11 @@
         },
         "period": {
           "name": "Bucket period",
-          "description": "Contract version 3 only. Hourly UTC buckets or local calendar days; defaults to hour."
+          "description": "Hourly UTC buckets or local calendar days; defaults to hour."
         },
         "daily_policy": {
           "name": "Daily history policy",
-          "description": "Contract version 3 only. Prefer complete point days, then qualified closed legacy days, then partial point subtotals. Never adds the sources."
-        },
-        "page_size": {
-          "name": "Page size",
-          "description": "Contract version 3 only. Maximum returned buckets across all quantities, from 1 to 4096; defaults to 4096."
-        },
-        "offset": {
-          "name": "Page offset",
-          "description": "Contract version 3 only. Zero-based bucket offset; defaults to 0. For later pages use the returned next_offset."
-        },
-        "view_token": {
-          "name": "View token",
-          "description": "Contract version 3 only. Repeat the returned 64-character SHA-256 view token on later pages to reject changed history."
-        },
-        "evaluated_at": {
-          "name": "Evaluation timestamp",
-          "description": "Contract version 3 only. Repeat the returned evaluation timestamp, including its UTC offset, on later pages."
+          "description": "Prefer days made of ready hours, then a qualified closed legacy day, then a partial subtotal. Never adds the sources."
         }
       }
     },
@@ -439,7 +426,7 @@
     },
     "import_statistics": {
       "name": "Import Beestat statistics",
-      "description": "Refresh Beestat runtime and metadata, update integration entities, and import history using hourly statistics for selected quantities and daily statistics for enabled quantities that have not been selected. Requires an active administrator.",
+      "description": "Refresh Beestat runtime and metadata, update integration entities, and import history: hourly statistics for quantities with hourly history enabled and daily statistics for the rest. Requires an active administrator.",
       "fields": {
         "point_lookback_days": {
           "name": "Point lookback days",
@@ -525,65 +512,25 @@
         }
       }
     },
-    "stage_hourly_source": {
-      "name": "Stage hourly Beestat source",
-      "description": "Retain one verified original JSON or JSONL source chunk and its sealed manifest. Requires an active administrator. Does not select quantities, change writer reservations, or write Recorder statistics.",
+    "import_hourly_points": {
+      "name": "Import hourly Beestat points",
+      "description": "Fill hours that have no Recorder row from an uploaded JSON list of raw five-minute points with explicit UTC offsets. Requires an active administrator. Never changes a stored row.",
       "fields": {
         "config_entry_id": {
           "name": "Configuration entry",
-          "description": "Loaded Beestat Statistics entry whose physical source identity matches the manifest."
+          "description": "Loaded Beestat Statistics entry to write."
         },
         "file_id": {
-          "name": "Source file",
-          "description": "Original UTF-8 JSON or JSONL chunk, at most 8 MiB and 10,000 rows. Uses the native upload handle; paths and URLs are not accepted."
+          "name": "Points file",
+          "description": "Uploaded JSON file holding a list of five-minute point rows."
         },
         "sha256": {
-          "name": "Original file digest",
-          "description": "Exact 64-character lowercase SHA-256 digest of the original uploaded bytes."
-        },
-        "manifest": {
-          "name": "Source manifest",
-          "description": "Contract 3 source manifest containing entry/account/resource identity, acquisition and chunk order, format, explicit-offset timestamps, source kind, and beestat_points_v1 unit contract."
-        }
-      }
-    },
-    "stage_hourly_correction": {
-      "name": "Stage hourly history correction",
-      "description": "Retain a reviewed correction bundle for a later history plan. Requires an active administrator; staging does not change active history.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Configuration entry",
-          "description": "Loaded Beestat Statistics entry bound to the correction."
-        },
-        "file_id": {
-          "name": "Correction bundle",
-          "description": "Uploaded JSON bundle, at most 8 MiB. Paths and URLs are not accepted."
-        },
-        "sha256": {
-          "name": "Bundle digest",
-          "description": "Exact 64-character lowercase SHA-256 digest of the uploaded bytes."
-        }
-      }
-    },
-    "plan_hourly_history": {
-      "name": "Plan hourly Beestat history",
-      "description": "Read sealed source evidence, current ownership, and bounded Recorder rows to prepare an exact adoption or repair plan. Requires an active administrator. Does not fetch source data, reconcile pending work, or change state.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Configuration entry",
-          "description": "Loaded Beestat Statistics entry to plan."
-        },
-        "source_ids": {
-          "name": "Sealed source IDs",
-          "description": "From 1 to 2048 distinct source manifest SHA-256 IDs returned by Stage hourly Beestat source."
-        },
-        "correction_ids": {
-          "name": "Correction IDs",
-          "description": "Optional distinct correction document SHA-256 IDs returned by Stage hourly history correction, up to 2048."
+          "name": "File SHA-256",
+          "description": "64-character SHA-256 of the file, checked before use."
         },
         "quantity_ids": {
           "name": "Quantity IDs",
-          "description": "From 1 to 64 distinct physical quantity IDs from Get Beestat configuration."
+          "description": "Quantity IDs of one thermostat or room sensor from Get Beestat configuration."
         },
         "start": {
           "name": "Start hour",
@@ -591,61 +538,7 @@
         },
         "end": {
           "name": "End hour",
-          "description": "Exclusive whole UTC hour with an explicit offset, at most 366 elapsed days after start."
-        },
-        "archive_policy": {
-          "name": "Archive admission policy",
-          "description": "Reject archives, qualify archive-only points before the first provider point, or qualify them wherever a provider point is absent. Conflicting observations remain blocked."
-        },
-        "daily_policy": {
-          "name": "Daily history policy",
-          "description": "Prefer complete point days, then qualified closed legacy days, then partial point subtotals. Never adds the sources."
-        },
-        "operation_id": {
-          "name": "Operation ID",
-          "description": "Unique ID for this exact operation, 1–256 characters. Reuse only for the same intended plan."
-        },
-        "expected_revision": {
-          "name": "Expected revision",
-          "description": "Current nonnegative integer history_v3 revision from Get Beestat configuration."
-        },
-        "consumer_contract": {
-          "name": "Consumer contract",
-          "description": "Contract version 3 and 1–16 consumers, each declaring consumer_id, version, history_contract 3, and daily_policy complete_points_else_legacy_day. This declaration does not validate the consumers."
-        },
-        "recovery_reference": {
-          "name": "Recovery reference",
-          "description": "Reference to the consistent recovery set, 1–256 characters. This declaration does not create or verify a backup."
-        },
-        "evaluated_at": {
-          "name": "Evaluation timestamp",
-          "description": "Omit for the first plan. Repeat the returned timestamp with its UTC offset when requesting more detail pages of that plan."
-        },
-        "detail_offset": {
-          "name": "Detail offset",
-          "description": "Zero-based batch detail offset. Does not change the semantic plan digest."
-        },
-        "detail_limit": {
-          "name": "Detail limit",
-          "description": "Maximum batch details to return, from 1 to 100."
-        }
-      }
-    },
-    "apply_hourly_history": {
-      "name": "Apply hourly Beestat history",
-      "description": "Accept the exact reviewed plan and reserve its selected quantities for v3. Requires an active administrator. The entry worker writes and verifies Recorder batches; inspect history status for completion or a blocked operation.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Configuration entry",
-          "description": "Loaded Beestat Statistics entry matching the nested plan."
-        },
-        "plan_digest": {
-          "name": "Plan digest",
-          "description": "Exact 64-character lowercase SHA-256 plan_digest returned by Plan hourly Beestat history."
-        },
-        "plan": {
-          "name": "Exact plan request",
-          "description": "Complete unchanged request object returned by Plan hourly Beestat history, including its config_entry_id, evaluated_at, consumer contract, recovery reference, and expected revision."
+          "description": "Exclusive whole UTC hour, at most 366 elapsed days after start."
         }
       }
     }
@@ -668,11 +561,13 @@
         "description": "Set how often statistics are imported and how much recent point history each import reads. More frequent imports cannot make Beestat publish data sooner.",
         "data": {
           "point_lookback_days": "Point-history lookback days",
-          "scan_interval_seconds": "Import interval seconds"
+          "scan_interval_seconds": "Import interval seconds",
+          "hourly_history": "Hourly history"
         },
         "data_description": {
           "point_lookback_days": "Days of thermostat and room-sensor point history to read per import. Default: 45. Daily runtime summaries use a separate import window.",
-          "scan_interval_seconds": "Seconds between scheduled imports. Default: 21600 (6 hours); minimum: 300."
+          "scan_interval_seconds": "Seconds between scheduled imports. Default: 21600 (6 hours); minimum: 300.",
+          "hourly_history": "Store whole-hour history in Recorder for quantities with five-minute data, replacing their daily statistics. Keep it off to stay on daily statistics."
         }
       },
       "source_scope": {

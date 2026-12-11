@@ -62,6 +62,7 @@ from .const import (
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
+    CONF_HOURLY_HISTORY,
     CONF_ID,
     CONF_INCLUDE_AIR_QUALITY,
     CONF_INCLUDE_CO2,
@@ -176,6 +177,7 @@ OPTIONS_SCHEMA = probatio.Schema(
             CONF_SCAN_INTERVAL_SECONDS,
             default=DEFAULT_SCAN_INTERVAL_SECONDS,
         ): SCAN_INTERVAL_SELECTOR,
+        probatio.Optional(CONF_HOURLY_HISTORY, default=False): BOOLEAN_SELECTOR,
     }
 )
 
@@ -500,6 +502,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
                 data={
                     **dict(self.config_entry.options),
                     **options_from_user_input(user_input),
+                    CONF_HOURLY_HISTORY: bool(user_input.get(CONF_HOURLY_HISTORY)),
                 }
             )
 
