@@ -552,6 +552,7 @@ class _FakeCoordinator:
         self.scheduled_reconcile_count = 0
         self.local_tz = ZoneInfo("America/New_York")
         self.is_closed = False
+        self.data = None
 
     def _update_entry(self, entry, *, options):
         entry.options = options

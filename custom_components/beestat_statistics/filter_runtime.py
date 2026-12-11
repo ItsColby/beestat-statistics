@@ -197,7 +197,8 @@ def assess_change_day(
         "finalized"
         if points.get(click_bucket) is not None
         else "source_gap"
-        if horizon >= click_bucket + timedelta(seconds=_STEP)
+        if source_data_end is not None
+        and horizon >= click_bucket + timedelta(seconds=_STEP)
         else "pending_data"
     )
     nearest = datetime.fromtimestamp(

@@ -17,6 +17,11 @@ from custom_components.beestat_statistics.const import (
     DEFAULT_POINT_LOOKBACK_DAYS,
     MIN_SCAN_INTERVAL_SECONDS,
 )
+from custom_components.beestat_statistics.import_status import (
+    DismissAttempt,
+    ImportRecord,
+    ImportResult,
+)
 
 
 @dataclass
@@ -77,7 +82,6 @@ class DiagnosticsTest(unittest.TestCase):
                 "last_filter_alert_dismissed",
                 "last_filter_alert_dismiss_error",
                 "last_filter_boundary_reconcile_attempt_at",
-                "last_filter_boundary_reconciled_count",
                 "last_filter_boundary_pending_count",
                 "last_filter_boundary_reconcile_error",
             },
@@ -176,41 +180,40 @@ class DiagnosticsTest(unittest.TestCase):
                 status="ok",
                 last_error=("GET https://api.example.test/?api_key=secret-key failed"),
                 last_error_at=None,
-                last_import_success_at=None,
-                last_imported_series=None,
-                last_imported_rows=None,
-                last_import_source_rows=None,
-                last_import_partial=False,
-                last_import_skipped_windows=0,
-                last_import_skipped_runtime_thermostat_windows=0,
-                last_import_skipped_runtime_sensor_windows=0,
-                last_import_skipped_window_examples=(
-                    {
-                        "resource": "runtime_sensor",
-                        "start": "2026-07-01 00:00:00",
-                        "end": "2026-07-02 00:00:00",
-                    },
+                import_record=ImportRecord(
+                    result=ImportResult(
+                        imported_series=0,
+                        imported_rows=2,
+                        source_rows=0,
+                        skipped_windows=0,
+                        skipped_runtime_thermostat_windows=0,
+                        skipped_runtime_sensor_windows=0,
+                        skipped_window_examples=(
+                            {
+                                "resource": "runtime_sensor",
+                                "start": "2026-07-01 00:00:00",
+                                "end": "2026-07-02 00:00:00",
+                            },
+                        ),
+                        summary_mode="windowed",
+                        summary_window_start="2026-06-28",
+                        summary_window_end="2026-07-05",
+                        summary_overlap_days=7,
+                        summary_fallback_reason=None,
+                        cumulative_seed_count=5,
+                        hourly_blocked_reason="secret-key",
+                        coverage_incomplete=True,
+                    )
                 ),
-                last_import_summary_mode="windowed",
-                last_import_summary_window_start="2026-06-28",
-                last_import_summary_window_end="2026-07-05",
-                last_import_summary_overlap_days=7,
-                last_import_summary_fallback_reason=None,
-                last_import_cumulative_seed_count=5,
-                last_import_writers={
-                    "legacy_imported_rows": 2,
-                    "hourly_blocked_reason": "secret-key",
-                },
-                last_import_hourly_coverage_incomplete=True,
                 hourly_history_status="blocked",
                 hourly_history_revision=3,
-                last_filter_alert_dismiss_attempt_at=None,
-                last_filter_alert_dismiss_thermostat_id=1001,
-                last_filter_alert_dismiss_matched=1,
-                last_filter_alert_dismissed=1,
-                last_filter_alert_dismiss_error=None,
+                last_filter_alert_dismiss=DismissAttempt(
+                    attempt_at=datetime(2026, 7, 1, tzinfo=UTC),
+                    thermostat_id=1001,
+                    matched=1,
+                    dismissed=1,
+                ),
                 last_filter_boundary_reconcile_attempt_at=None,
-                last_filter_boundary_reconciled_count=0,
                 last_filter_boundary_pending_count=0,
                 last_filter_boundary_reconcile_error=None,
             )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import types
 import unittest
-from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -16,6 +15,7 @@ from homeassistant.helpers.update_coordinator import (
 
 from custom_components.beestat_statistics import config_model, config_rows, coordinator
 from custom_components.beestat_statistics.filter_runtime import parse_source_datetime
+from custom_components.beestat_statistics.import_status import ImportRecord
 
 
 def _sensor(sensor_id, slug, name, **fields):
@@ -430,18 +430,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
 
         self.assertFalse(
             self.coordinator._projection_changed(
-                current,
-                projected,
-                ZoneInfo("America/New_York"),
-                ZoneInfo("Europe/London"),
-            )
-        )
-        self.assertFalse(
-            self.coordinator._projection_changed(
-                current,
-                projected,
-                ZoneInfo("Europe/London"),
-                ZoneInfo("Europe/Paris"),
+                current, projected, ZoneInfo("America/New_York")
             )
         )
 
@@ -473,44 +462,18 @@ class CoordinatorHelpersTest(unittest.TestCase):
             projected_at=projected_at,
         )
 
+        projected = types.SimpleNamespace(
+            config=config,
+            thermostats={1: summary},
+            thermostat_metadata={},
+            projected_at=projected_at + timedelta(hours=4),
+        )
+
         self.assertTrue(
             self.coordinator._projection_changed(
-                current,
-                current,
-                ZoneInfo("America/New_York"),
-                ZoneInfo("Europe/London"),
+                current, projected, ZoneInfo("America/New_York")
             )
         )
-
-    def test_runtime_time_zone_update_cancels_rebuilds_and_ignores_noop(self) -> None:
-        calls: list[object] = []
-        coordinator = types.SimpleNamespace(
-            _local_tz=ZoneInfo("America/New_York"),
-            _timezone_revision=0,
-            _async_cancel_projection_boundary=lambda: calls.append("cancel"),
-            _async_rebuild_projection_from_cached=lambda now, **kwargs: calls.append(
-                (now.tzinfo, kwargs)
-            ),
-        )
-
-        self.coordinator.BeestatRuntimeDataCoordinator.async_update_local_timezone(
-            coordinator,
-            ZoneInfo("Europe/London"),
-        )
-        self.coordinator.BeestatRuntimeDataCoordinator.async_update_local_timezone(
-            coordinator,
-            ZoneInfo("Europe/London"),
-        )
-
-        self.assertEqual(coordinator._local_tz, ZoneInfo("Europe/London"))
-        self.assertEqual(coordinator._timezone_revision, 1)
-        self.assertEqual(calls[0], "cancel")
-        self.assertEqual(calls[1][0], UTC)
-        self.assertEqual(
-            calls[1][1],
-            {"previous_local_tz": ZoneInfo("America/New_York")},
-        )
-        self.assertEqual(len(calls), 2)
 
     def test_unrepresentable_utc_timestamps_do_not_break_source_projection(
         self,
@@ -549,66 +512,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
             (date(2026, 7, 5), "home_assistant"),
         )
         self.assertEqual(thermostat.filter_changed_date, date(2026, 7, 4))
-
-    def test_filter_boundary_status_distinguishes_pending_and_legacy_records(
-        self,
-    ) -> None:
-        configured = config_model.ConfiguredThermostat
-
-        self.assertEqual(
-            config_model.filter_boundary_status(
-                configured(
-                    thermostat_id=1,
-                    slug="zone_a",
-                    name="Zone A",
-                    filter_changed_date=date(2026, 7, 5),
-                    filter_changed_at=datetime.fromisoformat(
-                        "2026-07-05T21:48:00+00:00"
-                    ),
-                )
-            ),
-            "pending_data",
-        )
-        self.assertEqual(
-            config_model.filter_boundary_status(
-                configured(
-                    thermostat_id=1,
-                    slug="zone_a",
-                    name="Zone A",
-                    filter_changed_date=date(2026, 7, 5),
-                )
-            ),
-            "legacy_date_only",
-        )
-        self.assertEqual(
-            config_model.filter_boundary_status(
-                configured(
-                    thermostat_id=1,
-                    slug="zone_a",
-                    name="Zone A",
-                    filter_changed_date=date(2026, 7, 5),
-                    filter_changed_at=datetime.fromisoformat(
-                        "2026-07-05T21:48:00+00:00"
-                    ),
-                    filter_change_day_runtime_baseline_seconds=14400,
-                )
-            ),
-            "pending_data",
-        )
-        reconciled_at = datetime.fromisoformat("2026-07-06T00:00:00+00:00")
-        changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
-        self.assertEqual(
-            config_model.boundary_lifecycle_status(changed_at, 600, reconciled_at),
-            "finalized",
-        )
-        self.assertEqual(
-            config_model.boundary_lifecycle_status(changed_at, None, reconciled_at),
-            "source_gap",
-        )
-        self.assertEqual(
-            config_model.boundary_lifecycle_status(None, 600, None),
-            "legacy_snapshot",
-        )
 
     def test_filter_boundary_fast_retry_window_is_bounded(self) -> None:
         now = datetime.fromisoformat("2026-07-06T03:00:00+00:00")
@@ -1119,6 +1022,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
             async_update_listeners=lambda: None,
             _operation_errors={},
             _refresh_error_exc=None,
+            import_record=ImportRecord(),
         )
         coordinator._publish_operation_errors = lambda: (
             self.coordinator.BeestatRuntimeDataCoordinator._publish_operation_errors(
@@ -1139,12 +1043,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
 
         self.assertEqual(coordinator.last_error, "boom")
-        self.assertEqual(coordinator.last_import_summary_mode, "failed")
-        self.assertIsNone(coordinator.last_import_summary_window_start)
-        self.assertEqual(
-            coordinator.last_import_summary_fallback_reason,
-            "import_failed",
-        )
+        self.assertTrue(coordinator.import_record.failed)
 
 
 class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
@@ -1152,20 +1051,6 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         self.coordinator = coordinator
-
-    def _attach_temporal_context(self, coordinator) -> None:
-        coordinator._async_reconcile_filter_boundary = types.MethodType(
-            self.coordinator.BeestatRuntimeDataCoordinator._async_reconcile_filter_boundary,
-            coordinator,
-        )
-        coordinator.capture_temporal_context = lambda: self.coordinator.TemporalContext(
-            datetime.now(UTC),
-            coordinator._local_tz,
-            coordinator._timezone_revision,
-        )
-        coordinator.temporal_context_is_current = lambda context: (
-            context.timezone_revision == coordinator._timezone_revision
-        )
 
     async def test_manual_refresh_sanitizes_unexpected_update_error(self) -> None:
         secret = "private-response-detail"
@@ -1226,398 +1111,3 @@ class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(raised.exception.translation_key, key)
                 self.assertIsNone(raised.exception.__cause__)
                 self.assertNotIn(secret, str(raised.exception))
-
-    def _boundary_coordinator(
-        self, entry, read_runtime, update_entry, *, schedule=None
-    ):
-        coordinator = types.SimpleNamespace(
-            _filter_day_cache={},
-            _client=types.SimpleNamespace(
-                async_read_runtime_thermostat=read_runtime,
-                redact_error=lambda err: str(err),
-            ),
-            _local_tz=ZoneInfo("America/New_York"),
-            _timezone_revision=0,
-            _beestat_config_entry=entry,
-            hass=types.SimpleNamespace(
-                config_entries=types.SimpleNamespace(async_update_entry=update_entry)
-            ),
-            async_schedule_filter_boundary_reconcile=schedule or (lambda *_args: None),
-            _async_cancel_filter_boundary_retry=lambda: None,
-        )
-        self._attach_temporal_context(coordinator)
-        coordinator_class = self.coordinator.BeestatRuntimeDataCoordinator
-        coordinator.reconcile = types.MethodType(
-            coordinator_class._async_reconcile_pending_filter_boundaries,
-            coordinator,
-        )
-        return coordinator
-
-    async def test_boundary_revalidates_source_corrections_with_bounded_cached_reads(
-        self,
-    ) -> None:
-        changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
-        thermostat = config_model.ConfiguredThermostat(
-            thermostat_id=1001,
-            slug="zone_a",
-            name="Zone A",
-            filter_changed_date=date(2026, 7, 5),
-            filter_changed_at=changed_at,
-        )
-        entry = types.SimpleNamespace(
-            data={},
-            options={
-                "thermostats": [
-                    {
-                        "id": 1001,
-                        "filter_changed_date": "2026-07-05",
-                        "filter_changed_at": changed_at.isoformat(),
-                    }
-                ]
-            },
-        )
-        updates = []
-        calls = []
-
-        def update_entry(_entry, *, options):
-            entry.options = options
-            updates.append(options)
-
-        start = datetime(2026, 7, 5, 4, tzinfo=UTC)
-        raw_rows = [
-            {"timestamp": (start + timedelta(minutes=5 * i)).isoformat(), "fan": 0}
-            for i in range(212)
-        ] + [
-            {"timestamp": "2026-07-05T21:40:00+00:00", "fan": 300},
-            {"timestamp": "2026-07-05T21:45:00+00:00", "fan": 180},
-            {"timestamp": "2026-07-05T21:50:00+00:00", "fan": 0},
-        ]
-
-        async def read_runtime(*args):
-            calls.append(args)
-            entry.options = {**entry.options, "concurrent_option": "preserved"}
-            return [dict(row) for row in raw_rows]
-
-        coordinator = self._boundary_coordinator(entry, read_runtime, update_entry)
-        context = self.coordinator.TemporalContext(
-            datetime(2026, 7, 7, 12, tzinfo=UTC), coordinator._local_tz, 0
-        )
-        coordinator.capture_temporal_context = lambda: context
-        config = config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
-        summaries = [
-            {"thermostat_id": 1001, "date": "2026-07-05", "count": 215, "sum_fan": 480}
-        ]
-        metadata = ({"id": 1001, "data_end": "2026-07-05T21:50:00+00:00"},)
-        reconcile = coordinator.reconcile
-        await reconcile(config, summaries, metadata)
-        saved = entry.options["thermostats"][0]
-        self.assertEqual(saved["filter_change_day_runtime_baseline_seconds"], 480)
-        self.assertEqual(
-            saved["filter_change_boundary_source_data_end"], "2026-07-05T21:50:00+00:00"
-        )
-        self.assertEqual(
-            calls, [(1001, "2026-07-05T04:00:00+00:00", "2026-07-06T04:00:00+00:00")]
-        )
-        config = replace(
-            config,
-            thermostats=(
-                replace(
-                    thermostat,
-                    filter_change_day_runtime_baseline_seconds=480,
-                    filter_change_boundary_reconciled_at=datetime.fromisoformat(
-                        saved["filter_change_boundary_reconciled_at"]
-                    ),
-                ),
-            ),
-        )
-        await reconcile(config, summaries, metadata)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(len(updates), 1)
-        raw_rows[0]["fan"] = 120
-        summaries[0]["sum_fan"] = 600
-        await reconcile(config, summaries, metadata)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(
-            entry.options["thermostats"][0][
-                "filter_change_day_runtime_baseline_seconds"
-            ],
-            600,
-        )
-        # Same-count/sum point redistribution is caught by the bounded periodic reread.
-        raw_rows[0]["fan"] = 0
-        raw_rows[-1]["fan"] = 120
-        context = replace(
-            context, evaluated_at=context.evaluated_at + timedelta(hours=6)
-        )
-        await reconcile(config, summaries, metadata)
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(
-            entry.options["thermostats"][0][
-                "filter_change_day_runtime_baseline_seconds"
-            ],
-            480,
-        )
-        self.assertEqual(
-            entry.options["thermostats"][0]["filter_changed_at"], changed_at.isoformat()
-        )
-        raw_rows[0]["deleted"] = True
-        summaries[0]["count"] = 214
-        await reconcile(config, summaries, metadata)
-        self.assertNotIn(
-            "filter_change_day_runtime_baseline_seconds",
-            entry.options["thermostats"][0],
-        )
-        # A deleted pre-click row leaves no exact baseline: a source gap, not pending.
-        self.assertIn(
-            "filter_change_boundary_reconciled_at", entry.options["thermostats"][0]
-        )
-        self.assertEqual(coordinator.last_filter_boundary_pending_count, 0)
-        self.assertEqual(entry.options["concurrent_option"], "preserved")
-        self.assertEqual(len(coordinator._filter_day_cache), 1)
-
-    async def test_boundary_inside_source_gap_persists_terminal_status(
-        self,
-    ) -> None:
-        zone = ZoneInfo("America/New_York")
-        changed_at = datetime(2026, 9, 8, 15, 33, 32, 27786, tzinfo=zone).astimezone(
-            UTC
-        )
-        thermostat = config_model.ConfiguredThermostat(
-            thermostat_id=1001,
-            slug="upstairs",
-            name="Upstairs",
-            filter_changed_date=date(2026, 9, 8),
-            filter_changed_at=changed_at,
-        )
-        entry = types.SimpleNamespace(
-            data={},
-            options={
-                "thermostats": [
-                    {
-                        "id": 1001,
-                        "filter_changed_date": "2026-09-08",
-                        "filter_changed_at": changed_at.isoformat(),
-                    }
-                ]
-            },
-        )
-        updates = []
-        calls = []
-        scheduled = []
-
-        def update_entry(_entry, *, options):
-            entry.options = options
-            updates.append(options)
-
-        start = datetime(2026, 9, 8, 4, tzinfo=UTC)
-        all_rows = [
-            {"timestamp": (start + timedelta(minutes=5 * i)).isoformat(), "fan": 60}
-            for i in range(288)
-        ]
-        # Source rows stop at 09:05 local and resume at 16:25, after the click.
-        raw_rows = all_rows[:110] + all_rows[197:]
-
-        async def read_runtime(*args):
-            calls.append(args)
-            return [dict(row) for row in raw_rows]
-
-        coordinator = self._boundary_coordinator(
-            entry, read_runtime, update_entry, schedule=scheduled.append
-        )
-        context = self.coordinator.TemporalContext(
-            datetime(2026, 9, 10, 12, tzinfo=UTC), zone, 0
-        )
-        coordinator.capture_temporal_context = lambda: context
-        config = config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
-        summaries = [
-            {"thermostat_id": 1001, "date": "2026-09-08", "count": 201, "sum_fan": 1}
-        ]
-        metadata = ({"id": 1001, "data_end": "2026-09-10T11:55:00+00:00"},)
-        reconcile = coordinator.reconcile
-
-        await reconcile(config, summaries, ())
-        self.assertEqual(updates, [])
-        self.assertEqual(coordinator.last_filter_boundary_pending_count, 1)
-        scheduled.clear()
-
-        await reconcile(config, summaries, metadata)
-        saved = entry.options["thermostats"][0]
-        self.assertNotIn("filter_change_day_runtime_baseline_seconds", saved)
-        self.assertIsNotNone(saved["filter_change_boundary_reconciled_at"])
-        self.assertEqual(
-            saved["filter_change_boundary_source_data_end"], "2026-09-09T03:55:00+00:00"
-        )
-        self.assertEqual(saved["filter_changed_at"], changed_at.isoformat())
-        persisted = config_model.ConfiguredThermostat(
-            thermostat_id=1001,
-            slug="upstairs",
-            name="Upstairs",
-            filter_changed_at=changed_at,
-            filter_change_boundary_reconciled_at=datetime.fromisoformat(
-                saved["filter_change_boundary_reconciled_at"]
-            ),
-        )
-        self.assertEqual(config_model.filter_boundary_status(persisted), "source_gap")
-        self.assertEqual(coordinator.last_filter_boundary_pending_count, 0)
-        self.assertEqual(coordinator.last_filter_boundary_reconciled_count, 0)
-        self.assertEqual(scheduled, [])
-        context = replace(
-            context, evaluated_at=context.evaluated_at + timedelta(hours=6)
-        )
-        await reconcile(config, summaries, metadata)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(len(updates), 1)
-
-        raw_rows = all_rows
-        summaries[0]["count"] = 288
-        await reconcile(config, summaries, metadata)
-        saved = entry.options["thermostats"][0]
-        self.assertEqual(saved["filter_change_day_runtime_baseline_seconds"], 187 * 60)
-        self.assertEqual(coordinator.last_filter_boundary_reconciled_count, 1)
-        self.assertEqual(len(updates), 2)
-
-    async def test_cleared_boundary_cannot_be_restored_by_slow_reconciliation(
-        self,
-    ) -> None:
-        changed_at = datetime(2026, 7, 5, tzinfo=UTC)
-        thermostat = config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="zone",
-            name="Zone",
-            filter_changed_date=changed_at.date(),
-            filter_changed_at=changed_at,
-        )
-        entry = types.SimpleNamespace(
-            data={},
-            options={
-                "thermostats": [{"id": 1, "filter_changed_at": changed_at.isoformat()}]
-            },
-        )
-
-        async def read_runtime(*_args):
-            entry.options = {"thermostats": [{"id": 1}]}
-            return [{"timestamp": changed_at.isoformat(), "fan": 60}]
-
-        updates = []
-        coordinator = types.SimpleNamespace(
-            _filter_day_cache={},
-            _client=types.SimpleNamespace(async_read_runtime_thermostat=read_runtime),
-            _local_tz=ZoneInfo("UTC"),
-            _timezone_revision=0,
-            _beestat_config_entry=entry,
-            hass=types.SimpleNamespace(
-                config_entries=types.SimpleNamespace(
-                    async_update_entry=lambda *args, **kwargs: updates.append(kwargs)
-                )
-            ),
-        )
-        self._attach_temporal_context(coordinator)
-        pending = await coordinator._async_reconcile_filter_boundary(
-            thermostat, coordinator.capture_temporal_context(), [], ()
-        )
-        self.assertFalse(pending)
-        self.assertEqual(updates, [])
-        self.assertEqual(coordinator._filter_day_cache, {})
-
-    async def test_filter_boundary_reconciliation_checks_for_changes_during_read(
-        self,
-    ) -> None:
-        changed_at = datetime.fromisoformat("2026-07-05T01:48:00+00:00")
-        newer_changed_at = changed_at + timedelta(minutes=24)
-        thermostat = config_model.ConfiguredThermostat(
-            thermostat_id=1001,
-            slug="zone_a",
-            name="Zone A",
-            filter_changed_date=date(2026, 7, 4),
-            filter_changed_at=changed_at,
-        )
-        saved_override = {
-            "id": 1001,
-            "filter_changed_date": "2026-07-04",
-            "filter_changed_at": changed_at.isoformat(),
-        }
-        start = datetime(2026, 7, 4, 4, tzinfo=UTC)
-        rows = [
-            {
-                "timestamp": (start + timedelta(minutes=5 * index)).isoformat(),
-                "fan": 0,
-            }
-            for index in range(261)
-        ] + [
-            {"timestamp": "2026-07-05T01:45:00+00:00", "fan": 180},
-            {"timestamp": "2026-07-05T01:50:00+00:00", "fan": 0},
-        ]
-
-        async def check_boundary(change: str | None) -> None:
-            entry = types.SimpleNamespace(
-                data={},
-                options={
-                    "unrelated_option": "preserve-me",
-                    "thermostats": [dict(saved_override)],
-                },
-            )
-
-            async def read_runtime(*_args):
-                if change == "timezone":
-                    coordinator._local_tz = ZoneInfo("Europe/London")
-                    coordinator._timezone_revision += 1
-                elif change == "replacement":
-                    entry.options = {
-                        "unrelated_option": "newer-value",
-                        "thermostats": [
-                            saved_override
-                            | {"filter_changed_at": newer_changed_at.isoformat()}
-                        ],
-                    }
-                return rows
-
-            updates = []
-
-            def update_entry(_entry, *, options):
-                updates.append(options)
-                entry.options = options
-
-            coordinator = self._boundary_coordinator(entry, read_runtime, update_entry)
-            coordinator.capture_temporal_context = lambda: (
-                self.coordinator.TemporalContext(
-                    datetime(2026, 7, 7, 12, tzinfo=UTC),
-                    coordinator._local_tz,
-                    coordinator._timezone_revision,
-                )
-            )
-            await coordinator.reconcile(
-                config_model.BeestatConfig(thermostats=(thermostat,), sensors=())
-            )
-
-            saved = entry.options["thermostats"][0]
-            replacement = change == "replacement"
-            expected_changed_at = newer_changed_at if replacement else changed_at
-            self.assertEqual(
-                saved["filter_changed_at"], expected_changed_at.isoformat()
-            )
-            self.assertEqual(
-                entry.options["unrelated_option"],
-                "newer-value" if replacement else "preserve-me",
-            )
-            if change is None:
-                self.assertEqual(len(updates), 1)
-                self.assertEqual(
-                    saved["filter_change_day_runtime_baseline_seconds"], 180
-                )
-                self.assertIn("filter_change_boundary_reconciled_at", saved)
-            else:
-                self.assertEqual(updates, [])
-                self.assertNotIn("filter_change_day_runtime_baseline_seconds", saved)
-                self.assertNotIn("filter_change_boundary_reconciled_at", saved)
-            self.assertEqual(
-                coordinator.last_filter_boundary_reconciled_count,
-                1 if change is None else 0,
-            )
-            self.assertEqual(
-                coordinator.last_filter_boundary_pending_count,
-                0 if change is None else 1,
-            )
-
-        for change in (None, "timezone", "replacement"):
-            with self.subTest(change=change):
-                await check_boundary(change)

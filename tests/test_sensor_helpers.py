@@ -8,6 +8,8 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from homeassistant.const import MATCH_ALL
+
 from custom_components.beestat_statistics import (
     config_model,
     coordinator,
@@ -341,8 +343,8 @@ class SensorHelpersTest(unittest.TestCase):
         attributes = filter_forecast.filter_forecast_quality_attributes(after)
         self.assertEqual(attributes["boundary_status"], "source_gap")
         self.assertEqual(attributes["runtime_unknown_interval_minutes"], 1440)
-        self.assertLessEqual(
-            attributes.keys(), sensor.BeestatSensor._unrecorded_attributes
+        self.assertEqual(
+            sensor.BeestatSensor._unrecorded_attributes, frozenset({MATCH_ALL})
         )
 
     def test_fractional_lifetime_uses_unrounded_proof_and_rounds_remaining_up(
@@ -816,10 +818,6 @@ class SensorHelpersTest(unittest.TestCase):
         self.assertEqual("Home", attributes["profile_name"])
         self.assertEqual("home", attributes["profile_ref"])
         self.assertEqual("2026-07-05T12:00:00+00:00", attributes["metadata_synced_at"])
-        self.assertLessEqual(
-            {"profile_name", "profile_ref", "metadata_synced_at"},
-            sensor.BeestatSensor._unrecorded_attributes,
-        )
 
     def test_spread_missing_metadata_does_not_claim_profile_or_coverage(self) -> None:
         coordinator = types.SimpleNamespace(data=None)

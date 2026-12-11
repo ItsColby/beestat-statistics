@@ -15,9 +15,6 @@ from .const import (
     API_BASE,
     CONF_API_BASE,
     CONF_ENABLED,
-    CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
-    CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
-    CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS,
     CONF_FILTER_CHANGE_EVENT,
     CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
@@ -172,6 +169,15 @@ def effective_thermostat_override(
     return dict(item) if item is not None else None
 
 
+# Click-boundary values older versions persisted; they are derived live now, so
+# stored copies are ignored on read and dropped on the next override write.
+RETIRED_FILTER_BOUNDARY_FIELDS = (
+    "filter_change_day_runtime_baseline_seconds",
+    "filter_change_boundary_reconciled_at",
+    "filter_change_boundary_source_data_end",
+)
+
+
 def update_thermostat_override_options(
     data: Mapping[str, Any],
     options: Mapping[str, Any],
@@ -191,15 +197,13 @@ def update_thermostat_override_options(
             *map(entity_reference_field, THERMOSTAT_STABLE_ENTITY_FIELDS),
             CONF_FILTER_CHANGED_AT,
             CONF_FILTER_CHANGE_EVENT,
-            CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
-            CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
-            CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS,
             CONF_FILTER_CHANGED_ENTITY_ID,
             CONF_FILTER_CHANGED_DATE,
             CONF_FILTER_LIFETIME_RUNTIME_HOURS,
             CONF_FILTER_MAX_AGE_DAYS,
             CONF_FILTER_NOTICE_DAYS,
         ),
+        retired_fields=RETIRED_FILTER_BOUNDARY_FIELDS,
     )
 
 
@@ -316,11 +320,14 @@ def _update_override_options(
     updates: Mapping[str, Any],
     *,
     managed_fields: tuple[str, ...],
+    retired_fields: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     new_options = dict(options)
     _source, value = saved_override_collection(data, options, key)
     items = _copy_override_items(value)
     item = _find_override_item(items, item_id)
+    for field in retired_fields:
+        item.pop(field, None)
     for field in managed_fields:
         if field not in updates:
             continue

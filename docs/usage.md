@@ -229,13 +229,14 @@ excluded from Recorder history.
 
 Successful replacements can have `boundary_status: pending_data`. Pending exact
 boundaries retry every 15 minutes for six hours from the replacement timestamp.
-Regular refreshes can reconcile older boundaries. `finalized` means the
-change-day baseline was reconciled. Check current runtime quality for later gaps
-and corrections. `source_gap` means Beestat history has passed the replacement
-but lacks the intervals an exact baseline needs, for example after a thermostat
-outage. The fast retries stop and `boundary_reconciled_at` is set while
+Every refresh derives the boundary from Beestat's data for the replacement
+day; nothing is saved, so a restart rereads it (`pending_data` until the read
+succeeds). `finalized` means the change-day baseline was observed. Check current
+runtime quality for later gaps and corrections. `source_gap` means Beestat
+history has passed the replacement but lacks the intervals an exact baseline
+needs, for example after a thermostat outage. The fast retries stop while
 `change_day_runtime_baseline_seconds` is empty; read `boundary_status` rather
-than inferring it from those fields. Observed runtime remains a lower bound
+than inferring it from those fields. `boundary_reconciled_at` is the time of the last change-day read and updates on each reread. A missing source horizon (`data_end`) keeps a missing replacement interval `pending_data`, never `source_gap`. The binary-sensor and date entity attributes are not recorded to history. Observed runtime remains a lower bound
 after the replacement. It can still establish `runtime_threshold_reached`.
 Missing post-replacement intervals remain in `runtime_unknown_interval_minutes`.
 A later Beestat backfill can finalize the baseline.
@@ -368,7 +369,7 @@ response_variable: filter_change_result
 Use a 1–128-character request ID for this replacement and retain the exact
 request for retries. Handle `status` before continuing an automation:
 
-- `recorded`: this replacement was saved; boundary reconciliation may be pending.
+- `recorded`: this replacement was saved; the boundary may still be `pending_data`.
 - `already_recorded`: the current saved request matches; effects were not
   repeated. Identical retries remain valid after the 31-day acceptance window.
 - `superseded`: another change won before completion; inspect the current record.

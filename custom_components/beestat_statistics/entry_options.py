@@ -10,16 +10,12 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from .api import exception_fingerprint
-from .config_model import boundary_lifecycle_status
 from .config_payload import (
     effective_thermostat_override,
     update_thermostat_override_options,
 )
 from .config_rows import isoformat_or_none, parse_iso_date_prefix
 from .const import (
-    CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
-    CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
-    CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS,
     CONF_FILTER_CHANGE_EVENT,
     CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
@@ -215,11 +211,11 @@ def _filter_change_response(
         or saved.get(CONF_FILTER_CHANGED_AT) != requested_at.isoformat()
     ):
         status = "superseded"
-    boundary_status = boundary_lifecycle_status(
-        saved.get(CONF_FILTER_CHANGED_AT),
-        saved.get(CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS),
-        saved.get(CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT),
+    summary = (coordinator.data.thermostats if coordinator.data else {}).get(
+        thermostat_id
     )
+    observation = summary.filter_runtime_observation if summary else None
+    boundary_status = observation.boundary_status if observation else "pending_data"
     return {
         "schema_version": 1,
         "status": status,
@@ -256,9 +252,6 @@ async def _async_apply_filter_change(
             CONF_FILTER_CHANGED_DATE: event.changed_date,
             CONF_FILTER_CHANGED_AT: event.changed_at,
             CONF_FILTER_CHANGE_EVENT: event.as_dict(),
-            CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS: None,
-            CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT: None,
-            CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END: None,
         },
     )
     old_options = entry.options

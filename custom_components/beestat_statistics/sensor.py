@@ -15,6 +15,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    MATCH_ALL,
     PERCENTAGE,
     EntityCategory,
     UnitOfTemperature,
@@ -41,12 +42,12 @@ from .entity import (
     thermostat_device_info,
 )
 from .filter_forecast import (
-    FILTER_FORECAST_QUALITY_FIELDS,
     FilterForecast,
     filter_forecast_quality_attributes,
     filter_forecast_revision,
     forecast_for,
 )
+from .import_status import dismiss_attributes, import_status_attributes
 from .profile import schedule_profile_payload
 from .runtime import BeestatStatisticsConfigEntry
 from .thermostat_settings import (
@@ -213,60 +214,46 @@ THERMOSTAT_SETTING_SENSOR_SPECS = (
 )
 
 
+_STATUS_IMPORT_KEYS = (
+    "last_imported_rows",
+    "last_import_source_rows",
+    "last_import_partial",
+    "last_import_skipped_windows",
+    "last_import_skipped_runtime_sensor_windows",
+    "last_import_skipped_runtime_thermostat_windows",
+    "last_import_skipped_window_examples",
+    "last_import_summary_mode",
+    "last_import_summary_window_start",
+    "last_import_summary_window_end",
+    "last_import_summary_overlap_days",
+    "last_import_summary_fallback_reason",
+    "last_import_cumulative_seed_count",
+    "last_import_writers",
+)
+_STATUS_DISMISS_KEYS = (
+    "last_filter_alert_dismiss_attempt_at",
+    "last_filter_alert_dismiss_matched",
+    "last_filter_alert_dismissed",
+    "last_filter_alert_dismiss_error",
+)
+
+
 def _status_attributes(coordinator: BeestatRuntimeDataCoordinator) -> dict[str, Any]:
     """Return compact diagnostic attributes for the status sensor."""
 
     data = coordinator.data
+    imports = import_status_attributes(coordinator.import_record)
+    dismiss = dismiss_attributes(coordinator.last_filter_alert_dismiss)
     return {
         "last_error": coordinator.last_error,
         "last_error_at": isoformat_or_none(coordinator.last_error_at),
         "last_runtime_fetch": isoformat_or_none(data.fetched_at if data else None),
         "summary_row_count": len(data.summary_rows) if data else None,
-        "last_import_success": isoformat_or_none(coordinator.last_import_success_at),
-        "last_imported_rows": coordinator.last_imported_rows,
-        "last_import_source_rows": coordinator.last_import_source_rows,
-        "last_import_partial": coordinator.last_import_partial,
-        "last_import_skipped_windows": coordinator.last_import_skipped_windows,
-        "last_import_skipped_runtime_sensor_windows": (
-            coordinator.last_import_skipped_runtime_sensor_windows
-        ),
-        "last_import_skipped_runtime_thermostat_windows": (
-            coordinator.last_import_skipped_runtime_thermostat_windows
-        ),
-        "last_import_skipped_window_examples": list(
-            coordinator.last_import_skipped_window_examples
-        ),
-        "last_import_summary_mode": coordinator.last_import_summary_mode,
-        "last_import_summary_window_start": (
-            coordinator.last_import_summary_window_start
-        ),
-        "last_import_summary_window_end": coordinator.last_import_summary_window_end,
-        "last_import_summary_overlap_days": (
-            coordinator.last_import_summary_overlap_days
-        ),
-        "last_import_summary_fallback_reason": (
-            coordinator.last_import_summary_fallback_reason
-        ),
-        "last_import_cumulative_seed_count": (
-            coordinator.last_import_cumulative_seed_count
-        ),
-        "last_import_writers": (
-            dict(coordinator.last_import_writers)
-            if coordinator.last_import_writers is not None
-            else None
-        ),
+        "last_import_success": imports["last_import_success_at"],
+        **{key: imports[key] for key in _STATUS_IMPORT_KEYS},
         "hourly_history_revision": coordinator.hourly_history_revision,
         "hourly_history_status": coordinator.hourly_history_status,
-        "last_filter_alert_dismiss_attempt_at": isoformat_or_none(
-            coordinator.last_filter_alert_dismiss_attempt_at
-        ),
-        "last_filter_alert_dismiss_matched": (
-            coordinator.last_filter_alert_dismiss_matched
-        ),
-        "last_filter_alert_dismissed": coordinator.last_filter_alert_dismissed,
-        "last_filter_alert_dismiss_error": (
-            coordinator.last_filter_alert_dismiss_error
-        ),
+        **{key: dismiss[key] for key in _STATUS_DISMISS_KEYS},
         **mapping_summary(data),
     }
 
@@ -317,7 +304,7 @@ GLOBAL_SENSOR_DESCRIPTIONS: tuple[BeestatSensorEntityDescription, ...] = (
         translation_key="statistics_last_import_success",
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda coordinator: coordinator.last_import_success_at,
+        value_fn=lambda coordinator: coordinator.import_record.finished_at,
         uses_coordinator_availability=False,
     ),
     BeestatSensorEntityDescription(
@@ -326,7 +313,9 @@ GLOBAL_SENSOR_DESCRIPTIONS: tuple[BeestatSensorEntityDescription, ...] = (
         native_unit_of_measurement="series",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value_fn=lambda coordinator: coordinator.last_imported_series,
+        value_fn=lambda coordinator: getattr(
+            coordinator.import_record.result, "imported_series", None
+        ),
         uses_coordinator_availability=False,
     ),
     BeestatSensorEntityDescription(
@@ -335,7 +324,9 @@ GLOBAL_SENSOR_DESCRIPTIONS: tuple[BeestatSensorEntityDescription, ...] = (
         native_unit_of_measurement="rows",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value_fn=lambda coordinator: coordinator.last_imported_rows,
+        value_fn=lambda coordinator: getattr(
+            coordinator.import_record.result, "imported_rows", None
+        ),
         uses_coordinator_availability=False,
     ),
     BeestatSensorEntityDescription(
@@ -344,7 +335,9 @@ GLOBAL_SENSOR_DESCRIPTIONS: tuple[BeestatSensorEntityDescription, ...] = (
         native_unit_of_measurement="rows",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value_fn=lambda coordinator: coordinator.last_import_source_rows,
+        value_fn=lambda coordinator: getattr(
+            coordinator.import_record.result, "source_rows", None
+        ),
         uses_coordinator_availability=False,
     ),
     BeestatSensorEntityDescription(
@@ -353,7 +346,9 @@ GLOBAL_SENSOR_DESCRIPTIONS: tuple[BeestatSensorEntityDescription, ...] = (
         native_unit_of_measurement="windows",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value_fn=lambda coordinator: coordinator.last_import_skipped_windows,
+        value_fn=lambda coordinator: getattr(
+            coordinator.import_record.result, "skipped_windows", None
+        ),
         uses_coordinator_availability=False,
     ),
 )
@@ -399,84 +394,7 @@ class BeestatSensor(CoordinatorEntity[BeestatRuntimeDataCoordinator], SensorEnti
 
     entity_description: BeestatSensorEntityDescription
     _attr_has_entity_name = True
-    _unrecorded_attributes = frozenset(
-        {
-            *FILTER_FORECAST_QUALITY_FIELDS,
-            "current_profile",
-            "current_profile_ref",
-            "data_begin",
-            "data_end",
-            "last_error",
-            "last_error_at",
-            "last_import_success",
-            "last_imported_rows",
-            "last_import_source_rows",
-            "last_import_partial",
-            "last_import_skipped_windows",
-            "last_import_skipped_runtime_sensor_windows",
-            "last_import_skipped_runtime_thermostat_windows",
-            "last_import_skipped_window_examples",
-            "last_import_summary_mode",
-            "last_import_summary_window_start",
-            "last_import_summary_window_end",
-            "last_import_summary_overlap_days",
-            "last_import_summary_fallback_reason",
-            "last_import_cumulative_seed_count",
-            "last_import_writers",
-            "hourly_history_revision",
-            "hourly_history_status",
-            "last_filter_alert_dismiss_attempt_at",
-            "last_filter_alert_dismiss_matched",
-            "last_filter_alert_dismissed",
-            "last_filter_alert_dismiss_error",
-            "last_runtime_fetch",
-            "local_room_sensor_count",
-            "local_thermostat_count",
-            "mapped_room_sensor_count",
-            "mapped_thermostat_count",
-            "metadata_synced_at",
-            "next_scheduled_at",
-            "next_scheduled_profile",
-            "next_scheduled_profile_ref",
-            "profile_name",
-            "profile_ref",
-            "profile_sensors",
-            "participating_sensor_count",
-            "participating_sensor_names",
-            "configured_sensor_count",
-            "configured_sensor_names",
-            "valid_sensor_count",
-            "unavailable_sensor_names",
-            "hottest_sensor_name",
-            "coldest_sensor_name",
-            "profiles",
-            "room_sensor_count",
-            "scheduled_profile",
-            "scheduled_profile_ref",
-            "summary_row_count",
-            "active_alerts",
-            "alert_category",
-            "changed_source",
-            "changed_at",
-            "changed_date",
-            "days_remaining",
-            "due",
-            "due_date",
-            "due_soon",
-            "forecast_revision",
-            "lifetime_runtime_hours",
-            "max_age_days",
-            "max_age_due_date",
-            "notice_days",
-            "recent_runtime_hours_per_day",
-            "remaining_runtime_hours",
-            "runtime_hours",
-            "runtime_due_date",
-            "thermostat_count",
-            "unmapped_room_sensor_count",
-            "unmapped_thermostat_count",
-        }
-    )
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(
         self,

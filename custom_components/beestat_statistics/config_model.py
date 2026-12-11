@@ -15,7 +15,6 @@ from .config_rows import (
     as_bool,
     effective_override_map,
     finite_float_or_none,
-    finite_nonnegative,
     parse_iso_date_prefix,
     row_resource_id,
     string_or_none,
@@ -23,9 +22,6 @@ from .config_rows import (
 from .const import (
     CONF_CLIMATE_ENTITY_ID,
     CONF_ENABLED,
-    CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
-    CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
-    CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS,
     CONF_FILTER_CHANGE_EVENT,
     CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
@@ -146,9 +142,6 @@ class ConfiguredThermostat:
     filter_changed_entity_id: str | None = None
     filter_changed_date: date | None = None
     filter_changed_at: datetime | None = None
-    filter_change_day_runtime_baseline_seconds: float | None = None
-    filter_change_boundary_reconciled_at: datetime | None = None
-    filter_change_boundary_source_data_end: datetime | None = None
     filter_change_event: FilterChangeEvent | None = None
     filter_lifetime_runtime_hours: float = DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS
     filter_max_age_days: int = DEFAULT_FILTER_MAX_AGE_DAYS
@@ -196,30 +189,6 @@ class BeestatConfig:
             (item for item in self.thermostats if item.thermostat_id == thermostat_id),
             None,
         )
-
-
-def filter_boundary_status(thermostat: ConfiguredThermostat) -> str:
-    """Return the persisted click-boundary lifecycle state."""
-
-    return boundary_lifecycle_status(
-        thermostat.filter_changed_at,
-        thermostat.filter_change_day_runtime_baseline_seconds,
-        thermostat.filter_change_boundary_reconciled_at,
-    )
-
-
-def boundary_lifecycle_status(
-    changed_at: object, baseline: object, reconciled_at: object
-) -> str:
-    """Classify saved boundary fields; a reconciliation without a baseline is a gap."""
-
-    if changed_at is not None:
-        if reconciled_at is None:
-            return "pending_data"
-        return "finalized" if baseline is not None else "source_gap"
-    if baseline is not None:
-        return "legacy_snapshot"
-    return "legacy_date_only"
 
 
 def build_beestat_config(
@@ -693,15 +662,6 @@ def _thermostat_from_row(
         filter_changed_entity_id=_filter_changed_entity_id(hass, slug, override),
         filter_changed_date=_date_or_none(override.get(CONF_FILTER_CHANGED_DATE)),
         filter_changed_at=_aware_datetime_or_none(override.get(CONF_FILTER_CHANGED_AT)),
-        filter_change_day_runtime_baseline_seconds=finite_nonnegative(
-            override.get(CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS)
-        ),
-        filter_change_boundary_reconciled_at=_aware_datetime_or_none(
-            override.get(CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT)
-        ),
-        filter_change_boundary_source_data_end=_aware_datetime_or_none(
-            override.get(CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END)
-        ),
         filter_change_event=parse_filter_change_event(
             override.get(CONF_FILTER_CHANGE_EVENT)
         ),

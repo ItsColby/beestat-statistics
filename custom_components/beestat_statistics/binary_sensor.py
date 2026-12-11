@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.binary_sensor.const import BinarySensorDeviceClass
-from homeassistant.const import EntityCategory
+from homeassistant.const import MATCH_ALL, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -34,6 +34,7 @@ from .entity import (
     thermostat_device_info,
 )
 from .filter_forecast import FilterForecast, forecast_for
+from .import_status import import_status_attributes
 from .runtime import BeestatStatisticsConfigEntry
 from .thermostat_settings import audio_boolean_setting, boolean_setting
 
@@ -123,6 +124,7 @@ class _ThermostatBinarySensor(
 
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({MATCH_ALL})
     # The translation key is also the persisted unique-ID suffix: renaming it
     # orphans the registry entry (see the persisted-ID test).
     _attr_translation_key: str
@@ -196,6 +198,16 @@ class BeestatThermostatSettingBinarySensor(_ThermostatBinarySensor):
         return self._read_setting(snapshot, self._setting_key)
 
 
+_PARTIAL_ATTRIBUTES = (
+    "last_import_hourly_coverage_incomplete",
+    "last_import_hourly_blocked_reason",
+    "last_import_skipped_windows",
+    "last_import_skipped_runtime_thermostat_windows",
+    "last_import_skipped_runtime_sensor_windows",
+    "last_import_skipped_window_examples",
+)
+
+
 class BeestatImportPartialProblemBinarySensor(
     CoordinatorEntity[BeestatRuntimeDataCoordinator],
     BinarySensorEntity,
@@ -207,16 +219,7 @@ class BeestatImportPartialProblemBinarySensor(
     _attr_unique_id = "statistics_import_partial"
     _attr_device_class: BinarySensorDeviceClass | None = BinarySensorDeviceClass.PROBLEM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _unrecorded_attributes = frozenset(
-        {
-            "last_import_hourly_blocked_reason",
-            "last_import_hourly_coverage_incomplete",
-            "last_import_skipped_runtime_sensor_windows",
-            "last_import_skipped_runtime_thermostat_windows",
-            "last_import_skipped_windows",
-            "last_import_skipped_window_examples",
-        }
-    )
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -228,37 +231,21 @@ class BeestatImportPartialProblemBinarySensor(
     def available(self) -> bool:
         """Return if an import result has been recorded."""
 
-        return self.coordinator.last_import_partial is not None
+        return self.coordinator.import_record.result is not None
 
     @property
     def is_on(self) -> bool | None:
         """Return true when the last import skipped windows or hourly coverage."""
 
-        return self.coordinator.last_import_partial
+        result = self.coordinator.import_record.result
+        return result.partial if result else None
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
         """Return the skipped-window and hourly-coverage causes of the last import."""
 
-        writers = self.coordinator.last_import_writers or {}
-        return {
-            "last_import_hourly_coverage_incomplete": (
-                self.coordinator.last_import_hourly_coverage_incomplete
-            ),
-            "last_import_hourly_blocked_reason": writers.get("hourly_blocked_reason"),
-            "last_import_skipped_windows": (
-                self.coordinator.last_import_skipped_windows
-            ),
-            "last_import_skipped_runtime_thermostat_windows": (
-                self.coordinator.last_import_skipped_runtime_thermostat_windows
-            ),
-            "last_import_skipped_runtime_sensor_windows": (
-                self.coordinator.last_import_skipped_runtime_sensor_windows
-            ),
-            "last_import_skipped_window_examples": list(
-                self.coordinator.last_import_skipped_window_examples
-            ),
-        }
+        attributes = import_status_attributes(self.coordinator.import_record)
+        return {key: attributes[key] for key in _PARTIAL_ATTRIBUTES}
 
 
 class BeestatHomeKitMappingIncompleteProblemBinarySensor(
@@ -272,18 +259,7 @@ class BeestatHomeKitMappingIncompleteProblemBinarySensor(
     _attr_unique_id = "homekit_mapping_incomplete"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _unrecorded_attributes = frozenset(
-        {
-            "local_room_sensor_count",
-            "local_thermostat_count",
-            "mapped_room_sensor_count",
-            "mapped_thermostat_count",
-            "room_sensor_count",
-            "thermostat_count",
-            "unmapped_room_sensor_count",
-            "unmapped_thermostat_count",
-        }
-    )
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -328,12 +304,7 @@ class BeestatSensorInUseBinarySensor(
 
     _attr_has_entity_name = True
     _attr_entity_registry_enabled_default = False
-    _unrecorded_attributes = frozenset(
-        {
-            "beestat_name",
-            "sensor_type",
-        }
-    )
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(
         self,
@@ -418,13 +389,6 @@ class BeestatThermostatAlertProblemBinarySensor(_ThermostatMetadataBinarySensor)
 
     _attr_translation_key = "active_alert"
     _attr_entity_registry_enabled_default = False
-    _unrecorded_attributes = frozenset(
-        {
-            "active_alert_count",
-            "active_alerts",
-            "alert_category",
-        }
-    )
 
     @property
     def is_on(self) -> bool | None:
@@ -477,15 +441,6 @@ class BeestatFilterDueProblemBinarySensor(_ThermostatBinarySensor):
     _attr_translation_key = "filter_due"
     _attr_device_class: BinarySensorDeviceClass | None = BinarySensorDeviceClass.PROBLEM
     _attr_entity_registry_enabled_default = False
-    _unrecorded_attributes = frozenset(
-        {
-            "changed_source",
-            "days_remaining",
-            "due_date",
-            "notice_days",
-            "remaining_runtime_hours",
-        }
-    )
 
     @property
     def available(self) -> bool:
@@ -548,7 +503,6 @@ class BeestatRuntimeStaleProblemBinarySensor(_ThermostatBinarySensor):
 
     _attr_translation_key = "runtime_summary_stale"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
-    _unrecorded_attributes = frozenset({"lag_days", "threshold_days"})
 
     @property
     def available(self) -> bool:
@@ -587,7 +541,6 @@ class BeestatCloudDataStaleProblemBinarySensor(_ThermostatMetadataBinarySensor):
 
     _attr_translation_key = "cloud_data_stale"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
-    _unrecorded_attributes = frozenset({"lag_minutes", "threshold_minutes"})
 
     @property
     def is_on(self) -> bool | None:

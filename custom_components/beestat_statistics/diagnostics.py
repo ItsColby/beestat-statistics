@@ -9,15 +9,13 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 
-from .config_model import ConfiguredThermostat, filter_boundary_status
+from .config_model import ConfiguredThermostat
 from .config_payload import saved_override_collection
 from .config_rows import isoformat_or_none
 from .const import (
     CONF_ACCOUNT_FINGERPRINT,
     CONF_API_BASE,
     CONF_CLIMATE_ENTITY_ID,
-    CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
-    CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
     CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
     CONF_MOTION_ENTITY_ID,
@@ -31,6 +29,7 @@ from .const import (
     CONF_THERMOSTATS,
 )
 from .coordinator import BeestatRuntimeData, ThermostatRuntimeSummary
+from .import_status import ImportRecord, dismiss_attributes, import_status_attributes
 from .runtime import (
     BeestatStatisticsConfigEntry,
     BeestatStatisticsRuntime,
@@ -52,8 +51,6 @@ TO_REDACT = {
     "last_filter_alert_dismiss_thermostat_id",
     CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
-    CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT,
-    CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END,
     CONF_CLIMATE_ENTITY_ID,
     CONF_TEMPERATURE_ENTITY_ID,
     CONF_OCCUPANCY_ENTITY_ID,
@@ -65,86 +62,59 @@ TO_REDACT = {
 }
 
 
-_COORDINATOR_FIELDS = (
-    "last_error",
-    "last_error_at",
-    "last_import_success_at",
-    "last_imported_series",
-    "last_imported_rows",
-    "last_import_source_rows",
-    "last_import_partial",
-    "last_import_skipped_windows",
-    "last_import_skipped_runtime_thermostat_windows",
-    "last_import_skipped_runtime_sensor_windows",
-    "last_import_skipped_window_examples",
-    "last_import_summary_mode",
-    "last_import_summary_window_start",
-    "last_import_summary_window_end",
-    "last_import_summary_overlap_days",
-    "last_import_summary_fallback_reason",
-    "last_import_cumulative_seed_count",
-    "last_import_writers",
-    "last_import_hourly_coverage_incomplete",
-    "hourly_history_status",
-    "hourly_history_revision",
-    "last_filter_alert_dismiss_attempt_at",
-    "last_filter_alert_dismiss_thermostat_id",
-    "last_filter_alert_dismiss_matched",
-    "last_filter_alert_dismissed",
-    "last_filter_alert_dismiss_error",
-    "last_filter_boundary_reconcile_attempt_at",
-    "last_filter_boundary_reconciled_count",
-    "last_filter_boundary_pending_count",
-    "last_filter_boundary_reconcile_error",
-)
-_ISO_FIELDS = frozenset(
-    {
-        "last_error_at",
-        "last_import_success_at",
-        "last_filter_alert_dismiss_attempt_at",
-        "last_filter_boundary_reconcile_attempt_at",
-    }
-)
-_TEXT_FIELDS = frozenset(
-    {
-        "last_error",
-        "last_filter_alert_dismiss_error",
-        "last_filter_boundary_reconcile_error",
-    }
-)
-
-
 def _coordinator_diagnostics(
     runtime: BeestatStatisticsRuntime | None,
     redaction_values: tuple[str, ...],
 ) -> dict[str, Any]:
     """Return coordinator status fields, or their defaults when not loaded."""
 
-    if runtime is None:
-        return {
-            "status": "not_loaded",
-            **dict.fromkeys(_COORDINATOR_FIELDS),
-            "last_import_skipped_window_examples": [],
+    coordinator = runtime.coordinator if runtime else None
+    record = coordinator.import_record if coordinator else ImportRecord()
+    imports = import_status_attributes(record)
+    imports.pop("last_import_hourly_blocked_reason")
+    writers = imports["last_import_writers"]
+    if writers is not None:
+        imports["last_import_writers"] = {
+            key: _redacted_text(item, redaction_values)
+            if isinstance(item, str)
+            else item
+            for key, item in writers.items()
         }
-    coordinator = runtime.coordinator
-    result: dict[str, Any] = {"status": coordinator.status}
-    for name in _COORDINATOR_FIELDS:
-        value = getattr(coordinator, name)
-        if name in _ISO_FIELDS:
-            value = isoformat_or_none(value)
-        elif name in _TEXT_FIELDS:
-            value = _redacted_text(value, redaction_values)
-        elif name == "last_import_skipped_window_examples":
-            value = list(value)
-        elif name == "last_import_writers" and value is not None:
-            value = {
-                key: _redacted_text(item, redaction_values)
-                if isinstance(item, str)
-                else item
-                for key, item in value.items()
-            }
-        result[name] = value
-    return result
+    dismiss = dismiss_attributes(
+        coordinator.last_filter_alert_dismiss if coordinator else None
+    )
+    dismiss["last_filter_alert_dismiss_error"] = _redacted_text(
+        dismiss["last_filter_alert_dismiss_error"], redaction_values
+    )
+    return {
+        "status": coordinator.status if coordinator else "not_loaded",
+        "last_error": _redacted_text(
+            coordinator.last_error if coordinator else None, redaction_values
+        ),
+        "last_error_at": isoformat_or_none(
+            coordinator.last_error_at if coordinator else None
+        ),
+        **imports,
+        "hourly_history_status": coordinator.hourly_history_status
+        if coordinator
+        else None,
+        "hourly_history_revision": coordinator.hourly_history_revision
+        if coordinator
+        else None,
+        **dismiss,
+        "last_filter_boundary_reconcile_attempt_at": isoformat_or_none(
+            coordinator.last_filter_boundary_reconcile_attempt_at
+            if coordinator
+            else None
+        ),
+        "last_filter_boundary_pending_count": (
+            coordinator.last_filter_boundary_pending_count if coordinator else None
+        ),
+        "last_filter_boundary_reconcile_error": _redacted_text(
+            coordinator.last_filter_boundary_reconcile_error if coordinator else None,
+            redaction_values,
+        ),
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -264,7 +234,9 @@ def _thermostat_summary_diagnostics(
         "filter_runtime_hours": summary.filter_runtime_hours,
         "filter_boundary_status": observation.boundary_status
         if observation
-        else filter_boundary_status(thermostat),
+        else "legacy_date_only"
+        if thermostat.filter_changed_at is None
+        else None,
         "runtime_coverage": observation.coverage if observation else "unknown",
         "runtime_is_lower_bound": observation.is_lower_bound if observation else True,
         "runtime_unknown_interval_minutes": observation.unknown_interval_seconds / 60

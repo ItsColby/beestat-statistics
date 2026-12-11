@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import types
 import unittest
 from datetime import date
 
@@ -54,7 +55,6 @@ class ConfigurationResponseTest(unittest.TestCase):
             climate_entity_id="climate.zone_a",
             temperature_entity_id="sensor.zone_a_temperature",
             filter_changed_date=date(2026, 7, 1),
-            filter_change_day_runtime_baseline_seconds=28800,
         )
         sensor = config_model.ConfiguredSensor(
             sensor_id=2002,
@@ -85,6 +85,14 @@ class ConfigurationResponseTest(unittest.TestCase):
             ),
             point_lookback_days=45,
             scan_interval_seconds=21600,
+            thermostat_summaries={
+                1001: types.SimpleNamespace(
+                    change_day=types.SimpleNamespace(
+                        baseline_seconds=28800, source_data_end=None
+                    ),
+                    change_day_read_at=None,
+                )
+            },
             thermostat_rows=(
                 {
                     "id": 1001,

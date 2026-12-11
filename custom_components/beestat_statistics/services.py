@@ -282,6 +282,7 @@ async def _async_handle_get_configuration(
         scan_interval_seconds=entry_scan_interval_seconds(entry),
         thermostat_rows=data.thermostat_rows,
         thermostat_settings=data.thermostat_settings,
+        thermostat_summaries=data.thermostats,
         runtime_quality={
             thermostat.thermostat_id: filter_forecast_quality_attributes(
                 forecast_for(data, thermostat, runtime.coordinator.local_tz)
