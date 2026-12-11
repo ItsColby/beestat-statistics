@@ -15,6 +15,10 @@ from custom_components.beestat_statistics import (
     coordinator,
     entity,
 )
+from custom_components.beestat_statistics.import_status import (
+    ImportRecord,
+    ImportResult,
+)
 
 
 class BinarySensorHelpersTest(unittest.TestCase):
@@ -137,16 +141,30 @@ class BinarySensorHelpersTest(unittest.TestCase):
             },
         )
         fake_coordinator = _FakeCoordinator(data)
-        fake_coordinator.last_import_partial = True
-        fake_coordinator.last_import_hourly_coverage_incomplete = True
-        fake_coordinator.last_import_writers = {"hourly_blocked_reason": "pending"}
-        fake_coordinator.last_import_skipped_window_examples = (
-            {
-                "resource": "runtime_sensor",
-                "start": "2026-07-01 00:00:00",
-                "end": "2026-07-02 00:00:00",
-            },
+        import_result = ImportResult(
+            imported_series=1,
+            imported_rows=2,
+            source_rows=3,
+            skipped_windows=1,
+            skipped_runtime_thermostat_windows=0,
+            skipped_runtime_sensor_windows=1,
+            skipped_window_examples=(
+                {
+                    "resource": "runtime_sensor",
+                    "start": "2026-07-01 00:00:00",
+                    "end": "2026-07-02 00:00:00",
+                },
+            ),
+            summary_mode="full",
+            summary_window_start=None,
+            summary_window_end=None,
+            summary_overlap_days=None,
+            summary_fallback_reason=None,
+            cumulative_seed_count=0,
+            hourly_blocked_reason="pending",
+            coverage_incomplete=True,
         )
+        fake_coordinator.import_record = ImportRecord(result=import_result)
 
         entities = binary_sensor._build_entities(fake_coordinator)
         by_key = {
@@ -246,7 +264,9 @@ class BinarySensorHelpersTest(unittest.TestCase):
             partial.extra_state_attributes["last_import_hourly_blocked_reason"],
             "pending",
         )
-        fake_coordinator.last_import_writers = None
+        fake_coordinator.import_record = ImportRecord(
+            result=replace(import_result, hourly_blocked_reason=None)
+        )
         self.assertIsNone(
             partial.extra_state_attributes["last_import_hourly_blocked_reason"]
         )
@@ -352,10 +372,4 @@ class _FakeCoordinator:
         self.last_update_success = True
         self.local_tz = ZoneInfo("America/New_York")
         self.cloud_data_stale_threshold_minutes = 420
-        self.last_import_partial = False
-        self.last_import_skipped_windows = 0
-        self.last_import_skipped_runtime_thermostat_windows = 0
-        self.last_import_skipped_runtime_sensor_windows = 0
-        self.last_import_skipped_window_examples = ()
-        self.last_import_hourly_coverage_incomplete = False
-        self.last_import_writers = None
+        self.import_record = ImportRecord()

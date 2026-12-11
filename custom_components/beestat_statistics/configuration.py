@@ -5,19 +5,21 @@ from __future__ import annotations
 from collections.abc import Mapping
 from copy import deepcopy
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .config_model import (
     BeestatConfig,
     ConfiguredSensor,
     ConfiguredThermostat,
-    filter_boundary_status,
 )
 from .config_payload import saved_override_collection
 from .config_rows import rows_by_thermostat_id, safe_mapping, safe_scalar
 from .const import CONF_SENSORS, CONF_THERMOSTATS
 from .profile import schedule_profile_payload, schedule_profiles_by_ref
 from .thermostat_settings import ThermostatSettingsSnapshot
+
+if TYPE_CHECKING:
+    from .coordinator import ThermostatRuntimeSummary
 
 
 def configuration_response(
@@ -31,6 +33,7 @@ def configuration_response(
     thermostat_rows: tuple[dict[str, Any], ...] = (),
     thermostat_settings: Mapping[int, ThermostatSettingsSnapshot] | None = None,
     runtime_quality: Mapping[int, dict[str, object]] | None = None,
+    thermostat_summaries: Mapping[int, ThermostatRuntimeSummary] | None = None,
     hourly_statistics: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return the complete non-secret saved and effective configuration."""
@@ -56,7 +59,12 @@ def configuration_response(
         "effective_configuration": {
             "thermostats": [
                 {
-                    **(configured := _configured_thermostat(thermostat)),
+                    **(
+                        configured := _configured_thermostat(
+                            thermostat,
+                            (thermostat_summaries or {}).get(thermostat.thermostat_id),
+                        )
+                    ),
                     **(
                         quality := (runtime_quality or {}).get(
                             thermostat.thermostat_id, {}
@@ -166,7 +174,12 @@ def _saved_overrides(
     }
 
 
-def _configured_thermostat(thermostat: ConfiguredThermostat) -> dict[str, Any]:
+def _configured_thermostat(
+    thermostat: ConfiguredThermostat,
+    summary: ThermostatRuntimeSummary | None,
+) -> dict[str, Any]:
+    change_day = summary.change_day if summary else None
+    read_at = summary.change_day_read_at if summary else None
     return {
         "thermostat_id": thermostat.thermostat_id,
         "slug": thermostat.slug,
@@ -178,15 +191,15 @@ def _configured_thermostat(thermostat: ConfiguredThermostat) -> dict[str, Any]:
         "filter_changed_entity_id": thermostat.filter_changed_entity_id,
         "filter_changed_date": _json_value(thermostat.filter_changed_date),
         "filter_changed_at": _json_value(thermostat.filter_changed_at),
-        "filter_boundary_status": filter_boundary_status(thermostat),
+        "filter_boundary_status": (
+            "legacy_date_only" if thermostat.filter_changed_at is None else None
+        ),
         "filter_change_day_runtime_baseline_seconds": (
-            thermostat.filter_change_day_runtime_baseline_seconds
+            change_day.baseline_seconds if change_day else None
         ),
-        "filter_change_boundary_reconciled_at": _json_value(
-            thermostat.filter_change_boundary_reconciled_at
-        ),
+        "filter_change_boundary_reconciled_at": _json_value(read_at),
         "filter_change_boundary_source_data_end": _json_value(
-            thermostat.filter_change_boundary_source_data_end
+            change_day.source_data_end if change_day else None
         ),
         "filter_change_event": thermostat.filter_change_event.as_dict()
         if thermostat.filter_change_event

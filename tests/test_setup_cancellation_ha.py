@@ -229,7 +229,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
                 await old_runtime.importer.async_import_statistics()
 
             old_data = old_runtime.coordinator.data
-            old_context = old_runtime.coordinator.capture_temporal_context()
+            old_local_tz = old_runtime.coordinator.local_tz
             completed_io = list(client.mock_calls)
             release.set()
             await hass.config.async_update(time_zone="America/New_York")
@@ -241,7 +241,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
 
             assert client.mock_calls == completed_io
             assert old_runtime.coordinator.data is old_data
-            assert old_runtime.coordinator.local_tz == old_context.local_tz
+            assert old_runtime.coordinator.local_tz == old_local_tz
             assert entry.options is saved_options
             recorder_write.assert_not_called()
 
@@ -261,7 +261,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
             )
             result = await new_runtime.importer.async_import_statistics(skip_sync=True)
             assert result.imported_rows > 0
-            assert new_runtime.coordinator.last_import_success_at is not None
+            assert new_runtime.coordinator.import_record.finished_at is not None
             assert recorder_write.called
             assert old_runtime.coordinator.data is old_data
         finally:

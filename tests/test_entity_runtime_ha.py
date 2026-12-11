@@ -18,6 +18,7 @@ import attr
 import pytest
 from homeassistant.const import (
     CONF_API_KEY,
+    MATCH_ALL,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -448,7 +449,7 @@ async def test_temperature_listener_updates_filter_uncertainty_without_revision_
     }
     hass.config_entries.async_update_entry(entry, options=options)
     coordinator._filter_day_cache[1] = (
-        (changed, "UTC"),
+        (changed,),
         tuple(
             {
                 "timestamp": (changed + timedelta(minutes=5 * index)).isoformat(),
@@ -456,6 +457,7 @@ async def test_temperature_listener_updates_filter_uncertainty_without_revision_
             }
             for index in range(288)
         ),
+        now,
     )
     coordinator.data = coordinator._build_runtime_data(
         [],
@@ -975,7 +977,7 @@ async def test_state_attributes_are_excluded_from_the_recorder(
         for entity in entities[domain]:
             attributes = entity.extra_state_attributes or {}
             with_attributes += bool(attributes)
-            assert attributes.keys() <= entity._unrecorded_attributes, (
+            assert entity._unrecorded_attributes == frozenset({MATCH_ALL}), (
                 f"{domain}/{entity.unique_id}"
             )
         assert with_attributes, f"no {domain} entity exposes attributes"

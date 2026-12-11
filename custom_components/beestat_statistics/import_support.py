@@ -35,6 +35,7 @@ from .const import (
 from .coordinator import BeestatRuntimeData
 from .filter_runtime import parse_source_datetime
 from .import_evidence import SkippedWindowEvidence
+from .import_status import ImportResult
 from .runtime import BeestatStatisticsConfigEntry
 from .statistics_builder import (
     CumulativeStatisticSeed,
@@ -92,27 +93,6 @@ class PreparedImport:
     source_rows: int
     skipped_windows: SkippedWindowEvidence
     series: list[StatisticsSeries]
-
-
-@dataclass(frozen=True, slots=True)
-class ImportResult:
-    """Summary of one import pass."""
-
-    imported_series: int
-    imported_rows: int
-    source_rows: int
-    skipped_windows: int
-    skipped_runtime_thermostat_windows: int
-    skipped_runtime_sensor_windows: int
-    skipped_window_examples: tuple[dict[str, str], ...]
-    summary_mode: str
-    summary_window_start: str | None
-    summary_window_end: str | None
-    summary_overlap_days: int | None
-    summary_fallback_reason: str | None
-    cumulative_seed_count: int
-    hourly_blocked_reason: str | None = None
-    coverage_incomplete: bool = False
 
 
 def _combined_import_result(

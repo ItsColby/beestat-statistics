@@ -29,11 +29,6 @@ CONF_CLIMATE_ENTITY_REF = "climate_entity_ref"
 CONF_ENABLED = "enabled"
 CONF_HOURLY_HISTORY = "hourly_history"
 CONF_HOURLY_HISTORY_ADOPTION = "hourly_history_adoption"
-CONF_FILTER_CHANGE_BOUNDARY_RECONCILED_AT = "filter_change_boundary_reconciled_at"
-CONF_FILTER_CHANGE_BOUNDARY_SOURCE_DATA_END = "filter_change_boundary_source_data_end"
-CONF_FILTER_CHANGE_DAY_RUNTIME_BASELINE_SECONDS = (
-    "filter_change_day_runtime_baseline_seconds"
-)
 CONF_FILTER_CHANGE_EVENT = "filter_change_event"
 CONF_FILTER_CHANGED_AT = "filter_changed_at"
 CONF_FILTER_CHANGED_ENTITY_ID = "filter_changed_entity_id"

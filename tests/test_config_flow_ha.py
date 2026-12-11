@@ -1856,15 +1856,16 @@ async def test_native_filter_date_exposes_and_updates_click_boundary(
         slug="zone_a",
         filter_changed_date=changed_at.date(),
         filter_changed_at=changed_at,
-        filter_change_day_runtime_baseline_seconds=7200.0,
-        filter_change_boundary_reconciled_at=reconciled_at,
-        filter_change_boundary_source_data_end=source_data_end,
     )
     summary = types.SimpleNamespace(
         filter_changed_date=changed_at.date(),
         filter_changed_source="home_assistant_override",
         filter_runtime_hours=None,
         recent_runtime_hours_per_day=None,
+        change_day=types.SimpleNamespace(
+            baseline_seconds=7200.0, source_data_end=source_data_end
+        ),
+        change_day_read_at=reconciled_at,
     )
     coordinator = types.SimpleNamespace(
         hass=hass,

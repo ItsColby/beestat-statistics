@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from homeassistant.components.date import DateEntity
-from homeassistant.const import EntityCategory
+from homeassistant.const import MATCH_ALL, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -21,7 +21,6 @@ from .entity import (
 )
 from .entry_options import async_set_filter_changed_date
 from .filter_forecast import (
-    FILTER_FORECAST_QUALITY_FIELDS,
     filter_forecast_quality_attributes,
     forecast_for,
 )
@@ -65,20 +64,7 @@ class BeestatFilterChangedDate(
     _attr_has_entity_name = True
     _attr_translation_key = "filter_changed_date"
     _attr_entity_category = EntityCategory.CONFIG
-    _unrecorded_attributes = frozenset(
-        {
-            *FILTER_FORECAST_QUALITY_FIELDS,
-            "source",
-            "home_assistant_override_date",
-            "filter_changed_at",
-            "change_day_runtime_baseline_seconds",
-            "boundary_reconciled_at",
-            "boundary_source_data_end",
-            "boundary_precision_minutes",
-            "legacy_helper_entity_id",
-            "filter_change_event",
-        }
-    )
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(
         self,
@@ -127,6 +113,7 @@ class BeestatFilterChangedDate(
         if summary is None or thermostat is None:
             return None
         forecast = forecast_for(data, thermostat, self.coordinator.local_tz)
+        change_day = summary.change_day
         return {
             "source": summary.filter_changed_source,
             "home_assistant_override_date": isoformat_or_none(
@@ -134,13 +121,11 @@ class BeestatFilterChangedDate(
             ),
             "filter_changed_at": isoformat_or_none(thermostat.filter_changed_at),
             "change_day_runtime_baseline_seconds": (
-                thermostat.filter_change_day_runtime_baseline_seconds
+                change_day.baseline_seconds if change_day else None
             ),
-            "boundary_reconciled_at": isoformat_or_none(
-                thermostat.filter_change_boundary_reconciled_at
-            ),
+            "boundary_reconciled_at": isoformat_or_none(summary.change_day_read_at),
             "boundary_source_data_end": isoformat_or_none(
-                thermostat.filter_change_boundary_source_data_end
+                change_day.source_data_end if change_day else None
             ),
             "boundary_precision_minutes": (
                 _BOUNDARY_PRECISION_MINUTES

@@ -46,7 +46,6 @@ from .const import (
 from .coordinator import (
     BeestatRuntimeData,
     BeestatRuntimeDataCoordinator,
-    TemporalContext,
 )
 from .hourly_history_contract import HourlyHistoryError
 from .hourly_history_query import async_history_response
@@ -64,8 +63,8 @@ from .import_evidence import (
     SkippedWindowEvidence,
     SkippedWindowResource,
 )
+from .import_status import ImportResult
 from .import_support import (
-    ImportResult,
     PreparedImport,
     SummaryImportPlan,
     _account_identity,
@@ -101,7 +100,7 @@ from .statistics_builder import (
 
 _LOGGER = logging.getLogger(__name__)
 
-_IMPORT_TEMPORAL_CONTEXT_ATTEMPTS = 3
+_IMPORT_PREPARE_ATTEMPTS = 3
 
 
 class BeestatStatisticsImporter:
@@ -147,9 +146,9 @@ class BeestatStatisticsImporter:
         """Project the hourly contract and quantities without a provider read."""
         entry = self._coordinator.beestat_config_entry
         data = self._coordinator.data
-        temporal = self._coordinator.capture_temporal_context()
+        evaluated_at = datetime.now(UTC)
         return history_configuration(
-            self._hourly_inventory(temporal.evaluated_at),
+            self._hourly_inventory(evaluated_at),
             _account_identity(entry, data),
         )
 
@@ -170,16 +169,16 @@ class BeestatStatisticsImporter:
         self._history_entry_available()
         entry = self._coordinator.beestat_config_entry
         data = self._coordinator.data
-        temporal = self._coordinator.capture_temporal_context()
-        inventory = self._hourly_inventory(temporal.evaluated_at)
+        evaluated_at = datetime.now(UTC)
+        inventory = self._hourly_inventory(evaluated_at)
         return await async_history_response(
             self._hourly.recorder,
             request,
             inventory.descriptors,
             {
                 "identity": _account_identity(entry, data),
-                "timezone": temporal.local_tz.key,
-                "evaluated_at": temporal.evaluated_at.isoformat(),
+                "timezone": self._coordinator.local_tz.key,
+                "evaluated_at": evaluated_at.isoformat(),
                 "adoption": adoption(entry),
             },
         )
@@ -193,12 +192,12 @@ class BeestatStatisticsImporter:
             entry = self._coordinator.beestat_config_entry
             if not enabled(entry):
                 raise HourlyHistoryError("history_disabled")
-            temporal = self._coordinator.capture_temporal_context()
+            evaluated_at = datetime.now(UTC)
             result = await self._hourly.async_import_points(
-                self._hourly_inventory(temporal.evaluated_at),
+                self._hourly_inventory(evaluated_at),
                 self._coordinator.data,
                 request,
-                evaluated_at=temporal.evaluated_at,
+                evaluated_at=evaluated_at,
             )
             self._set_hourly_status("idle")
             return result
@@ -217,13 +216,13 @@ class BeestatStatisticsImporter:
         entry = self._coordinator.beestat_config_entry
         if not enabled(entry):
             return None, frozenset()
-        temporal = self._coordinator.capture_temporal_context()
+        evaluated_at = datetime.now(UTC)
         known = frozenset(_hourly_resource_identities(runtime_data.config))
         existing = await self._async_existing_detailed_statistic_ids(
             runtime_data, allowed_legacy_ids=known
         )
-        inventory = self._hourly_inventory(temporal.evaluated_at, existing)
-        self._adopt(inventory, temporal)
+        inventory = self._hourly_inventory(evaluated_at, existing)
+        self._adopt(inventory, evaluated_at)
         if rebuilding:
             return None, inventory.legacy_ids
         self._set_hourly_status("syncing", finished=False)
@@ -232,7 +231,7 @@ class BeestatStatisticsImporter:
             await self._hourly.async_sync(
                 inventory,
                 runtime_data,
-                evaluated_at=temporal.evaluated_at,
+                evaluated_at=evaluated_at,
                 lookback_days=lookback_days,
             )
         except BeestatAuthError:
@@ -249,14 +248,14 @@ class BeestatStatisticsImporter:
             self._set_hourly_status("error" if error else "idle")
         return error, inventory.legacy_ids
 
-    def _adopt(self, inventory: HourlyInventory, temporal: TemporalContext) -> None:
+    def _adopt(self, inventory: HourlyInventory, evaluated_at: datetime) -> None:
         """Record each quantity's timezone, adoption time and identities once."""
         entry = self._coordinator.beestat_config_entry
         saved = adoption(entry)
         added = {
             identifier: {
-                "timezone": temporal.local_tz.key,
-                "adopted_at": temporal.evaluated_at.isoformat(),
+                "timezone": self._coordinator.local_tz.key,
+                "adopted_at": evaluated_at.isoformat(),
                 "statistic_id": descriptor["statistic_id"],
                 "legacy_statistic_ids": list(descriptor["legacy_statistic_ids"]),
             }
@@ -397,27 +396,7 @@ class BeestatStatisticsImporter:
             return result
 
     def _record_import_result(self, result: ImportResult) -> None:
-        self._coordinator.async_record_import_result(
-            imported_series=result.imported_series,
-            imported_rows=result.imported_rows,
-            source_rows=result.source_rows,
-            skipped_windows=result.skipped_windows,
-            skipped_runtime_thermostat_windows=result.skipped_runtime_thermostat_windows,
-            skipped_runtime_sensor_windows=result.skipped_runtime_sensor_windows,
-            skipped_window_examples=result.skipped_window_examples,
-            summary_mode=result.summary_mode,
-            summary_window_start=result.summary_window_start,
-            summary_window_end=result.summary_window_end,
-            summary_overlap_days=result.summary_overlap_days,
-            summary_fallback_reason=result.summary_fallback_reason,
-            cumulative_seed_count=result.cumulative_seed_count,
-            coverage_incomplete=result.coverage_incomplete,
-            writer_result={
-                "legacy_imported_series": result.imported_series,
-                "legacy_imported_rows": result.imported_rows,
-                "hourly_blocked_reason": result.hourly_blocked_reason,
-            },
-        )
+        self._coordinator.async_record_import_result(result)
         _LOGGER.info(
             "Imported %s Beestat rows across %s series; mode=%s hourly_blocked=%s",
             result.imported_rows,
@@ -440,8 +419,8 @@ class BeestatStatisticsImporter:
         """Keep enabled unadmitted quantities on their existing daily writer."""
 
         prepared: PreparedImport | None = None
-        for attempt in range(_IMPORT_TEMPORAL_CONTEXT_ATTEMPTS):
-            temporal_context = self._coordinator.capture_temporal_context()
+        for attempt in range(_IMPORT_PREPARE_ATTEMPTS):
+            evaluated_at = datetime.now(UTC)
             allowed_legacy_ids = (
                 frozenset(_hourly_resource_identities(runtime_data.config))
                 - excluded_legacy_ids
@@ -453,22 +432,19 @@ class BeestatStatisticsImporter:
                 rebuild_start=rebuild_start,
                 rebuild_end=rebuild_end,
                 thermostat_id=thermostat_id,
-                temporal_context=temporal_context,
+                evaluated_at=evaluated_at,
                 allowed_legacy_ids=allowed_legacy_ids,
             )
-            if (
-                self._coordinator.temporal_context_is_current(temporal_context)
-                and runtime_data.config == self._coordinator.data.config
-            ):
+            if runtime_data.config == self._coordinator.data.config:
                 break
-            if attempt + 1 == _IMPORT_TEMPORAL_CONTEXT_ATTEMPTS:
+            if attempt + 1 == _IMPORT_PREPARE_ATTEMPTS:
                 raise RuntimeError(
-                    "Home Assistant timezone or writer configuration changed repeatedly during "
+                    "Writer configuration changed repeatedly during "
                     "Beestat statistics import"
                 )
             _LOGGER.info(
-                "Restarting Beestat statistics preparation after a Home "
-                "Assistant timezone change"
+                "Restarting Beestat statistics preparation after a writer "
+                "configuration change"
             )
             runtime_data = self._coordinator.data
 
@@ -512,7 +488,7 @@ class BeestatStatisticsImporter:
         rebuild_start: dt_date | None,
         rebuild_end: dt_date | None,
         thermostat_id: int | None,
-        temporal_context: TemporalContext,
+        evaluated_at: datetime,
         allowed_legacy_ids: frozenset[str],
     ) -> PreparedImport:
         """Prepare one coherent local-time import before Recorder writes."""
@@ -523,7 +499,7 @@ class BeestatStatisticsImporter:
         summary_plan = await self._async_summary_import_plan(
             runtime_data,
             force_full_summary=force_full_summary,
-            temporal_context=temporal_context,
+            evaluated_at=evaluated_at,
             existing_statistic_ids=existing_statistic_ids,
             allowed_legacy_ids=allowed_legacy_ids,
         )
@@ -540,7 +516,7 @@ class BeestatStatisticsImporter:
             start_day=rebuild_start,
             end_day=rebuild_end,
             thermostat_id=thermostat_id,
-            temporal_context=temporal_context,
+            evaluated_at=evaluated_at,
             allowed_statistic_ids=allowed_legacy_ids,
         )
         sensor_rows_by_id = await self._async_fetch_point_rows(
@@ -551,14 +527,14 @@ class BeestatStatisticsImporter:
             start_day=rebuild_start,
             end_day=rebuild_end,
             thermostat_id=thermostat_id,
-            temporal_context=temporal_context,
+            evaluated_at=evaluated_at,
             allowed_statistic_ids=allowed_legacy_ids,
         )
         series = build_statistics(
             summary_rows,
             thermostat_rows_by_id,
             sensor_rows_by_id,
-            temporal_context.local_tz,
+            self._coordinator.local_tz,
             runtime_data.config,
             existing_statistic_ids=existing_statistic_ids,
         )
@@ -573,7 +549,7 @@ class BeestatStatisticsImporter:
                 series,
                 start_day=rebuild_start,
                 end_day=rebuild_end,
-                local_tz=temporal_context.local_tz,
+                local_tz=self._coordinator.local_tz,
             )
         return PreparedImport(
             summary_plan=summary_plan,
@@ -589,7 +565,7 @@ class BeestatStatisticsImporter:
         runtime_data: BeestatRuntimeData,
         *,
         force_full_summary: bool,
-        temporal_context: TemporalContext,
+        evaluated_at: datetime,
         existing_statistic_ids: frozenset[str],
         allowed_legacy_ids: frozenset[str],
     ) -> SummaryImportPlan:
@@ -620,15 +596,13 @@ class BeestatStatisticsImporter:
             )
 
         latest_day = min(
-            value.astimezone(temporal_context.local_tz).date()
+            value.astimezone(self._coordinator.local_tz).date()
             for value in latest_by_id.values()
         )
         window_start = latest_day - timedelta(days=DEFAULT_SUMMARY_OVERLAP_DAYS)
         window_end = (
             latest_iso_date(cached_rows)
-            or temporal_context.evaluated_at.astimezone(
-                temporal_context.local_tz
-            ).date()
+            or evaluated_at.astimezone(self._coordinator.local_tz).date()
         )
         if window_start > window_end:
             return await self._async_full_summary_plan(
@@ -639,7 +613,7 @@ class BeestatStatisticsImporter:
             statistic_ids,
             seed_day=window_start - timedelta(days=1),
             window_start=window_start,
-            local_tz=temporal_context.local_tz,
+            local_tz=self._coordinator.local_tz,
         )
         if len(seeds) != len(statistic_ids):
             return await self._async_full_summary_plan(
@@ -763,15 +737,15 @@ class BeestatStatisticsImporter:
         start_day: dt_date | None = None,
         end_day: dt_date | None = None,
         thermostat_id: int | None = None,
-        temporal_context: TemporalContext,
+        evaluated_at: datetime,
         allowed_statistic_ids: frozenset[str],
     ) -> dict[int, list[dict[str, Any]]]:
         start, end = _point_window(
             lookback_days,
-            temporal_context.local_tz,
+            self._coordinator.local_tz,
             start_day,
             end_day,
-            evaluated_at=temporal_context.evaluated_at,
+            evaluated_at=evaluated_at,
         )
         thermostat_data_end = _thermostat_data_end_map(runtime_data.thermostat_rows)
 

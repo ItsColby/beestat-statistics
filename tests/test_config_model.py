@@ -471,9 +471,8 @@ class ConfigModelTest(unittest.TestCase):
                 self.assertEqual(
                     thermostat.filter_changed_date.isoformat(), "2026-07-05"
                 )
-                self.assertIsNone(thermostat.filter_change_day_runtime_baseline_seconds)
 
-    def test_thermostat_override_parses_exact_filter_boundary_metadata(self) -> None:
+    def test_thermostat_override_ignores_retired_boundary_fields(self) -> None:
         config = config_model.build_beestat_config(
             FakeHass({}),
             thermostat_rows=({"id": 1001, "name": "Zone A"},),
@@ -497,19 +496,11 @@ class ConfigModelTest(unittest.TestCase):
         )
 
         thermostat = config.thermostats[0]
-        self.assertEqual(thermostat.filter_change_day_runtime_baseline_seconds, 28800)
         self.assertEqual(
             thermostat.filter_changed_at.isoformat(),
             "2026-07-05T21:48:00+00:00",
         )
-        self.assertEqual(
-            thermostat.filter_change_boundary_reconciled_at.isoformat(),
-            "2026-07-05T22:05:00+00:00",
-        )
-        self.assertEqual(
-            thermostat.filter_change_boundary_source_data_end.isoformat(),
-            "2026-07-05T21:50:00+00:00",
-        )
+        self.assertFalse(hasattr(thermostat, "filter_change_boundary_reconciled_at"))
 
     def test_thermostat_filter_forecast_options_default_and_override(self) -> None:
         default_config = config_model.build_beestat_config(
@@ -558,7 +549,6 @@ class ConfigModelTest(unittest.TestCase):
                 "thermostats": [
                     {
                         "id": 1001,
-                        "filter_change_day_runtime_baseline_seconds": "Infinity",
                         "filter_lifetime_runtime_hours": "NaN",
                         "filter_max_age_days": "Infinity",
                         "filter_notice_days": float("nan"),
@@ -568,7 +558,6 @@ class ConfigModelTest(unittest.TestCase):
         )
 
         thermostat = config.thermostats[0]
-        self.assertIsNone(thermostat.filter_change_day_runtime_baseline_seconds)
         self.assertEqual(thermostat.filter_lifetime_runtime_hours, 250.0)
         self.assertEqual(thermostat.filter_max_age_days, 90)
         self.assertEqual(thermostat.filter_notice_days, 7)

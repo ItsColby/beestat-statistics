@@ -13,14 +13,17 @@ from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.helpers.recorder import get_instance
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed_exact,
 )
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.beestat_statistics import importer as importer_module
 from custom_components.beestat_statistics.api import (
@@ -52,8 +55,11 @@ from custom_components.beestat_statistics.import_evidence import (
     MAX_TRANSIENT_WINDOW_FAILURES,
     SkippedWindowEvidence,
 )
+from custom_components.beestat_statistics.import_status import (
+    ImportResult,
+    import_status_attributes,
+)
 from custom_components.beestat_statistics.import_support import (
-    PreparedImport,
     SummaryImportPlan,
     _dedupe_rows,
     _hourly_resource_identities,
@@ -71,7 +77,6 @@ from custom_components.beestat_statistics.sensor import (
 )
 from custom_components.beestat_statistics.statistics_builder import (
     CumulativeStatisticSeed,
-    StatisticsSeries,
     _summary_rows_by_thermostat,
     build_statistics,
 )
@@ -111,34 +116,32 @@ async def test_import_writer_status_is_detached_projected_and_cleared(
         entity_namespace=None,
     )
     platform.config_entry = entry
-    metrics = {
-        "imported_series": 1,
-        "imported_rows": 2,
-        "source_rows": 24,
-        "skipped_windows": 0,
-        "skipped_runtime_thermostat_windows": 0,
-        "skipped_runtime_sensor_windows": 0,
-        "skipped_window_examples": (),
-        "summary_mode": "windowed",
-        "summary_window_start": None,
-        "summary_window_end": None,
-        "summary_overlap_days": 7,
-        "summary_fallback_reason": None,
-        "cumulative_seed_count": 0,
-    }
-    writers = {
+    result = ImportResult(
+        imported_series=1,
+        imported_rows=2,
+        source_rows=24,
+        skipped_windows=0,
+        skipped_runtime_thermostat_windows=0,
+        skipped_runtime_sensor_windows=0,
+        skipped_window_examples=(),
+        summary_mode="windowed",
+        summary_window_start=None,
+        summary_window_end=None,
+        summary_overlap_days=7,
+        summary_fallback_reason=None,
+        cumulative_seed_count=0,
+        hourly_blocked_reason="incomplete_coverage",
+        coverage_incomplete=True,
+    )
+    expected = {
         "legacy_imported_series": 1,
         "legacy_imported_rows": 2,
         "hourly_blocked_reason": "incomplete_coverage",
     }
-    expected = dict(writers)
     try:
         await platform.async_add_entities([status])
-        assert coordinator.last_import_writers is None
-        coordinator.async_record_import_result(
-            **metrics, writer_result=writers, coverage_incomplete=True
-        )
-        writers["legacy_imported_rows"] = 999
+        assert coordinator.import_record.result is None
+        coordinator.async_record_import_result(result)
         await hass.async_block_till_done()
         state = hass.states.get(status.entity_id)
         assert state.attributes["last_import_writers"] == expected
@@ -146,7 +149,10 @@ async def test_import_writer_status_is_detached_projected_and_cleared(
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
         assert diagnostics["coordinator"]["last_import_writers"] == expected
         diagnostics["coordinator"]["last_import_writers"]["legacy_imported_rows"] = 888
-        assert coordinator.last_import_writers == expected
+        assert (
+            import_status_attributes(coordinator.import_record)["last_import_writers"]
+            == expected
+        )
 
         coordinator.async_record_import_error(RuntimeError("whole import failed"))
         await hass.async_block_till_done()
@@ -155,8 +161,10 @@ async def test_import_writer_status_is_detached_projected_and_cleared(
         )
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
         assert diagnostics["coordinator"]["last_import_writers"] is None
-        coordinator.async_record_import_result(**metrics)
-        assert coordinator.last_import_writers is None
+        coordinator.async_record_import_result(
+            replace(result, coverage_incomplete=False, hourly_blocked_reason=None)
+        )
+        assert coordinator.import_record.failed is False
         assert client.calls == []
     finally:
         await platform.async_reset()
@@ -328,7 +336,7 @@ async def test_sensor_runtime_is_read_once_for_all_enabled_statistics(
         skipped_windows,
         start_day=date(2026, 7, 1),
         thermostat_id=1,
-        temporal_context=coordinator.capture_temporal_context(),
+        evaluated_at=datetime.now(UTC),
         allowed_statistic_ids=frozenset(
             base for base in _hourly_resource_identities(data.config)
         ),
@@ -415,9 +423,9 @@ async def test_legacy_partition_filters_acquisition_without_changing_output(
     summary = [{"thermostat_id": 1, "date": "2026-07-01", "sum_fan": 3600}]
     all_legacy_ids = frozenset(base for base in _hourly_resource_identities(config))
     owned_ids = all_legacy_ids if selected is None else selected
-    temporal_context = coordinator.capture_temporal_context()
+    evaluated_at = datetime.now(UTC)
     expected = build_statistics(
-        summary, thermostat_rows, sensor_rows, temporal_context.local_tz, config
+        summary, thermostat_rows, sensor_rows, coordinator.local_tz, config
     )
     with (
         patch.object(
@@ -440,7 +448,7 @@ async def test_legacy_partition_filters_acquisition_without_changing_output(
             rebuild_start=None,
             rebuild_end=None,
             thermostat_id=None,
-            temporal_context=temporal_context,
+            evaluated_at=evaluated_at,
             allowed_legacy_ids=owned_ids,
         )
     assert [
@@ -750,7 +758,7 @@ async def test_unload_cancels_active_and_queued_service_imports_before_recorder_
         assert all(isinstance(outcome, asyncio.CancelledError) for outcome in outcomes)
         refresh.assert_awaited_once()
         write.assert_not_called()
-        assert coordinator.last_import_success_at is None
+        assert coordinator.import_record.finished_at is None
         with pytest.raises(RuntimeError, match="config entry is unloaded"):
             await importer.async_import_statistics(skip_sync=True)
 
@@ -1003,9 +1011,7 @@ def _filter_uncertainty_data(
         }
         for index in range(108)
     )
-    coordinator._filter_day_cache = {
-        1: ((changed_at, coordinator.local_tz.key), points)
-    }
+    coordinator._filter_day_cache = {1: ((changed_at,), points, evaluated_at)}
     return coordinator._build_runtime_data(
         [],
         [{"id": 1, "name": "Zone A", "data_end": "2026-07-01T12:55:00Z"}],
@@ -1498,246 +1504,32 @@ async def test_midnight_quality_update_rearms_real_timer_for_next_schedule_chang
         await entry._async_process_on_unload(hass)
 
 
-@pytest.mark.parametrize(
-    ("now", "time_zone", "window_changed"),
-    [
-        (datetime(2026, 7, 1, 1, tzinfo=UTC), "Europe/London", True),
-        (datetime(2026, 7, 1, 17, tzinfo=UTC), "America/Chicago", False),
-    ],
-    ids=["cross_local_date", "same_local_date"],
-)
-async def test_core_time_zone_update_reschedules_and_dispatches_changed_rate_window(
-    hass: HomeAssistant,
-    freezer: Any,
-    now: datetime,
-    time_zone: str,
-    window_changed: bool,
-) -> None:
-    freezer.move_to(now)
-    entry, coordinator, client = _coordinator_data(hass, evaluated_at=now)
-    scheduled: list[tuple[datetime, Mock]] = []
-
-    def track_projection(_hass, _action, deadline):
-        cancel = Mock()
-        scheduled.append((deadline, cancel))
-        return cancel
-
-    updates: list[str] = []
-    coordinator.async_add_listener(lambda: updates.append("updated"))
-    before_rate = coordinator.data.thermostats[1].recent_runtime_rate
-    try:
-        with patch(
-            "custom_components.beestat_statistics.coordinator."
-            "async_track_point_in_utc_time",
-            side_effect=track_projection,
-        ):
-            _async_track_time_zone_updates(hass, entry, coordinator)
-            coordinator._async_schedule_projection_boundary(coordinator.data)
-            assert coordinator.capture_temporal_context().local_tz == ZoneInfo(
-                "America/New_York"
-            )
-
-            await hass.config.async_update(time_zone=time_zone)
-            await hass.async_block_till_done()
-
-        assert coordinator.local_tz == ZoneInfo(time_zone)
-        assert coordinator.capture_temporal_context().local_tz == ZoneInfo(time_zone)
-        rate = coordinator.data.thermostats[1].recent_runtime_rate
-        assert rate is not None
-        assert rate.hours_per_day is None
-        assert rate.complete_days == 0
-        assert rate.excluded_days == 30
-        assert rate.window_end == now.astimezone(
-            ZoneInfo(time_zone)
-        ).date() - timedelta(days=1)
-        assert (rate != before_rate) is window_changed
-        assert client.calls == []
-        assert updates == (["updated"] if window_changed else [])
-        assert len(scheduled) == 2
-        scheduled[0][1].assert_called_once_with()
-    finally:
-        await entry._async_process_on_unload(hass)
-    scheduled[1][1].assert_called_once_with()
-    await hass.config.async_update(time_zone="Asia/Tokyo")
-    await hass.async_block_till_done()
-    assert coordinator.local_tz == ZoneInfo(time_zone)
-    assert len(scheduled) == 2
-
-
 @pytest.mark.usefixtures("unload_entries")
-async def test_import_restarts_before_recorder_write_after_timezone_change(
+async def test_core_time_zone_change_schedules_one_reload(
     hass: HomeAssistant,
     freezer: Any,
 ) -> None:
+    """A different configured zone reloads the entry; an unchanged zone does not."""
+
     now = datetime(2026, 7, 1, 1, tzinfo=UTC)
     freezer.move_to(now)
-    entry, coordinator, client = _coordinator_data(hass, evaluated_at=now)
-    importer = BeestatStatisticsImporter(
-        hass,
-        client,
-        coordinator,
-        point_lookback_days=31,
-    )
+    entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
     _async_track_time_zone_updates(hass, entry, coordinator)
-    attempts: list[tuple[str, ZoneInfo, datetime]] = []
-    writes: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
 
-    async def refresh_runtime(**_kwargs):
-        return coordinator.data
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        await hass.config.async_update(time_zone="America/New_York")
+        await hass.async_block_till_done()
+        reload.assert_not_called()
 
-    async def summary_plan(
-        _runtime_data,
-        *,
-        force_full_summary,
-        temporal_context,
-        existing_statistic_ids,
-        allowed_legacy_ids,
-    ):
-        assert "beestat:zone_a_fan_runtime_hours" in allowed_legacy_ids
-        attempts.append(
-            (
-                "summary",
-                temporal_context.local_tz,
-                temporal_context.evaluated_at,
-            )
-        )
-        return SummaryImportPlan(
-            rows=[],
-            seeds={},
-            mode="full",
-            window_start=None,
-            window_end=None,
-            overlap_days=None,
-            fallback_reason=None,
-        )
-
-    async def point_rows(
-        resource,
-        _lookback_days,
-        _runtime_data,
-        _skipped_windows,
-        **kwargs,
-    ):
-        context = kwargs["temporal_context"]
-        attempts.append((resource, context.local_tz, context.evaluated_at))
-        if resource == "runtime_thermostat" and (
-            sum(name == resource for name, _zone, _at in attempts) == 1
-        ):
-            await hass.config.async_update(time_zone="Europe/London")
-            await hass.async_block_till_done()
-        return {}
-
-    def build_series(
-        _summary, _thermostat, _sensor, local_tz, _config, *, existing_statistic_ids
-    ):
-        attempts.append(("build", local_tz, now))
-        return [
-            StatisticsSeries(
-                metadata={"statistic_id": "beestat:zone_a_fan_runtime_hours"},
-                statistics=[{"start": now}],
-                source_rows=0,
-            )
-        ]
-
-    def add_statistics(_hass, metadata, statistics):
-        writes.append((metadata, list(statistics)))
-
-    with (
-        patch.object(coordinator, "async_refresh_runtime", new=refresh_runtime),
-        patch.object(
-            importer, "_async_existing_detailed_statistic_ids", return_value=frozenset()
-        ),
-        patch.object(importer, "_async_summary_import_plan", new=summary_plan),
-        patch.object(importer, "_async_fetch_point_rows", new=point_rows),
-        patch(
-            "custom_components.beestat_statistics.importer.build_statistics",
-            side_effect=build_series,
-        ),
-        patch(
-            "custom_components.beestat_statistics.importer.async_add_external_statistics",
-            side_effect=add_statistics,
-        ),
-    ):
-        result = await importer.async_import_statistics(skip_sync=True)
-
-    attempt_zones = [zone for _name, zone, _at in attempts]
-    assert attempt_zones[:4] == [ZoneInfo("America/New_York")] * 4
-    assert attempt_zones[4:] == [ZoneInfo("Europe/London")] * 4
-    assert len({at for _name, _zone, at in attempts[:3]}) == 1
-    assert len({at for _name, _zone, at in attempts[4:7]}) == 1
-    assert len(writes) == 1
-    assert result.imported_rows == 1
+        await hass.config.async_update(time_zone="Europe/London")
+        await hass.async_block_till_done()
+        reload.assert_called_once_with(entry.entry_id)
+        assert coordinator.local_tz == ZoneInfo("America/New_York")
 
 
 @pytest.mark.usefixtures("unload_entries")
-async def test_import_timezone_restart_is_bounded_before_recorder_write(
-    hass: HomeAssistant,
-    freezer: Any,
-) -> None:
-    now = datetime(2026, 7, 1, 1, tzinfo=UTC)
-    freezer.move_to(now)
-    _entry, coordinator, client = _coordinator_data(hass, evaluated_at=now)
-    importer = BeestatStatisticsImporter(
-        hass,
-        client,
-        coordinator,
-        point_lookback_days=31,
-    )
-    attempts = 0
-    writes: list[object] = []
-    summary_plan = SummaryImportPlan(
-        rows=[],
-        seeds={},
-        mode="full",
-        window_start=None,
-        window_end=None,
-        overlap_days=None,
-        fallback_reason=None,
-    )
-    prepared = PreparedImport(
-        summary_plan=summary_plan,
-        source_rows=0,
-        skipped_windows=SkippedWindowEvidence(),
-        series=[
-            StatisticsSeries(
-                metadata={"statistic_id": "beestat:zone_a_fan_runtime_hours"},
-                statistics=[{"start": now}],
-                source_rows=0,
-            )
-        ],
-    )
-
-    async def refresh_runtime(**_kwargs):
-        return coordinator.data
-
-    async def prepare_import(*_args, **_kwargs):
-        nonlocal attempts
-        attempts += 1
-        coordinator._timezone_revision += 1
-        return prepared
-
-    with (
-        patch.object(coordinator, "async_refresh_runtime", new=refresh_runtime),
-        patch.object(importer, "_async_prepare_import", new=prepare_import),
-        patch(
-            "custom_components.beestat_statistics.importer.async_add_external_statistics",
-            side_effect=lambda *_args: writes.append(object()),
-        ),
-        pytest.raises(
-            RuntimeError,
-            match="timezone or writer configuration changed repeatedly",
-        ),
-    ):
-        await importer.async_import_statistics(skip_sync=True)
-
-    assert attempts == 3
-    assert writes == []
-
-
-@pytest.mark.usefixtures("unload_entries")
-@pytest.mark.parametrize("change", ["runtime_config", "timezone"])
-async def test_daily_reprepares_current_config_and_calendar_before_submission(
-    hass, freezer, monkeypatch, change
+async def test_daily_reprepares_current_config_before_submission(
+    hass, freezer, monkeypatch
 ):
     now = datetime(2026, 9, 10, 18, 30, tzinfo=UTC)
     freezer.move_to(now)
@@ -1785,20 +1577,15 @@ async def test_daily_reprepares_current_config_and_calendar_before_submission(
         prepared = await original(data, **kwargs)
         prepared_snapshots.append(prepared)
         if len(prepared_snapshots) == 1:
-            if change == "runtime_config":
-                coordinator.data = replace(
-                    coordinator.data,
-                    config=replace(
-                        coordinator.data.config,
-                        sensors=(
-                            replace(
-                                coordinator.data.config.sensors[0], include_voc=False
-                            ),
-                        ),
+            coordinator.data = replace(
+                coordinator.data,
+                config=replace(
+                    coordinator.data.config,
+                    sensors=(
+                        replace(coordinator.data.config.sensors[0], include_voc=False),
                     ),
-                )
-            else:
-                coordinator.async_update_local_timezone(ZoneInfo("UTC"))
+                ),
+            )
         return prepared
 
     monkeypatch.setattr(importer, "_async_prepare_import", prepare)
@@ -1824,23 +1611,11 @@ async def test_daily_reprepares_current_config_and_calendar_before_submission(
         item.statistic_id for item in prepared_snapshots[-1].series
     }
     assert "beestat:zone_a_fan_runtime_hours" not in {key for key, _ in writes}
-    if change == "runtime_config":
-        assert any(
-            item.statistic_id == "beestat:room_voc_concentration"
-            for item in prepared_snapshots[0].series
-        )
-        assert "beestat:room_voc_concentration" not in {key for key, _ in writes}
-    else:
-        first = next(
-            item
-            for item in prepared_snapshots[0].series
-            if item.statistic_id == "beestat:zone_a_cool_runtime_hours"
-        )
-        final = next(
-            rows for key, rows in writes if key == "beestat:zone_a_cool_runtime_hours"
-        )
-        assert first.statistics[0]["start"].astimezone(UTC).hour == 4
-        assert final[0]["start"].astimezone(UTC).hour == 0
+    assert any(
+        item.statistic_id == "beestat:room_voc_concentration"
+        for item in prepared_snapshots[0].series
+    )
+    assert "beestat:room_voc_concentration" not in {key for key, _ in writes}
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -1904,7 +1679,7 @@ async def test_daily_summary_excludes_frozen_inventory_seeds_and_new_stages(
     plan = await importer._async_summary_import_plan(
         coordinator.data,
         force_full_summary=False,
-        temporal_context=coordinator.capture_temporal_context(),
+        evaluated_at=datetime.now(UTC),
         existing_statistic_ids=existing,
         allowed_legacy_ids=allowed,
     )
@@ -1913,3 +1688,115 @@ async def test_daily_summary_excludes_frozen_inventory_seeds_and_new_stages(
     assert set(plan.seeds) == allowed
     assert plan.rows[0]["sum_compressor_cool_2"] == 3600
     full.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("started_recorder", "unload_entries")
+async def test_time_zone_change_mid_import_reloads_and_next_pass_writes_clean_series(
+    hass: HomeAssistant,
+    freezer: Any,
+) -> None:
+    """A reload during preparation cancels that pass; the next pass writes the series."""
+
+    now = datetime(2026, 9, 10, 18, 30, tzinfo=UTC)
+    freezer.move_to(now)
+    summary = [{"thermostat_id": 1, "date": "2026-09-10", "sum_fan": 3600}]
+    statistic_id = "beestat:zone_a_fan_runtime_hours"
+
+    def importer_for(zone: str) -> tuple[Any, BeestatStatisticsImporter]:
+        entry, coordinator, client = _coordinator_data(hass, evaluated_at=now)
+        coordinator.data = replace(coordinator.data, summary_rows=tuple(summary))
+        coordinator._local_tz = ZoneInfo(zone)
+        importer = BeestatStatisticsImporter(
+            hass, client, coordinator, point_lookback_days=1
+        )
+        return entry, importer
+
+    async def run(entry: Any, importer: BeestatStatisticsImporter) -> Any:
+        async def legacy() -> Any:
+            async with importer._lock:
+                return await importer._async_import_legacy(
+                    importer._coordinator.data,
+                    lookback_days=1,
+                    force_full_summary=True,
+                    rebuild_start=None,
+                    rebuild_end=None,
+                    thermostat_id=None,
+                    excluded_legacy_ids=frozenset(),
+                )
+
+        return await entry.async_create_background_task(hass, legacy(), "import")
+
+    async def series() -> list[dict[str, Any]]:
+        await async_wait_recording_done(hass)
+        read = await get_instance(hass).async_add_executor_job(
+            partial(
+                statistics_during_period,
+                hass,
+                datetime(2026, 9, 1, tzinfo=UTC),
+                None,
+                {statistic_id},
+                "hour",
+                None,
+                {"state", "sum"},
+            )
+        )
+        return read.get(statistic_id, [])
+
+    entry, importer = importer_for("America/New_York")
+    _async_track_time_zone_updates(hass, entry, importer._coordinator)
+    reloads = Mock(
+        side_effect=lambda _entry_id: hass.async_create_task(
+            entry._async_process_on_unload(hass), eager_start=False
+        )
+    )
+
+    async def zone_changes_mid_import(*_args: Any, **_kwargs: Any) -> dict[int, Any]:
+        await hass.config.async_update(time_zone="Europe/London")
+        # The scheduled reload unloads the entry, which cancels this wait.
+        await asyncio.wait_for(asyncio.Event().wait(), 5)
+        return {}
+
+    with (
+        patch.object(hass.config_entries, "async_schedule_reload", reloads),
+        patch.object(importer, "_async_fetch_point_rows", zone_changes_mid_import),
+        patch.object(
+            importer,
+            "_async_existing_detailed_statistic_ids",
+            AsyncMock(return_value=frozenset()),
+        ),
+        patch.object(
+            importer,
+            "_async_summary_import_plan",
+            AsyncMock(
+                return_value=SummaryImportPlan.full(summary, fallback_reason="fixture")
+            ),
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await run(entry, importer)
+    reloads.assert_called_once_with(entry.entry_id)
+    assert await series() == []
+
+    next_entry, next_importer = importer_for("Europe/London")
+    with (
+        patch.object(
+            next_importer, "_async_fetch_point_rows", AsyncMock(return_value={})
+        ),
+        patch.object(
+            next_importer,
+            "_async_existing_detailed_statistic_ids",
+            AsyncMock(return_value=frozenset()),
+        ),
+        patch.object(
+            next_importer,
+            "_async_summary_import_plan",
+            AsyncMock(
+                return_value=SummaryImportPlan.full(summary, fallback_reason="fixture")
+            ),
+        ),
+    ):
+        result = await run(next_entry, next_importer)
+    written = await series()
+    assert result.imported_series == 5
+    assert len(written) == 1
+    assert written[0]["start"] == datetime(2026, 9, 9, 23, tzinfo=UTC).timestamp()

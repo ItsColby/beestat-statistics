@@ -36,11 +36,16 @@ def _async_track_time_zone_updates(
     entry: BeestatStatisticsConfigEntry,
     coordinator: BeestatRuntimeDataCoordinator,
 ) -> None:
-    """Reproject cached state when Home Assistant's configured timezone changes."""
+    """Reload the entry when Home Assistant's configured timezone changes.
+
+    The runtime is built around one timezone, so a reload rebuilds every
+    projection instead of reprojecting in place.
+    """
 
     @callback
     def handle_core_config_update(_event: Event[Any]) -> None:
-        coordinator.async_update_local_timezone(ZoneInfo(str(hass.config.time_zone)))
+        if ZoneInfo(str(hass.config.time_zone)) != coordinator.local_tz:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
 
     entry.async_on_unload(
         hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, handle_core_config_update)

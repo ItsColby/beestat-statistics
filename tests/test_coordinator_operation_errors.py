@@ -13,6 +13,10 @@ from custom_components.beestat_statistics.config_model import BeestatConfig
 from custom_components.beestat_statistics.coordinator import (
     BeestatRuntimeDataCoordinator,
 )
+from custom_components.beestat_statistics.import_status import (
+    ImportRecord,
+    ImportResult,
+)
 
 
 class _Client:
@@ -44,8 +48,8 @@ def _coordinator() -> Any:
     async def reconcile(*_args: Any) -> None:
         return None
 
-    coordinator._async_reconcile_pending_filter_boundaries = reconcile
-    coordinator.capture_temporal_context = lambda: SimpleNamespace()
+    coordinator._async_read_filter_change_days = reconcile
+    coordinator.import_record = ImportRecord()
     coordinator._build_runtime_data = MethodType(
         lambda *_args, **_kwargs: SimpleNamespace(), coordinator
     )
@@ -91,19 +95,21 @@ async def _refresh(coordinator: Any) -> Any:
 
 def _record_import_success(coordinator: Any) -> None:
     coordinator.async_record_import_result(
-        imported_series=1,
-        imported_rows=1,
-        source_rows=1,
-        skipped_windows=0,
-        skipped_runtime_thermostat_windows=0,
-        skipped_runtime_sensor_windows=0,
-        skipped_window_examples=(),
-        summary_mode="full",
-        summary_window_start=None,
-        summary_window_end=None,
-        summary_overlap_days=None,
-        summary_fallback_reason=None,
-        cumulative_seed_count=0,
+        ImportResult(
+            imported_series=1,
+            imported_rows=1,
+            source_rows=1,
+            skipped_windows=0,
+            skipped_runtime_thermostat_windows=0,
+            skipped_runtime_sensor_windows=0,
+            skipped_window_examples=(),
+            summary_mode="full",
+            summary_window_start=None,
+            summary_window_end=None,
+            summary_overlap_days=None,
+            summary_fallback_reason=None,
+            cumulative_seed_count=0,
+        )
     )
 
 
