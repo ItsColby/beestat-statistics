@@ -22,6 +22,7 @@ from pytest_homeassistant.components.recorder.common import (
 
 from custom_components.beestat_statistics import hourly_recorder
 from custom_components.beestat_statistics.hourly_history_contract import MAX_HOURS
+from custom_components.beestat_statistics.hourly_history_query import _metadata_agrees
 from custom_components.beestat_statistics.hourly_recorder import (
     HourlyRecorder,
     HourlyRecorderError,
@@ -135,6 +136,15 @@ async def test_bounded_month_snapshot_includes_all_slots_without_predecessor_or_
     assert all(row.sum is None and row.state is None for row in snapshot.rows)
     empty = await adapter.async_snapshot_range(RATE_ID, end + 2 * HOUR, end + 3 * HOUR)
     assert not empty.rows and empty.metadata == snapshot.metadata
+
+
+async def test_native_metadata_agrees_with_the_query_contract(hass):
+    adapter = HourlyRecorder(hass)
+    adapter.submit(_rate_metadata(), (HourlyStatisticRow(START, mean=50.0),))
+    snapshot = await adapter.async_snapshot_range(RATE_ID, START, START + HOUR)
+    representation = {"unit_of_measurement": "%", "unit_class": "unitless"}
+    descriptor = {"statistic_id": RATE_ID, "representation": representation}
+    assert snapshot.rows and _metadata_agrees(descriptor, snapshot.metadata)
 
 
 async def test_mean_only_rate_correction_and_clear_leave_adjacent_hours_unchanged(hass):
