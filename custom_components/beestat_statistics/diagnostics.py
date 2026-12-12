@@ -9,6 +9,7 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 
+from .api import redact_text, redaction_replacements
 from .config_model import ConfiguredThermostat
 from .config_rows import isoformat_or_none
 from .const import (
@@ -61,7 +62,7 @@ TO_REDACT = {
 
 def _coordinator_diagnostics(
     runtime: BeestatStatisticsRuntime | None,
-    redaction_values: tuple[str, ...],
+    replacements: tuple[tuple[str, str], ...],
 ) -> dict[str, Any]:
     """Return coordinator status fields, or their defaults when not loaded."""
 
@@ -72,22 +73,20 @@ def _coordinator_diagnostics(
     writers = imports["last_import_writers"]
     if writers is not None:
         imports["last_import_writers"] = {
-            key: _redacted_text(item, redaction_values)
-            if isinstance(item, str)
-            else item
+            key: redact_text(item, replacements) if isinstance(item, str) else item
             for key, item in writers.items()
         }
     dismiss = dismiss_attributes(
         coordinator.last_filter_alert_dismiss if coordinator else None
     )
-    dismiss["last_filter_alert_dismiss_error"] = _redacted_text(
-        dismiss["last_filter_alert_dismiss_error"], redaction_values
-    )
+    if dismiss_error := dismiss["last_filter_alert_dismiss_error"]:
+        dismiss["last_filter_alert_dismiss_error"] = redact_text(
+            dismiss_error, replacements
+        )
+    last_error = coordinator.last_error if coordinator else None
     return {
         "status": coordinator.status if coordinator else "not_loaded",
-        "last_error": _redacted_text(
-            coordinator.last_error if coordinator else None, redaction_values
-        ),
+        "last_error": redact_text(last_error, replacements) if last_error else None,
         "last_error_at": isoformat_or_none(
             coordinator.last_error_at if coordinator else None
         ),
@@ -110,10 +109,13 @@ async def async_get_config_entry_diagnostics(
 
     runtime: BeestatStatisticsRuntime | None = getattr(entry, "runtime_data", None)
     data = runtime.coordinator.data if runtime else None
-    redaction_values = _redaction_values(entry.data)
+    replacements = redaction_replacements(
+        api_key=str(entry.data.get(CONF_API_KEY) or ""),
+        api_base=str(entry.data.get(CONF_API_BASE) or ""),
+    )
     diagnostics = {
         "entry": _entry_diagnostics(entry),
-        "coordinator": _coordinator_diagnostics(runtime, redaction_values),
+        "coordinator": _coordinator_diagnostics(runtime, replacements),
         "beestat_data": {
             "fetched_at": isoformat_or_none(data.fetched_at) if data else None,
             "sync_success_at": isoformat_or_none(data.sync_success_at)
@@ -232,25 +234,3 @@ def _thermostat_summary_diagnostics(
         "climate_entity_id": thermostat.climate_entity_id,
         "temperature_entity_id": thermostat.temperature_entity_id,
     }
-
-
-def _redaction_values(data: Mapping[str, Any]) -> tuple[str, ...]:
-    values: list[str] = []
-    for key in (CONF_API_KEY, CONF_API_BASE):
-        value = data.get(key)
-        if value in (None, ""):
-            continue
-        text = str(value)
-        values.append(text)
-        if key == CONF_API_BASE:
-            values.append(text.rstrip("/"))
-    return tuple(dict.fromkeys(value for value in values if value))
-
-
-def _redacted_text(value: str | None, redaction_values: tuple[str, ...]) -> str | None:
-    if value is None:
-        return None
-    redacted = value
-    for text in redaction_values:
-        redacted = redacted.replace(text, "REDACTED")
-    return redacted

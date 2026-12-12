@@ -51,13 +51,13 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(secret, str(raised.exception))
 
     def test_response_body_redacts_api_key_and_api_base(self) -> None:
-        replacements = self.api._redaction_replacements(
+        replacements = self.api.redaction_replacements(
             api_key="secret-token",
             api_base="https://api.test/",
         )
 
         self.assertEqual(
-            self.api._redact_text(
+            self.api.redact_text(
                 "request failed for https://api.test/?api_key=secret-token",
                 replacements,
             ),

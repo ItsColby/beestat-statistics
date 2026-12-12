@@ -148,11 +148,13 @@ def _error_text(value: Any) -> str:
     return str(value)
 
 
-def _redaction_replacements(
+def redaction_replacements(
     *,
     api_key: str,
     api_base: str,
 ) -> tuple[tuple[str, str], ...]:
+    """Return the credential and endpoint texts to replace before display."""
+
     replacements: list[tuple[str, str]] = []
     if api_key:
         replacements.append((api_key, "<redacted>"))
@@ -163,7 +165,9 @@ def _redaction_replacements(
     return tuple(replacements)
 
 
-def _redact_text(value: str, replacements: tuple[tuple[str, str], ...]) -> str:
+def redact_text(value: str, replacements: tuple[tuple[str, str], ...]) -> str:
+    """Apply the replacements to one error text."""
+
     redacted = value
     for text, replacement in replacements:
         redacted = redacted.replace(text, replacement)
@@ -299,7 +303,7 @@ class BeestatClient:
         self._session = session
         self._api_key = api_key
         self._api_base = normalize_api_base(api_base).rstrip("/") + "/"
-        self._redactions = _redaction_replacements(
+        self._redactions = redaction_replacements(
             api_key=api_key,
             api_base=self._api_base,
         )
@@ -311,7 +315,7 @@ class BeestatClient:
         """Return an error string safe to expose in Home Assistant state."""
 
         if isinstance(err, BeestatApiError):
-            return _redact_text(str(err), self._redactions)
+            return redact_text(str(err), self._redactions)
         if isinstance(err, TimeoutError):
             return "Beestat request timed out"
         if isinstance(err, aiohttp.ClientError):
