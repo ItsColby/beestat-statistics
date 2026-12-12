@@ -9,7 +9,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from .config_model import ConfiguredThermostat
 from .const import thermostat_entity_unique_id
@@ -148,14 +147,10 @@ class BeestatFilterChangedButton(
         )
 
     async def async_press(self) -> None:
-        """Mark the filter changed and reset runtime at the current boundary."""
+        """Mark the filter changed on the current local date."""
 
         with beestat_error_boundary(self.coordinator, "filter-change button failure"):
-            await async_mark_filter_changed(
-                self.coordinator,
-                self._thermostat_id,
-                dt_util.now(),
-            )
+            await async_mark_filter_changed(self.coordinator, self._thermostat_id)
 
     @property
     def available(self) -> bool:

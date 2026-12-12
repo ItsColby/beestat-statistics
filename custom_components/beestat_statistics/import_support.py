@@ -24,6 +24,7 @@ from .config_payload import thermostat_account_hashes
 from .config_rows import (
     as_bool,
     finite_float_or_none,
+    parse_source_datetime,
     row_resource_id,
 )
 from .const import (
@@ -33,7 +34,6 @@ from .const import (
     THERMOSTAT_QUANTITIES,
 )
 from .coordinator import BeestatRuntimeData
-from .filter_runtime import parse_source_datetime
 from .import_evidence import SkippedWindowEvidence
 from .import_status import ImportResult
 from .runtime import BeestatStatisticsConfigEntry

@@ -1,15 +1,14 @@
-"""Native service persistence and real Recorder correction acceptance tests."""
+"""Recorder rebuild and native date acceptance tests with a real Recorder."""
 
 from __future__ import annotations
 
 import asyncio
 import threading
-import types
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.components.recorder.statistics import (
@@ -21,25 +20,13 @@ from homeassistant.components.recorder.tasks import (
     RecorderTask,
     SynchronizeTask,
 )
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.recorder import get_instance
 from pytest_homeassistant.components.recorder.common import (
     async_wait_recording_done,
 )
 
-from custom_components.beestat_statistics import async_setup
-from custom_components.beestat_statistics.const import (
-    DOMAIN,
-    SERVICE_RECORD_FILTER_CHANGE,
-    SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-)
 from custom_components.beestat_statistics.date import BeestatFilterChangedDate
-from custom_components.beestat_statistics.entry_options import (
-    FilterChangeConflictError,
-    async_mark_filter_changed,
-)
 from custom_components.beestat_statistics.import_support import (
     _hourly_resource_identities,
 )
@@ -49,128 +36,6 @@ from custom_components.beestat_statistics.statistics_builder import (
 )
 from tests.real_time_wait import wait_for_event, wait_within
 from tests.runtime_support import _coordinator_data
-
-
-@pytest.mark.usefixtures("unload_entries")
-async def test_timestamped_action_persists_completion_time_and_safe_replay(
-    hass: HomeAssistant, freezer: Any
-) -> None:
-    now = datetime(2026, 7, 6, 18, tzinfo=UTC)
-    freezer.move_to(now)
-    entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
-    entry.mock_state(hass, ConfigEntryState.LOADED)
-    assert await async_setup(hass, {})
-    changed_at = "2026-07-05T21:48:12.345678+00:00"
-    request = {
-        "config_entry_id": entry.entry_id,
-        "thermostat_id": 1,
-        "changed_at": changed_at,
-        "expected_changed_at": None,
-        "expected_changed_date": None,
-        "expected_request_id": None,
-        "request_id": "qualified-completion-1",
-    }
-    with (
-        patch.object(
-            coordinator,
-            "async_refresh_runtime",
-            new=AsyncMock(side_effect=RuntimeError("offline")),
-        ),
-        patch.object(
-            coordinator, "async_dismiss_filter_alerts", new=AsyncMock(return_value=0)
-        ) as dismiss,
-        patch.object(
-            coordinator, "async_schedule_filter_boundary_reconcile", new=Mock()
-        ),
-    ):
-        result = await hass.services.async_call(
-            DOMAIN,
-            SERVICE_RECORD_FILTER_CHANGE,
-            request,
-            blocking=True,
-            return_response=True,
-        )
-        assert result["status"] == "recorded"
-        assert result["changed_at"] == changed_at
-        assert result["changed_date"] == "2026-07-05"
-        assert result["boundary_status"] == "pending_data"
-        persisted = entry.options["thermostats"][0]
-        assert persisted["filter_changed_at"] == changed_at
-        assert persisted["filter_change_event"]["source"] == "service"
-        assert persisted["filter_change_event"]["recorded_at"] == now.isoformat()
-        replay = await hass.services.async_call(
-            DOMAIN,
-            SERVICE_RECORD_FILTER_CHANGE,
-            request,
-            blocking=True,
-            return_response=True,
-        )
-        assert replay["status"] == "already_recorded"
-        freezer.move_to(now + timedelta(days=40))
-        old_replay = await hass.services.async_call(
-            DOMAIN,
-            SERVICE_RECORD_FILTER_CHANGE,
-            request,
-            blocking=True,
-            return_response=True,
-        )
-        assert old_replay["status"] == "already_recorded"
-        freezer.move_to(now)
-        dismiss.assert_awaited_once()
-        with pytest.raises(ServiceValidationError) as raised:
-            await hass.services.async_call(
-                DOMAIN,
-                SERVICE_RECORD_FILTER_CHANGE,
-                {
-                    **request,
-                    "request_id": "stale-completion",
-                    "changed_at": now.isoformat(),
-                },
-                blocking=True,
-                return_response=True,
-            )
-        assert raised.value.translation_key == "filter_change_boundary_conflict"
-        assert entry.options["thermostats"][0] == persisted
-
-
-@pytest.mark.usefixtures("unload_entries")
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"thermostat_id": 999},
-        {"changed_at": "2026-07-07T00:00:00+00:00"},
-        {"changed_at": "2026-06-01T00:00:00+00:00"},
-        {"expected_changed_date": "2026-07-01"},
-    ],
-)
-async def test_timestamped_action_rejects_invalid_or_stale_request_without_write(
-    hass: HomeAssistant, freezer: Any, changes: dict[str, Any]
-) -> None:
-    now = datetime(2026, 7, 6, 18, tzinfo=UTC)
-    freezer.move_to(now)
-    entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
-    entry.mock_state(hass, ConfigEntryState.LOADED)
-    assert await async_setup(hass, {})
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_RECORD_FILTER_CHANGE,
-            {
-                "config_entry_id": entry.entry_id,
-                "thermostat_id": 1,
-                "changed_at": "2026-07-05T18:00:00+00:00",
-                "expected_changed_at": None,
-                "expected_changed_date": None,
-                "expected_request_id": None,
-                "request_id": "completion",
-                **changes,
-            },
-            blocking=True,
-            return_response=True,
-        )
-    assert entry.options == {}
 
 
 @pytest.mark.usefixtures("unload_entries")
@@ -697,81 +562,16 @@ async def test_all_zero_source_does_not_create_unobserved_detailed_recorder_seri
 
 
 @pytest.mark.usefixtures("unload_entries")
-async def test_repair_rejects_stale_projection_after_new_replacement_is_saved(
-    hass: HomeAssistant, freezer: Any
-) -> None:
-    now = datetime(2026, 7, 6, 18, tzinfo=UTC)
-    freezer.move_to(now)
-    entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    hass.config_entries.async_update_entry(
-        entry, options={"thermostats": [{"id": 1, "filter_changed_date": "2026-07-04"}]}
-    )
-    coordinator.async_rebuild_runtime_from_cached_rows()
-    assert coordinator.data.config.thermostats[0].filter_changed_date == date(
-        2026, 7, 4
-    )
-    entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
-    entry.mock_state(hass, ConfigEntryState.LOADED)
-    assert await async_setup(hass, {})
-    with (
-        patch.object(
-            coordinator,
-            "async_rebuild_runtime_from_cached_rows",
-            side_effect=RuntimeError("cached failure"),
-        ),
-        patch.object(
-            coordinator,
-            "async_refresh_runtime",
-            new=AsyncMock(side_effect=RuntimeError("offline")),
-        ),
-        patch.object(
-            coordinator, "async_dismiss_filter_alerts", new=AsyncMock(return_value=0)
-        ),
-        patch.object(
-            coordinator, "async_schedule_filter_boundary_reconcile", new=Mock()
-        ),
-    ):
-        await async_mark_filter_changed(
-            coordinator, 1, datetime(2026, 7, 5, 18, tzinfo=UTC)
-        )
-        saved = entry.options
-        assert coordinator.data.config.thermostats[0].filter_changed_date == date(
-            2026, 7, 4
-        )
-        with pytest.raises(ServiceValidationError) as raised:
-            await hass.services.async_call(
-                DOMAIN,
-                SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-                {
-                    "config_entry_id": entry.entry_id,
-                    "thermostat_id": 1,
-                    "changed_at": "2026-07-04T18:00:00+00:00",
-                },
-                blocking=True,
-            )
-        assert raised.value.translation_key == "filter_change_boundary_date_mismatch"
-        assert entry.options is saved
-
-
-@pytest.mark.usefixtures("unload_entries")
 async def test_native_date_correction_preserves_upstream_filter_alerts(
     hass: HomeAssistant, freezer: Any
 ) -> None:
     now = datetime(2026, 7, 6, 18, tzinfo=UTC)
     freezer.move_to(now)
     entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    prior_changed_at = "2026-07-05T18:00:00+00:00"
     hass.config_entries.async_update_entry(
         entry,
         options={
-            "thermostats": [
-                {
-                    "id": 1,
-                    "filter_changed_date": "2026-07-05",
-                    "filter_changed_at": prior_changed_at,
-                    "filter_change_day_runtime_baseline_seconds": 3600,
-                }
-            ],
+            "thermostats": [{"id": 1, "filter_changed_date": "2026-07-05"}],
         },
     )
     coordinator.async_rebuild_runtime_from_cached_rows()
@@ -795,60 +595,6 @@ async def test_native_date_correction_preserves_upstream_filter_alerts(
         await entity.async_set_value(date(2026, 7, 4))
         saved = entry.options["thermostats"][0]
         assert saved["filter_changed_date"] == "2026-07-04"
-        assert "filter_changed_at" not in saved
-        assert "filter_change_day_runtime_baseline_seconds" not in saved
-        assert saved["filter_change_event"]["action"] == "correction"
-        assert saved["filter_change_event"]["source"] == "date"
-        assert saved["filter_change_event"]["prior_changed_at"] == prior_changed_at
         assert entity.native_value == date(2026, 7, 4)
         refresh.assert_awaited_once_with(skip_sync=True)
         dismiss.assert_not_awaited()
-
-
-@pytest.mark.usefixtures("unload_entries")
-@pytest.mark.parametrize(
-    ("failure", "error", "key"),
-    [
-        (
-            FilterChangeConflictError("filter_change_conflict"),
-            ServiceValidationError,
-            "filter_change_conflict",
-        ),
-        (RuntimeError("boom"), HomeAssistantError, "beestat_request_failed"),
-    ],
-)
-async def test_repair_action_maps_write_failures_like_record_action(
-    hass: HomeAssistant,
-    freezer: Any,
-    failure: Exception,
-    error: type[HomeAssistantError],
-    key: str,
-) -> None:
-    now = datetime(2026, 7, 6, 18, tzinfo=UTC)
-    freezer.move_to(now)
-    entry, coordinator, _client = _coordinator_data(hass, evaluated_at=now)
-    hass.config_entries.async_update_entry(
-        entry, options={"thermostats": [{"id": 1, "filter_changed_date": "2026-07-04"}]}
-    )
-    coordinator.async_rebuild_runtime_from_cached_rows()
-    entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
-    entry.mock_state(hass, ConfigEntryState.LOADED)
-    assert await async_setup(hass, {})
-    with (
-        patch(
-            "custom_components.beestat_statistics.services.async_mark_filter_changed",
-            new=AsyncMock(side_effect=failure),
-        ),
-        pytest.raises(error) as raised,
-    ):
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-            {
-                "config_entry_id": entry.entry_id,
-                "thermostat_id": 1,
-                "changed_at": "2026-07-04T18:00:00+00:00",
-            },
-            blocking=True,
-        )
-    assert raised.value.translation_key == key

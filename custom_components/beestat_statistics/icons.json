@@ -15,14 +15,8 @@
     "import_statistics": {
       "service": "mdi:database-import"
     },
-    "repair_filter_change_boundary": {
-      "service": "mdi:air-filter"
-    },
     "rebuild_statistics": {
       "service": "mdi:database-refresh"
-    },
-    "record_filter_change": {
-      "service": "mdi:air-filter"
     }
   },
   "entity": {
@@ -46,18 +40,6 @@
         "state": {
           "off": "mdi:check-circle-outline",
           "on": "mdi:alert-circle"
-        }
-      },
-      "filter_due": {
-        "default": "mdi:air-filter",
-        "state": {
-          "on": "mdi:air-filter-alert"
-        }
-      },
-      "filter_due_soon": {
-        "default": "mdi:air-filter",
-        "state": {
-          "on": "mdi:air-filter-alert"
         }
       },
       "follow_me_enabled": {
@@ -188,26 +170,11 @@
       "cold_temperature_alert": {"default": "mdi:snowflake-alert"},
       "cooling_differential": {"default": "mdi:snowflake-thermometer"},
       "cooling_dissipation_time": {"default": "mdi:timer-sand"},
-      "filter_recent_runtime_hours_per_day": {
-        "default": "mdi:clock-outline"
-      },
-      "filter_remaining_runtime_hours": {
-        "default": "mdi:timer-sand"
-      },
-      "filter_runtime_due_date": {
-        "default": "mdi:calendar-clock"
-      },
-      "filter_max_age_due_date": {
-        "default": "mdi:calendar-alert"
-      },
       "filter_due_date": {
         "default": "mdi:calendar-check"
       },
       "filter_days_remaining": {
         "default": "mdi:calendar-clock"
-      },
-      "filter_runtime_hours": {
-        "default": "mdi:air-filter"
       },
       "heat_cool_minimum_delta": {
         "default": "mdi:thermometer-chevron-up"

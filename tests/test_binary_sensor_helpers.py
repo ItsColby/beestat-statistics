@@ -76,10 +76,14 @@ class BinarySensorHelpersTest(unittest.TestCase):
                 1: coordinator.ThermostatRuntimeSummary(
                     latest_date=date(2026, 7, 3),
                     lag_days=2,
-                    filter_changed_date=date(2026, 6, 18),
-                    filter_changed_source="native",
-                    filter_runtime_hours=200,
-                    recent_runtime_hours_per_day=10,
+                    filter_forecast=coordinator.build_filter_forecast(
+                        thermostat,
+                        (),
+                        changed_date=None,
+                        changed_source=None,
+                        today=date(2026, 7, 5),
+                        local_tz=ZoneInfo("UTC"),
+                    ),
                 )
             },
             thermostat_metadata={
@@ -194,8 +198,6 @@ class BinarySensorHelpersTest(unittest.TestCase):
                 self.assertTrue(by_key["active_alert"].is_on)
                 self.assertEqual(by_key["equipment_alert"].is_on, equipment_on)
         data.thermostat_metadata[1] = metadata
-        self.assertFalse(by_key["filter_due"].is_on)
-        self.assertTrue(by_key["filter_due_soon"].is_on)
         self.assertTrue(by_key["runtime_summary_stale"].is_on)
         cloud_stale = by_key["cloud_data_stale"]
         self.assertTrue(cloud_stale.is_on)
@@ -271,105 +273,11 @@ class BinarySensorHelpersTest(unittest.TestCase):
             partial.extra_state_attributes["last_import_hourly_blocked_reason"]
         )
 
-    def test_filter_due_sensor_uses_latest_thermostat_options(self) -> None:
-        old = config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="main",
-            name="Main",
-            filter_lifetime_runtime_hours=1000,
-            filter_max_age_days=1,
-        )
-        summary = coordinator.ThermostatRuntimeSummary(
-            latest_date=date(2026, 7, 5),
-            lag_days=0,
-            filter_changed_date=date(2026, 7, 3),
-            filter_changed_source="native",
-            filter_runtime_hours=10,
-            recent_runtime_hours_per_day=1,
-        )
-        now = datetime(2026, 7, 5, tzinfo=UTC)
-        fake_coordinator, entity = self._filter_due_entity(
-            old,
-            summary,
-            fetched_at=now,
-            projected_at=now,
-        )
-        self.assertTrue(entity.is_on)
-
-        current = replace(old, filter_max_age_days=90)
-        fake_coordinator.data = replace(
-            fake_coordinator.data,
-            config=config_model.BeestatConfig(
-                thermostats=(current,),
-                sensors=(),
-            ),
-        )
-
-        self.assertFalse(entity.is_on)
-
-    def test_filter_due_sensor_uses_local_projection_date(self) -> None:
-        thermostat = config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="zone_a",
-            name="Zone A",
-            filter_max_age_days=1,
-        )
-        summary = coordinator.ThermostatRuntimeSummary(
-            latest_date=date(2026, 7, 5),
-            lag_days=1,
-            filter_changed_date=date(2026, 7, 5),
-            filter_changed_source="native",
-            filter_runtime_hours=0,
-            recent_runtime_hours_per_day=1,
-        )
-        fake_coordinator, entity = self._filter_due_entity(
-            thermostat,
-            summary,
-            fetched_at=datetime(2026, 7, 5, 12, tzinfo=UTC),
-            projected_at=datetime(2026, 7, 6, 3, tzinfo=UTC),
-        )
-
-        self.assertFalse(entity.is_on)
-        fake_coordinator.data = replace(
-            fake_coordinator.data, projected_at=datetime(2026, 7, 6, 4, tzinfo=UTC)
-        )
-        self.assertTrue(entity.is_on)
-
-    def _filter_due_entity(
-        self, thermostat, summary, *, fetched_at: datetime, projected_at: datetime
-    ):
-        data = coordinator.BeestatRuntimeData(
-            config=config_model.BeestatConfig(
-                thermostats=(thermostat,),
-                sensors=(),
-            ),
-            fetched_at=fetched_at,
-            projected_at=projected_at,
-            sync_success_at=None,
-            metadata_sync_success_at=None,
-            summary_rows=(),
-            summary_rows_full=True,
-            summary_window_start=None,
-            summary_window_end=None,
-            thermostat_rows=(),
-            sensor_rows=(),
-            thermostats={1: summary},
-            thermostat_metadata={},
-            sensor_metadata={},
-        )
-        fake_coordinator = _FakeCoordinator(data)
-        entity = binary_sensor.BeestatFilterDueProblemBinarySensor(
-            fake_coordinator,
-            thermostat,
-        )
-        return fake_coordinator, entity
-
 
 class _FakeCoordinator:
     def __init__(self, data) -> None:
         self.data = data
         self.hass = object()
         self.last_update_success = True
-        self.local_tz = ZoneInfo("America/New_York")
         self.cloud_data_stale_threshold_minutes = 420
         self.import_record = ImportRecord()

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.unit_conversion import TemperatureConverter
 
@@ -39,6 +39,7 @@ from .config_rows import (
     latest_iso_date,
     optional_bool,
     parse_iso_date_prefix,
+    parse_source_datetime,
     row_resource_id,
     rows_by_thermostat_id,
     string_or_none,
@@ -50,19 +51,7 @@ from .const import (
     DOMAIN,
     FILTER_RECENT_RUNTIME_DAYS,
 )
-from .filter_forecast import build_filter_forecast
-from .filter_runtime import (
-    ChangeDayObservation,
-    FilterRuntimeObservation,
-    RecentRuntimeRate,
-    assess_change_day,
-    build_filter_runtime_observation,
-    build_recent_runtime_rate,
-    local_day_bounds,
-    next_filter_uncertainty_deadline,
-    observed_threshold_date,
-    parse_source_datetime,
-)
+from .filter_forecast import FilterForecast, build_filter_forecast
 from .import_status import DismissAttempt, ImportRecord, ImportResult
 from .profile import ProfileSensorReference, ScheduleProfile, schedule_profiles_by_ref
 from .temperature import absolute_temperature_value
@@ -72,8 +61,6 @@ from .thermostat_settings import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-_FILTER_BOUNDARY_RETRY_DELAY = timedelta(minutes=15)
-_FILTER_BOUNDARY_FAST_RETRY_WINDOW = timedelta(hours=6)
 _SUMMARY_TEMPORAL_CONTEXT_ATTEMPTS = 2
 
 if TYPE_CHECKING:
@@ -86,15 +73,7 @@ class ThermostatRuntimeSummary:
 
     latest_date: date | None
     lag_days: int | None
-    filter_changed_date: date | None
-    filter_changed_source: str | None
-    filter_runtime_hours: float | None
-    recent_runtime_hours_per_day: float | None
-    filter_runtime_threshold_date: date | None = None
-    filter_runtime_observation: FilterRuntimeObservation | None = None
-    recent_runtime_rate: RecentRuntimeRate | None = None
-    change_day: ChangeDayObservation | None = None
-    change_day_read_at: datetime | None = None
+    filter_forecast: FilterForecast
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,15 +191,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         self.hourly_history_revision: str | None = None
         self.hourly_history_status: str = "idle"
         self.last_filter_alert_dismiss: DismissAttempt | None = None
-        self.last_filter_boundary_reconcile_attempt_at: datetime | None = None
-        self.last_filter_boundary_pending_count: int = 0
-        self.last_filter_boundary_reconcile_error: str | None = None
-        self._filter_day_cache: dict[
-            int, tuple[tuple[Any, ...], tuple[dict[str, Any], ...], datetime]
-        ] = {}
-        self._cancel_filter_boundary_retry: Callable[[], None] | None = None
         self._cancel_projection_boundary: Callable[[], None] | None = None
-        config_entry.async_on_unload(self._async_cancel_filter_boundary_retry)
         config_entry.async_on_unload(self._async_cancel_projection_boundary)
         config_entry.async_on_unload(self._async_mark_closed)
 
@@ -265,58 +236,6 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         return self._beestat_config_entry
 
     @callback
-    def async_schedule_filter_boundary_reconcile(self) -> None:
-        """Schedule one bounded retry while a recent click's boundary is pending."""
-
-        if not self._has_fast_retryable_filter_boundary():
-            self._async_cancel_filter_boundary_retry()
-            return
-        if self._cancel_filter_boundary_retry is not None:
-            return
-        self._cancel_filter_boundary_retry = async_call_later(
-            self.hass,
-            _FILTER_BOUNDARY_RETRY_DELAY,
-            self._async_retry_filter_boundaries,
-        )
-
-    @callback
-    def _has_fast_retryable_filter_boundary(self) -> bool:
-        """Return whether one recent click's live boundary still awaits source rows."""
-
-        data = self.data
-        if data is None:
-            return False
-        now = datetime.now(UTC)
-        for thermostat in data.config.thermostats:
-            summary = data.thermostats.get(thermostat.thermostat_id)
-            observation = summary.filter_runtime_observation if summary else None
-            if (
-                observation is not None
-                and observation.boundary_status == "pending_data"
-                and _filter_boundary_fast_retry_due(thermostat.filter_changed_at, now)
-            ):
-                return True
-        return False
-
-    @callback
-    def _async_cancel_filter_boundary_retry(self) -> None:
-        if self._cancel_filter_boundary_retry is None:
-            return
-        self._cancel_filter_boundary_retry()
-        self._cancel_filter_boundary_retry = None
-
-    async def _async_retry_filter_boundaries(self, _now: datetime) -> None:
-        self._cancel_filter_boundary_retry = None
-        try:
-            await self.async_refresh_runtime(skip_sync=False, summary_window=True)
-        except Exception as err:  # noqa: BLE001 - coordinator retains normal status
-            _LOGGER.warning(
-                "Beestat filter boundary reconciliation retry remains pending (%s)",
-                exception_fingerprint(err),
-            )
-            self.async_schedule_filter_boundary_reconcile()
-
-    @callback
     def async_rebuild_runtime_from_cached_rows(self) -> None:
         """Rebuild derived state after a local option change without I/O."""
 
@@ -332,7 +251,6 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         """Publish source data and replace its local projection deadline."""
 
         super().async_set_updated_data(data)
-        self.async_schedule_filter_boundary_reconcile()
         self._async_schedule_projection_boundary(data)
 
     @callback
@@ -340,7 +258,6 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         """Schedule cached projections after framework-owned refreshes too."""
 
         if self.last_update_success and not self._closed:
-            self.async_schedule_filter_boundary_reconcile()
             self._async_schedule_projection_boundary()
 
     @callback
@@ -398,7 +315,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         if data is None:
             return
         projected = self._build_cached_runtime_data(data, now)
-        if _projection_changed(data, projected, self._local_tz):
+        if _projection_changed(data, projected):
             self.data = projected
             self.async_update_listeners()
         self._async_schedule_projection_boundary(projected, now=now)
@@ -646,9 +563,6 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                     )
             else:
                 rows = await self._client.async_read_id("runtime_thermostat_summary")
-            await self._async_read_filter_change_days(
-                config, rows, thermostat_rows_tuple
-            )
             data = self._build_runtime_data(
                 rows,
                 list(thermostat_rows_tuple),
@@ -700,113 +614,6 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
 
     def _local_today(self) -> date:
         return datetime.now(UTC).astimezone(self._local_tz).date()
-
-    async def _async_read_filter_change_days(
-        self,
-        config: BeestatConfig,
-        summary_rows: list[dict[str, Any]] | None = None,
-        thermostat_rows: tuple[dict[str, Any], ...] = (),
-    ) -> None:
-        """Reread each click's bounded source day, catching late source corrections.
-
-        The boundary is derived from these rows on every projection; nothing is saved.
-        """
-
-        clicked = [
-            thermostat
-            for thermostat in config.thermostats
-            if thermostat.filter_changed_at is not None
-        ]
-        self.last_filter_boundary_pending_count = len(clicked)
-        self.last_filter_boundary_reconcile_error = None
-        if not clicked:
-            self._filter_day_cache = {}
-            return
-
-        evaluated_at = datetime.now(UTC)
-        self.last_filter_boundary_reconcile_attempt_at = evaluated_at
-        cache = self._filter_day_cache
-        active_ids = {item.thermostat_id for item in clicked}
-        for thermostat_id in tuple(cache):
-            if thermostat_id not in active_ids:
-                del cache[thermostat_id]
-        pending_count = 0
-        for thermostat in clicked:
-            pending_count += await self._async_read_filter_change_day(
-                thermostat, evaluated_at, summary_rows, thermostat_rows
-            )
-        self.last_filter_boundary_pending_count = pending_count
-
-    async def _async_read_filter_change_day(
-        self,
-        thermostat: ConfiguredThermostat,
-        evaluated_at: datetime,
-        summary_rows: list[dict[str, Any]] | None,
-        thermostat_rows: tuple[dict[str, Any], ...],
-    ) -> bool:
-        """Cache one click's source day; return whether its rows are still pending."""
-
-        cache = self._filter_day_cache
-        changed_at = thermostat.filter_changed_at
-        assert changed_at is not None
-        local_tz = self._local_tz
-        local_date = changed_at.astimezone(local_tz).date()
-        window_start, next_midnight = local_day_bounds(local_date, local_tz)
-        window_end = min(evaluated_at, next_midnight)
-        summary_fingerprint = tuple(
-            (row.get("count"), row.get("sum_fan"), row.get("deleted"))
-            for row in summary_rows or []
-            if row_resource_id(row, "thermostat_id") == thermostat.thermostat_id
-            and parse_iso_date_prefix(row.get("date")) == local_date
-        )
-        source = _thermostat_row(thermostat_rows, thermostat.thermostat_id) or {}
-        source_end = parse_source_datetime(source.get("data_end"))
-        # A periodic bounded reread also catches point corrections whose daily
-        # sum/count are unchanged. Retain only this filter's one raw local day.
-        key = (
-            changed_at,
-            summary_fingerprint,
-            source_end
-            if local_date == evaluated_at.astimezone(local_tz).date()
-            else None,
-            int(evaluated_at.timestamp()) // (6 * 3600),
-        )
-        cached = cache.get(thermostat.thermostat_id)
-        try:
-            if cached is not None and cached[0] == key:
-                rows = list(cached[1])
-                read_at = cached[2]
-            else:
-                rows = await self._client.async_read_runtime_thermostat(
-                    thermostat.thermostat_id,
-                    window_start.isoformat(),
-                    window_end.isoformat(),
-                )
-                read_at = evaluated_at
-        except Exception as err:  # noqa: BLE001 - primary runtime remains usable
-            # Rows read under an older source horizon cannot be reassessed against
-            # a newer one, so a failed reread leaves the click pending.
-            cache.pop(thermostat.thermostat_id, None)
-            self.last_filter_boundary_reconcile_error = self._client.redact_error(err)
-            _LOGGER.warning(
-                "Unable to read a pending Beestat filter boundary (%s)",
-                exception_fingerprint(err),
-            )
-            return True
-
-        cache[thermostat.thermostat_id] = (
-            key,
-            tuple(dict(row) for row in rows),
-            read_at,
-        )
-        boundary = assess_change_day(
-            rows,
-            changed_at,
-            local_tz=local_tz,
-            source_data_end=source_end,
-            evaluated_at=evaluated_at,
-        )
-        return boundary.boundary_status == "pending_data"
 
     def _build_cached_runtime_data(
         self, data: BeestatRuntimeData, evaluated_at: datetime
@@ -877,60 +684,17 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
             changed_date, changed_source = self._filter_changed_date(
                 thermostat, thermostat_row
             )
-            source_end = parse_source_datetime(thermostat_row.get("data_end"))
-            cached = self._filter_day_cache.get(thermostat.thermostat_id)
-            change_day: ChangeDayObservation | None = None
-            change_day_read_at: datetime | None = None
-            if (
-                cached is not None
-                and thermostat.filter_changed_at is not None
-                and cached[0][0] == thermostat.filter_changed_at
-            ):
-                change_day = assess_change_day(
-                    cached[1],
-                    thermostat.filter_changed_at,
-                    local_tz=local_tz,
-                    source_data_end=source_end,
-                    evaluated_at=projected_at,
-                )
-                change_day_read_at = cached[2]
-            observation = build_filter_runtime_observation(
-                thermostat_rows,
-                changed_date=changed_date,
-                changed_at=thermostat.filter_changed_at
-                if changed_source == "home_assistant"
-                else None,
-                change_day=change_day,
-                source_data_end=source_end,
-                evaluated_at=projected_at,
-                local_tz=local_tz,
-            )
-            rate = build_recent_runtime_rate(
-                thermostat_rows,
-                today=today,
-                local_tz=local_tz,
-                window_days=FILTER_RECENT_RUNTIME_DAYS,
-            )
             summaries[thermostat.thermostat_id] = ThermostatRuntimeSummary(
                 latest_date=latest_date,
                 lag_days=max(lag_days, 0) if lag_days is not None else None,
-                filter_changed_date=changed_date,
-                filter_changed_source=changed_source,
-                filter_runtime_hours=observation.observed_hours,
-                recent_runtime_hours_per_day=rate.hours_per_day,
-                filter_runtime_threshold_date=observed_threshold_date(
+                filter_forecast=build_filter_forecast(
+                    thermostat,
                     thermostat_rows,
                     changed_date=changed_date,
-                    change_day=change_day,
-                    lifetime_hours=thermostat.filter_lifetime_runtime_hours,
+                    changed_source=changed_source,
+                    today=today,
                     local_tz=local_tz,
-                    source_data_end=source_end,
-                    evaluated_at=projected_at,
                 ),
-                filter_runtime_observation=observation,
-                recent_runtime_rate=rate,
-                change_day=change_day,
-                change_day_read_at=change_day_read_at,
             )
 
         thermostat_metadata = _build_thermostat_metadata(
@@ -983,24 +747,13 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                 start = min(start, changed_date)
         return start
 
+    @staticmethod
     def _filter_changed_date(
-        self,
         thermostat: ConfiguredThermostat,
         thermostat_row: dict[str, Any],
     ) -> tuple[date | None, str | None]:
-        if thermostat.filter_changed_at is not None:
-            return thermostat.filter_changed_at.astimezone(
-                self._local_tz
-            ).date(), "home_assistant"
         if thermostat.filter_changed_date is not None:
             return thermostat.filter_changed_date, "home_assistant"
-        if thermostat.filter_changed_entity_id is not None:
-            state = self.hass.states.get(thermostat.filter_changed_entity_id)
-            if (
-                state is not None
-                and (parsed := parse_iso_date_prefix(state.state)) is not None
-            ):
-                return parsed, "helper"
         if changed_date := _beestat_filter_changed_date(thermostat_row):
             return changed_date, "beestat"
         return None, None
@@ -1009,34 +762,13 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
 def _projection_changed(
     current: BeestatRuntimeData,
     projected: BeestatRuntimeData,
-    local_tz: ZoneInfo,
 ) -> bool:
     """Return whether a cached time projection changes entity-visible state."""
 
-    if (
+    return (
         current.config != projected.config
         or current.thermostats != projected.thermostats
         or current.thermostat_metadata != projected.thermostat_metadata
-    ):
-        return True
-
-    current_day = current.projected_at.astimezone(local_tz).date()
-    projected_day = projected.projected_at.astimezone(local_tz).date()
-    if current_day == projected_day:
-        return False
-
-    return any(
-        build_filter_forecast(
-            thermostat,
-            current.thermostats.get(thermostat.thermostat_id),
-            today=current_day,
-        )
-        != build_filter_forecast(
-            thermostat,
-            projected.thermostats.get(thermostat.thermostat_id),
-            today=projected_day,
-        )
-        for thermostat in current.config.thermostats
     )
 
 
@@ -1049,17 +781,6 @@ def _next_projection_deadline(
 
     projection_at = data.projected_at
     deadlines = [_next_local_midnight(projection_at, local_tz)]
-    for thermostat in data.config.thermostats:
-        summary = data.thermostats.get(thermostat.thermostat_id)
-        if summary is None or summary.filter_runtime_observation is None:
-            continue
-        uncertainty_at = next_filter_uncertainty_deadline(
-            summary.filter_runtime_observation,
-            lifetime_hours=thermostat.filter_lifetime_runtime_hours,
-            evaluated_at=projection_at,
-        )
-        if uncertainty_at is not None:
-            deadlines.append(uncertainty_at)
     for metadata in data.thermostat_metadata.values():
         if (
             metadata.next_scheduled_at is not None
@@ -1082,18 +803,6 @@ def _next_local_midnight(now: datetime, local_tz: ZoneInfo) -> datetime:
 
     local_day = now.astimezone(local_tz).date() + timedelta(days=1)
     return datetime.combine(local_day, time.min, tzinfo=local_tz).astimezone(UTC)
-
-
-def _filter_boundary_fast_retry_due(
-    changed_at: datetime | None,
-    now: datetime,
-) -> bool:
-    """Return whether a pending click remains in the fast retry window."""
-
-    if changed_at is None:
-        return False
-    age = now.astimezone(UTC) - changed_at.astimezone(UTC)
-    return timedelta(0) <= age <= _FILTER_BOUNDARY_FAST_RETRY_WINDOW
 
 
 def _thermostat_row(

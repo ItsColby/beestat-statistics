@@ -10,13 +10,11 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 
 from .config_model import ConfiguredThermostat
-from .config_payload import saved_override_collection
 from .config_rows import isoformat_or_none
 from .const import (
     CONF_ACCOUNT_FINGERPRINT,
     CONF_API_BASE,
     CONF_CLIMATE_ENTITY_ID,
-    CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
     CONF_MOTION_ENTITY_ID,
     CONF_OCCUPANCY_ENTITY_ID,
@@ -49,7 +47,6 @@ TO_REDACT = {
     "thermostat_id",
     "thermostat_slug",
     "last_filter_alert_dismiss_thermostat_id",
-    CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
     CONF_CLIMATE_ENTITY_ID,
     CONF_TEMPERATURE_ENTITY_ID,
@@ -102,18 +99,6 @@ def _coordinator_diagnostics(
         if coordinator
         else None,
         **dismiss,
-        "last_filter_boundary_reconcile_attempt_at": isoformat_or_none(
-            coordinator.last_filter_boundary_reconcile_attempt_at
-            if coordinator
-            else None
-        ),
-        "last_filter_boundary_pending_count": (
-            coordinator.last_filter_boundary_pending_count if coordinator else None
-        ),
-        "last_filter_boundary_reconcile_error": _redacted_text(
-            coordinator.last_filter_boundary_reconcile_error if coordinator else None,
-            redaction_values,
-        ),
     }
 
 
@@ -195,16 +180,16 @@ def _entry_diagnostics(entry: BeestatStatisticsConfigEntry) -> dict[str, Any]:
 def _override_summary(
     entry: BeestatStatisticsConfigEntry,
     key: str,
-) -> dict[str, str | int]:
-    """Return the owner and row count for one saved override collection."""
+) -> dict[str, int]:
+    """Return the row count for one saved override collection."""
 
-    source, value = saved_override_collection(entry.data, entry.options, key)
+    value = entry.options.get(key)
     count = (
         sum(1 for item in value if isinstance(item, Mapping))
         if isinstance(value, list | tuple)
         else 0
     )
-    return {"source": source, "count": count}
+    return {"count": count}
 
 
 def _thermostat_diagnostics(data: BeestatRuntimeData) -> list[dict[str, Any]]:
@@ -225,26 +210,12 @@ def _thermostat_summary_diagnostics(
     summary: ThermostatRuntimeSummary,
 ) -> dict[str, Any]:
     metadata = data.thermostat_metadata.get(thermostat.thermostat_id)
-    observation = summary.filter_runtime_observation
-    rate = summary.recent_runtime_rate
     return {
         "thermostat_id": thermostat.thermostat_id,
         "latest_date": str(summary.latest_date) if summary.latest_date else None,
         "lag_days": summary.lag_days,
-        "filter_runtime_hours": summary.filter_runtime_hours,
-        "filter_boundary_status": observation.boundary_status
-        if observation
-        else "legacy_date_only"
-        if thermostat.filter_changed_at is None
-        else None,
-        "runtime_coverage": observation.coverage if observation else "unknown",
-        "runtime_is_lower_bound": observation.is_lower_bound if observation else True,
-        "runtime_unknown_interval_minutes": observation.unknown_interval_seconds / 60
-        if observation and observation.unknown_interval_seconds is not None
-        else None,
-        "recent_runtime_complete_days": rate.complete_days if rate else 0,
-        "recent_runtime_excluded_days": rate.excluded_days if rate else 0,
-        "recent_runtime_hours_per_day": summary.recent_runtime_hours_per_day,
+        "filter_runtime_hours": summary.filter_forecast.runtime_hours,
+        "recent_runtime_hours_per_day": summary.filter_forecast.recent_runtime_hours_per_day,
         "current_profile": metadata.current_climate_name if metadata else None,
         "scheduled_profile": metadata.scheduled_climate_name if metadata else None,
         "next_scheduled_profile": (

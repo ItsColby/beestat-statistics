@@ -13,12 +13,6 @@
       "equipment_alert": {
         "name": "Equipment alert"
       },
-      "filter_due": {
-        "name": "Filter due"
-      },
-      "filter_due_soon": {
-        "name": "Filter due soon"
-      },
       "follow_me_enabled": {
         "name": "Follow me enabled"
       },
@@ -112,26 +106,11 @@
       "cooling_dissipation_time": {
         "name": "Cooling dissipation time"
       },
-      "filter_recent_runtime_hours_per_day": {
-        "name": "Filter recent runtime hours per day"
-      },
-      "filter_remaining_runtime_hours": {
-        "name": "Filter remaining runtime hours"
-      },
-      "filter_runtime_due_date": {
-        "name": "Filter runtime due date"
-      },
-      "filter_max_age_due_date": {
-        "name": "Filter max age due date"
-      },
       "filter_due_date": {
         "name": "Filter due date"
       },
       "filter_days_remaining": {
         "name": "Filter days remaining"
-      },
-      "filter_runtime_hours": {
-        "name": "Filter runtime hours"
       },
       "heat_cool_minimum_delta": {
         "name": "Heat cool minimum delta"
@@ -283,15 +262,6 @@
     "invalid_api_base": {
       "message": "The saved API URL is invalid. Reconfigure it with an HTTPS URL containing no username, password, query string, or fragment."
     },
-    "filter_change_boundary_date_mismatch": {
-      "message": "Save a Home Assistant filter-date override first, then use a time on that same date in Home Assistant's time zone."
-    },
-    "filter_change_boundary_local_time_invalid": {
-      "message": "This local time is ambiguous or does not exist because of a clock change. Enter the timestamp with an explicit UTC offset."
-    },
-    "filter_change_boundary_out_of_range": {
-      "message": "Enter a replacement time within the past 31 days and no later than now."
-    },
     "no_loaded_entry": {
       "message": "Beestat Statistics must be loaded before this action can run."
     },
@@ -316,15 +286,6 @@
     "raw_points_failed": {
       "message": "The raw point read did not finish. Check the integration status and retry a smaller window if necessary."
     },
-    "filter_change_boundary_conflict": {
-      "message": "The saved filter cycle differs from the expected values. Read the current saved filter state and review it before submitting again."
-    },
-    "filter_change_not_after_prior": {
-      "message": "A replacement must be later than the previous saved timestamp and cannot precede its saved date. To correct an existing record, edit Filter changed date or use Repair filter change boundary."
-    },
-    "request_id_reused": {
-      "message": "This request ID already belongs to a different replacement. Use a new ID for a new replacement."
-    },
     "hourly_history_admin_required": {
       "message": "An active Home Assistant administrator must call this hourly history action."
     },
@@ -338,7 +299,7 @@
   "issues": {
     "invalid_override_entity_domains": {
       "title": "Beestat override entities use the wrong domain",
-      "description": "These mappings select an entity of the wrong type: {entities}. Open the integration's mapping options and choose a climate, temperature, occupancy, or motion entity as appropriate; filter helpers must use input_datetime."
+      "description": "These mappings select an entity of the wrong type: {entities}. Open the integration's mapping options and choose a climate, temperature, occupancy, or motion entity as appropriate."
     },
     "mapping_device_conflicts": {
       "title": "Beestat mappings select conflicting source devices",
@@ -460,58 +421,6 @@
         }
       }
     },
-    "repair_filter_change_boundary": {
-      "name": "Repair filter change boundary",
-      "description": "Correct the time of a filter change already saved in Home Assistant on the same date. Refreshes Beestat to recalculate runtime; reconciliation may remain pending. This correction does not dismiss filter alerts. Requires an active administrator.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Configuration entry",
-          "description": "Loaded Beestat Statistics entry containing the thermostat."
-        },
-        "thermostat_id": {
-          "name": "Thermostat ID",
-          "description": "Beestat thermostat with a saved Home Assistant filter-date override to correct."
-        },
-        "changed_at": {
-          "name": "Changed at",
-          "description": "Verified replacement time on the saved date, within the past 31 days. Dates use Home Assistant's time zone; include a UTC offset to avoid clock-change ambiguity."
-        }
-      }
-    },
-    "record_filter_change": {
-      "name": "Record filter change",
-      "description": "Record a completed physical filter replacement using its actual time and the captured previous saved state. Keep that previous state unchanged on retries. Attempts to dismiss matching filter alerts and refresh runtime. Check the returned status; runtime reconciliation may remain pending. Requires an active administrator.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Configuration entry",
-          "description": "Loaded Beestat Statistics entry containing the thermostat."
-        },
-        "thermostat_id": {
-          "name": "Thermostat ID",
-          "description": "Beestat thermostat whose filter was replaced."
-        },
-        "changed_at": {
-          "name": "Changed at",
-          "description": "Actual replacement time within the past 31 days, no later than now, after any saved timestamp and not before the saved date. Include a UTC offset to distinguish repeated local times."
-        },
-        "expected_changed_at": {
-          "name": "Expected previous timestamp",
-          "description": "Previous filter_changed_at from saved_overrides.thermostats in Get Beestat configuration. Use null when absent."
-        },
-        "expected_changed_date": {
-          "name": "Expected previous date",
-          "description": "Previous filter_changed_date from saved_overrides.thermostats in Get Beestat configuration. Use null when absent."
-        },
-        "expected_request_id": {
-          "name": "Expected previous request ID",
-          "description": "Previous filter_change_event.request_id from saved_overrides.thermostats in Get Beestat configuration. Use null when absent."
-        },
-        "request_id": {
-          "name": "Request ID",
-          "description": "Unique ID for this replacement, 1–128 characters. Reuse the same ID and replacement time when retrying the same request."
-        }
-      }
-    },
     "import_hourly_points": {
       "name": "Import hourly Beestat points",
       "description": "Fill hours that have no Recorder row from an uploaded JSON list of raw five-minute points with explicit UTC offsets. Requires an active administrator. Never changes a stored row.",
@@ -608,7 +517,6 @@
           "temperature_entity_id": "Temperature entity",
           "occupancy_entity_id": "Occupancy entity",
           "motion_entity_id": "Motion entity",
-          "filter_changed_entity_id": "Filter changed helper",
           "filter_lifetime_runtime_hours": "Filter lifetime runtime hours",
           "filter_max_age_days": "Filter max age days",
           "filter_notice_days": "Filter notice days"
@@ -618,10 +526,9 @@
           "temperature_entity_id": "Local temperature sensor for this thermostat.",
           "occupancy_entity_id": "Local occupancy sensor for this thermostat.",
           "motion_entity_id": "Local motion sensor for this thermostat.",
-          "filter_changed_entity_id": "Optional input_datetime helper used as a fallback filter date. Clear to allow automatic helper discovery. New setups can use the integration's Filter changed date entity.",
           "filter_lifetime_runtime_hours": "Recorded fan-runtime limit for the filter estimate. The 250-hour software default is not an equipment recommendation. Incomplete history makes runtime projections provisional.",
           "filter_max_age_days": "Calendar-age limit from the effective filter date, including when runtime history is incomplete. The 90-day software default is not an equipment recommendation.",
-          "filter_notice_days": "Turn on Filter due soon this many days before the estimated due date. Default: 7; 0 means the due date. Set up an automation to send a notification."
+          "filter_notice_days": "The due_soon attribute turns true this many days before the estimated due date. Default: 7; 0 means the due date."
         }
       },
       "sensor_mapping": {

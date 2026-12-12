@@ -31,7 +31,7 @@ from custom_components.beestat_statistics.button import BeestatButton
 from custom_components.beestat_statistics.const import (
     API_BASE,
     CONF_API_BASE,
-    CONF_FILTER_CHANGED_ENTITY_ID,
+    CONF_FILTER_CHANGED_DATE,
     CONF_ID,
     CONF_SCAN_INTERVAL_SECONDS,
     CONF_THERMOSTATS,
@@ -76,8 +76,6 @@ async def test_cancelled_setup_releases_resources_and_retries(
             )
         )
     )
-    helper_id = "input_datetime.filter_changed"
-    hass.states.async_set(helper_id, "2026-07-01")
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=CONFIG_ENTRY_VERSION,
@@ -85,7 +83,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
         data={CONF_API_KEY: "test-key", CONF_API_BASE: API_BASE},
         options={
             CONF_SCAN_INTERVAL_SECONDS: MIN_SCAN_INTERVAL_SECONDS,
-            CONF_THERMOSTATS: [{CONF_ID: 1, CONF_FILTER_CHANGED_ENTITY_ID: helper_id}],
+            CONF_THERMOSTATS: [{CONF_ID: 1, CONF_FILTER_CHANGED_DATE: "2026-07-01"}],
         },
     )
     entry.add_to_hass(hass)
@@ -233,7 +231,6 @@ async def test_cancelled_setup_releases_resources_and_retries(
             completed_io = list(client.mock_calls)
             release.set()
             await hass.config.async_update(time_zone="America/New_York")
-            hass.states.async_set(helper_id, "2026-07-02")
             after_deadlines = now + timedelta(days=2)
             freezer.move_to(after_deadlines)
             async_fire_time_changed_exact(hass, after_deadlines)

@@ -1,6 +1,6 @@
 # Architecture
 
-Beestat Statistics owns acquisition, external Recorder statistics, its entities, and locally recorded filter boundaries. Beestat supplies source history. HomeKit/Ecobee owns local devices and live control. Users and their automations own maintenance policy, reminders, tasks, and maintenance history.
+Beestat Statistics owns acquisition, external Recorder statistics, its entities, and locally recorded filter replacement dates. Beestat supplies source history. HomeKit/Ecobee owns local devices and live control. Users and their automations own maintenance policy, reminders, tasks, and maintenance history.
 
 See [usage](usage.md) for configuration and actions and [development](development.md) for validation.
 
@@ -20,7 +20,7 @@ Runtime refreshes and imports have separate locks. [Scheduled requests coalesce]
 
 [`config_payload.py`](../custom_components/beestat_statistics/config_payload.py) owns the stored configuration. [`config_model.py`](../custom_components/beestat_statistics/config_model.py) resolves it into effective thermostat and sensor models.
 
-Entry data stores connection/account continuity information and may contain imported mappings. Options own timing and UI-edited mapping collections. When an options collection exists, it replaces that collection from data; it is not a field-by-field overlay. Mutation helpers preserve unrelated and unrecognized fields. [`config_rows.py`](../custom_components/beestat_statistics/config_rows.py) gives every consumer the same last-valid-row-per-positive-ID interpretation of duplicate overrides. Malformed identity rows cannot silently claim a valid resource.
+Entry data stores connection settings and account continuity information. Options own timing and mapping collections. Mutation helpers preserve unrelated and unrecognized fields. [`config_rows.py`](../custom_components/beestat_statistics/config_rows.py) gives every consumer the same last-valid-row-per-positive-ID interpretation of duplicate overrides. Malformed identity rows cannot silently claim a valid resource.
 
 An authenticated thermostat read supplies hashed thermostat identities for
 account continuity. Overlapping anchors allow equipment inventory to change.
@@ -59,7 +59,7 @@ sync timestamps unset. The background import still checks coverage.
 
 The coordinator records fetch, projection, runtime-sync, and metadata-sync timestamps separately. A successful request says when data was acquired; the thermostat's `data_end` and latest summary date say how far its source history extends.
 
-One [coordinator timer](../custom_components/beestat_statistics/coordinator.py) selects the next schedule transition, cloud-staleness threshold, filter uncertainty boundary, or local midnight. It rebuilds from cached rows and notifies listeners when projected values change. The filter boundary reevaluates a not-due result when elapsed unreported exposure can make it unknown. A Home Assistant timezone change reloads the config entry, so every projection is rebuilt under one timezone. See [entity interpretation and defaults](usage.md#context-and-health-entities) and [freshness thresholds](usage.md#resolve-a-problem).
+One [coordinator timer](../custom_components/beestat_statistics/coordinator.py) selects the next schedule transition, cloud-staleness threshold, or local midnight. It rebuilds from cached rows and notifies listeners when projected values change. A Home Assistant timezone change reloads the config entry, so every projection is rebuilt under one timezone. See [entity interpretation and defaults](usage.md#context-and-health-entities) and [freshness thresholds](usage.md#resolve-a-problem).
 
 Imports capture one evaluation time before preparing daily rows and repeat preparation, up to a bounded number of attempts, when the local date or writer configuration changes before any Recorder submission. A timezone change reloads the entry. Home Assistant unloads the entry before it cancels background tasks, so an import already past preparation can finish its write under the old zone; that write is self-consistent, and the reloaded entry's overlap window rewrites the recent days under the new zone. Local days use actual UTC elapsed time across daylight-saving transitions. [`test_runtime_ha.py`](../tests/test_runtime_ha.py) exercises real timer transitions without a new source event, the timezone reload, bounded import restarts, and unload cancellation.
 
@@ -96,22 +96,25 @@ available to the filter engine.
 
 [`hourly_history_query.py`](../custom_components/beestat_statistics/hourly_history_query.py)
 answers `get_hourly_coverage` from stored rows and, for days before adoption, from
-the legacy daily statistics. Migration from the retired journal reads its saved
-selections once ([`migrations.py`](../custom_components/beestat_statistics/migrations.py)).
+the legacy daily statistics.
 See the [contract and sync rule](hourly-history.md#sync-rule).
 
 [`get_raw_points`](usage.md#read-source-points-without-importing) holds the
 importer lock and checks the cached resource identity before and after the read.
 
-## Filter observation and action contracts
+## Filter cycle
 
-[`filter_runtime.py`](../custom_components/beestat_statistics/filter_runtime.py) combines one bounded raw replacement day with later daily summaries. See [boundary precision](usage.md#choose-the-operation-by-what-happened). A summary's count cannot place its samples before a partial-day cutoff, so the source horizon must cover the whole local day. Invalid counts or fan totals cannot establish exposure. An absent count permits a runtime lower bound with unknown coverage.
+[`filter_forecast.py`](../custom_components/beestat_statistics/filter_forecast.py)
+calculates one forecast per thermostat from daily fan-runtime summaries. The
+coordinator stores it on the runtime snapshot and refreshes it at local midnight.
+The due-date sensor exposes the forecast to automations.
 
-[`filter_forecast.py`](../custom_components/beestat_statistics/filter_forecast.py) rounds observed runtime down and shares one forecast across native surfaces. A false due state requires observed runtime plus bounded unknown exposure to remain below the threshold. Unknown exposure is a valid projection distinct from an unavailable coordinator or missing forecast. See the [filter guide](usage.md#maintain-a-filter-record) for forecast fields and revision behavior.
-
-[`entry_options.py`](../custom_components/beestat_statistics/entry_options.py) checks the prior boundary and request ID and saves the new boundary and latest [`FilterChangeEvent`](../custom_components/beestat_statistics/filter_action.py) in entry options before its first await. A later correction changes the guard even if the date stays the same. See [filter action effects and retry rules](usage.md#record-filter-actions).
-
-The click boundary is derived on every refresh, never stored: the coordinator retains and rereads only the affected raw local day to catch source corrections, and a failed read keeps the last good rows. A separate timer, armed only while the live status is `pending_data`, [retries pending boundaries](usage.md#interpret-the-estimate-and-its-uncertainty).
+[`entry_options.py`](../custom_components/beestat_statistics/entry_options.py)
+saves each thermostat's replacement date in entry options. The date entity
+refreshes summary history and rolls back a failed correction while it still
+owns the saved write. The replacement button saves the local date and attempts
+matching Beestat alert acknowledgment. See the
+[filter guide](usage.md#maintain-a-filter-record).
 
 ## Transport, privacy, and verification boundaries
 

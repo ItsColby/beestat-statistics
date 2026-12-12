@@ -18,7 +18,7 @@ from homeassistant.helpers.storage import Store
 from custom_components import beestat_statistics as integration
 from custom_components.beestat_statistics import importer as importer_module
 from custom_components.beestat_statistics import raw_points
-from custom_components.beestat_statistics.api import BeestatClient
+from custom_components.beestat_statistics.api import BeestatAuthError, BeestatClient
 from custom_components.beestat_statistics.config_model import ConfiguredSensor
 from custom_components.beestat_statistics.const import DOMAIN
 from tests.api_support import _FakeContent, _FakeResponse, _FakeSession
@@ -207,6 +207,39 @@ async def test_native_provider_auth_failure_returns_receipt_without_reauth_or_wr
     assert "data" not in result
     assert "fixture-secret" not in str(result)
     assert session.call_count == 1
+    for spy in forbidden:
+        spy.assert_not_called()
+
+
+@pytest.mark.usefixtures("unload_entries")
+@pytest.mark.parametrize(
+    ("error_type", "key"),
+    [
+        (ValueError, "raw_points_invalid"),
+        (BeestatAuthError, "raw_points_failed"),
+        (RuntimeError, "raw_points_failed"),
+    ],
+)
+async def test_native_action_sanitizes_raised_errors_without_reauth_or_writes(
+    hass, hass_admin_user, freezer, monkeypatch, caplog, error_type, key
+):
+    entry, coordinator, importer, session, forbidden = await _runtime(
+        hass, freezer, monkeypatch, []
+    )
+    detail = "private upstream detail"
+    monkeypatch.setattr(
+        importer, "async_get_raw_points", AsyncMock(side_effect=error_type(detail))
+    )
+    before = coordinator.import_record
+
+    with pytest.raises(HomeAssistantError) as raised:
+        await _call(hass, entry, Context(user_id=hass_admin_user.id))
+
+    assert raised.value.translation_key == key
+    assert detail not in str(raised.value)
+    assert detail not in caplog.text
+    assert coordinator.import_record == before
+    assert session.call_count == 0
     for spy in forbidden:
         spy.assert_not_called()
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import dataclass
+from datetime import date
 from unittest.mock import patch
 
 from homeassistant.helpers import device_registry as dr
@@ -390,9 +391,6 @@ class ConfigModelTest(unittest.TestCase):
                         "temperature_entity_id": "sensor.zone_a_temperature",
                         "occupancy_entity_id": "binary_sensor.zone_a_occupancy",
                         "motion_entity_id": "binary_sensor.zone_a_motion",
-                        "filter_changed_entity_id": (
-                            "input_datetime.zone_a_filter_changed"
-                        ),
                     }
                 ],
                 "sensors": [
@@ -417,7 +415,6 @@ class ConfigModelTest(unittest.TestCase):
                 "sensor.zone_a_temperature",
                 "binary_sensor.zone_a_occupancy",
                 "binary_sensor.zone_a_motion",
-                "input_datetime.zone_a_filter_changed",
                 "sensor.room_sensor_b_temperature",
                 "binary_sensor.room_sensor_b_occupancy",
                 "binary_sensor.room_sensor_b_motion",
@@ -458,49 +455,15 @@ class ConfigModelTest(unittest.TestCase):
         )
 
     def test_thermostat_override_can_set_native_filter_changed_date(self) -> None:
-        for override in ({}, {"filter_change_day_runtime_baseline_seconds": -1}):
-            with self.subTest(override=override):
-                row = {"id": 1001, "filter_changed_date": "2026-07-05", **override}
-                config = config_model.build_beestat_config(
-                    FakeHass({}),
-                    thermostat_rows=({"id": 1001, "name": "Zone A"},),
-                    sensor_rows=(),
-                    config_data={"thermostats": [row]},
-                )
-                thermostat = config.thermostats[0]
-                self.assertEqual(
-                    thermostat.filter_changed_date.isoformat(), "2026-07-05"
-                )
-
-    def test_thermostat_override_ignores_retired_boundary_fields(self) -> None:
         config = config_model.build_beestat_config(
             FakeHass({}),
             thermostat_rows=({"id": 1001, "name": "Zone A"},),
             sensor_rows=(),
             config_data={
-                "thermostats": [
-                    {
-                        "id": 1001,
-                        "filter_changed_date": "2026-07-05",
-                        "filter_changed_at": "2026-07-05T21:48:00+00:00",
-                        "filter_change_day_runtime_baseline_seconds": "28800",
-                        "filter_change_boundary_reconciled_at": (
-                            "2026-07-05T22:05:00+00:00"
-                        ),
-                        "filter_change_boundary_source_data_end": (
-                            "2026-07-05T21:50:00+00:00"
-                        ),
-                    }
-                ]
+                "thermostats": [{"id": 1001, "filter_changed_date": "2026-07-05"}]
             },
         )
-
-        thermostat = config.thermostats[0]
-        self.assertEqual(
-            thermostat.filter_changed_at.isoformat(),
-            "2026-07-05T21:48:00+00:00",
-        )
-        self.assertFalse(hasattr(thermostat, "filter_change_boundary_reconciled_at"))
+        self.assertEqual(config.thermostats[0].filter_changed_date, date(2026, 7, 5))
 
     def test_thermostat_filter_forecast_options_default_and_override(self) -> None:
         default_config = config_model.build_beestat_config(
@@ -1048,7 +1011,6 @@ class ConfigModelTest(unittest.TestCase):
                     {
                         "id": 1,
                         "climate_entity_id": "sensor.zone_a_temperature",
-                        "filter_changed_entity_id": "sensor.filter_changed",
                     }
                 ],
                 "sensors": [
@@ -1067,10 +1029,6 @@ class ConfigModelTest(unittest.TestCase):
                 (
                     "thermostat 1 climate_entity_id: "
                     "sensor.zone_a_temperature (expected climate)"
-                ),
-                (
-                    "thermostat 1 filter_changed_entity_id: "
-                    "sensor.filter_changed (expected input_datetime)"
                 ),
                 (
                     "sensor 2 temperature_entity_id: "

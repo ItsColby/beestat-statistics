@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import types
 import unittest
 from datetime import date
 
@@ -15,37 +14,6 @@ from custom_components.beestat_statistics import (
 
 class ConfigurationResponseTest(unittest.TestCase):
     """Validate the exact local response without using private fixtures."""
-
-    def test_runtime_quality_is_effective_only_and_leaves_saved_overrides_literal(
-        self,
-    ) -> None:
-        saved = {"id": 1001, "filter_changed_date": "2026-07-01"}
-        thermostat = config_model.ConfiguredThermostat(
-            thermostat_id=1001,
-            slug="zone",
-            name="Zone",
-            filter_changed_date=date(2026, 7, 1),
-        )
-        quality = {
-            "boundary_status": "source_gap",
-            "runtime_coverage": "partial",
-            "runtime_unknown_interval_minutes": 12.3,
-        }
-        response = configuration.configuration_response(
-            entry_id="entry",
-            entry_data={},
-            entry_options={"thermostats": [saved]},
-            config=config_model.BeestatConfig(thermostats=(thermostat,), sensors=()),
-            point_lookback_days=45,
-            scan_interval_seconds=21600,
-            runtime_quality={1001: quality},
-        )
-        effective = response["effective_configuration"]["thermostats"][0]
-        self.assertEqual(effective["filter_boundary_status"], "source_gap")
-        self.assertEqual(effective["runtime_unknown_interval_minutes"], 12.3)
-        self.assertEqual(response["saved_overrides"]["thermostats"]["items"], [saved])
-        self.assertNotIn("runtime_coverage", saved)
-        self.assertEqual(quality["runtime_coverage"], "partial")
 
     def test_response_includes_saved_and_effective_configuration(self) -> None:
         thermostat = config_model.ConfiguredThermostat(
@@ -71,11 +39,6 @@ class ConfigurationResponseTest(unittest.TestCase):
         )
         response = configuration.configuration_response(
             entry_id="entry-1",
-            entry_data={
-                "api_key": "not-returned",
-                "api_base": "https://private.invalid/",
-                "thermostats": [{"id": 1001, "name": "old value"}],
-            },
             entry_options={
                 "thermostats": [{"id": 1001, "climate_entity_id": "climate.zone_a"}],
             },
@@ -85,14 +48,6 @@ class ConfigurationResponseTest(unittest.TestCase):
             ),
             point_lookback_days=45,
             scan_interval_seconds=21600,
-            thermostat_summaries={
-                1001: types.SimpleNamespace(
-                    change_day=types.SimpleNamespace(
-                        baseline_seconds=28800, source_data_end=None
-                    ),
-                    change_day_read_at=None,
-                )
-            },
             thermostat_rows=(
                 {
                     "id": 1001,
@@ -152,25 +107,18 @@ class ConfigurationResponseTest(unittest.TestCase):
         self.assertEqual(
             response["saved_overrides"]["thermostats"],
             {
-                "source": "options",
                 "items": [{"id": 1001, "climate_entity_id": "climate.zone_a"}],
             },
         )
         self.assertEqual(
             response["saved_overrides"]["sensors"],
-            {"source": "automatic", "items": []},
+            {"items": []},
         )
         self.assertEqual(
             response["effective_configuration"]["thermostats"][0][
                 "filter_changed_date"
             ],
             "2026-07-01",
-        )
-        self.assertEqual(
-            response["effective_configuration"]["thermostats"][0][
-                "filter_change_day_runtime_baseline_seconds"
-            ],
-            28800,
         )
         self.assertEqual(
             response["effective_configuration"]["sensors"][0]["occupancy_entity_id"],
@@ -232,7 +180,6 @@ class ConfigurationResponseTest(unittest.TestCase):
         )
         response = configuration.configuration_response(
             entry_id="entry-1",
-            entry_data={},
             entry_options={},
             config=config_model.BeestatConfig(thermostats=(thermostat,), sensors=()),
             point_lookback_days=45,
@@ -264,7 +211,6 @@ class ConfigurationResponseTest(unittest.TestCase):
         )
         response = configuration.configuration_response(
             entry_id="entry-1",
-            entry_data={},
             entry_options={},
             config=config_model.BeestatConfig(thermostats=(thermostat,), sensors=()),
             point_lookback_days=45,

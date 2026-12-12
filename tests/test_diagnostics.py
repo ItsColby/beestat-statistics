@@ -6,7 +6,8 @@ import asyncio
 import types
 import unittest
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 from custom_components.beestat_statistics import (
     config_model,
@@ -17,6 +18,7 @@ from custom_components.beestat_statistics.const import (
     DEFAULT_POINT_LOOKBACK_DAYS,
     MIN_SCAN_INTERVAL_SECONDS,
 )
+from custom_components.beestat_statistics.filter_forecast import build_filter_forecast
 from custom_components.beestat_statistics.import_status import (
     DismissAttempt,
     ImportRecord,
@@ -81,9 +83,6 @@ class DiagnosticsTest(unittest.TestCase):
                 "last_filter_alert_dismiss_matched",
                 "last_filter_alert_dismissed",
                 "last_filter_alert_dismiss_error",
-                "last_filter_boundary_reconcile_attempt_at",
-                "last_filter_boundary_pending_count",
-                "last_filter_boundary_reconcile_error",
             },
         )
         self.assertEqual(
@@ -123,17 +122,13 @@ class DiagnosticsTest(unittest.TestCase):
         summary = coordinator.ThermostatRuntimeSummary(
             latest_date=None,
             lag_days=None,
-            filter_changed_date=None,
-            filter_changed_source=None,
-            filter_runtime_hours=None,
-            recent_runtime_hours_per_day=None,
-            filter_runtime_observation=coordinator.FilterRuntimeObservation(
-                3600,
-                "partial",
-                600,
-                180,
-                "source_gap",
-                datetime(2026, 7, 3, 21, 55, tzinfo=UTC),
+            filter_forecast=build_filter_forecast(
+                thermostat,
+                [{"date": "2026-07-04", "count": 288, "sum_fan": 3600}],
+                changed_date=date(2026, 7, 3),
+                changed_source="configured",
+                today=date(2026, 7, 5),
+                local_tz=ZoneInfo("UTC"),
             ),
         )
         metadata = coordinator.ThermostatMetadata(
@@ -213,9 +208,6 @@ class DiagnosticsTest(unittest.TestCase):
                     matched=1,
                     dismissed=1,
                 ),
-                last_filter_boundary_reconcile_attempt_at=None,
-                last_filter_boundary_pending_count=0,
-                last_filter_boundary_reconcile_error=None,
             )
         )
         entry = FakeEntry(
@@ -259,11 +251,9 @@ class DiagnosticsTest(unittest.TestCase):
         text = repr(result)
 
         self.assertIsInstance(result["beestat_data"]["thermostats"], list)
-        quality = result["beestat_data"]["thermostats"][0]
-        self.assertEqual(quality["runtime_coverage"], "partial")
-        self.assertEqual(quality["filter_boundary_status"], "source_gap")
-        self.assertEqual(quality["runtime_unknown_interval_minutes"], 10)
-        self.assertNotIn("2026-07-03T21:55:00+00:00", text)
+        snapshot = result["beestat_data"]["thermostats"][0]
+        self.assertEqual(snapshot["filter_runtime_hours"], 1)
+        self.assertEqual(snapshot["recent_runtime_hours_per_day"], 1)
         self.assertIsInstance(result["beestat_data"]["sensors"], list)
         self.assertEqual(
             result["entry"],
@@ -280,8 +270,8 @@ class DiagnosticsTest(unittest.TestCase):
                     "scan_interval_seconds": 21600,
                 },
                 "saved_overrides": {
-                    "thermostats": {"source": "options", "count": 1},
-                    "sensors": {"source": "options", "count": 1},
+                    "thermostats": {"count": 1},
+                    "sensors": {"count": 1},
                 },
             },
         )

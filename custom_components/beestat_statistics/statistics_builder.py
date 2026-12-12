@@ -15,6 +15,7 @@ from .config_rows import (
     as_bool,
     finite_float_or_none,
     parse_iso_date_prefix,
+    parse_source_datetime,
     positive_resource_id,
 )
 from .const import (
@@ -29,7 +30,6 @@ from .const import (
     SUMMARY_SUM_STATISTICS,
     THERMOSTAT_POINT_STATISTICS,
 )
-from .filter_runtime import parse_source_datetime
 from .temperature import absolute_temperature_value
 
 
@@ -127,6 +127,27 @@ def apply_cumulative_seeds(
             )
         )
     return adjusted
+
+
+def _series_metadata(
+    name: str,
+    statistic_suffix: str,
+    unit_class: str | None,
+    unit: str,
+    *,
+    has_sum: bool,
+) -> dict[str, Any]:
+    return {
+        "has_sum": has_sum,
+        "mean_type": STATISTIC_MEAN_TYPE_NONE
+        if has_sum
+        else STATISTIC_MEAN_TYPE_ARITHMETIC,
+        "name": name,
+        "source": STATISTIC_SOURCE,
+        "statistic_id": f"{STATISTIC_SOURCE}:{statistic_suffix}",
+        "unit_class": unit_class,
+        "unit_of_measurement": unit,
+    }
 
 
 def build_statistics(
@@ -238,17 +259,13 @@ def _build_cumulative_runtime_series(
             }
         )
     return StatisticsSeries(
-        metadata={
-            "has_sum": True,
-            "mean_type": STATISTIC_MEAN_TYPE_NONE,
-            "name": f"Beestat {thermostat_name} {runtime_label}",
-            "source": STATISTIC_SOURCE,
-            "statistic_id": (
-                f"{STATISTIC_SOURCE}:{thermostat_slug}_{runtime_slug}_runtime_hours"
-            ),
-            "unit_class": STATISTIC_UNIT_CLASS_DURATION,
-            "unit_of_measurement": "h",
-        },
+        metadata=_series_metadata(
+            f"Beestat {thermostat_name} {runtime_label}",
+            f"{thermostat_slug}_{runtime_slug}_runtime_hours",
+            STATISTIC_UNIT_CLASS_DURATION,
+            "h",
+            has_sum=True,
+        ),
         statistics=stats,
         source_rows=len(rows),
     )
@@ -288,17 +305,13 @@ def build_summary_sum_statistics(
                 )
             series.append(
                 StatisticsSeries(
-                    metadata={
-                        "has_sum": True,
-                        "mean_type": STATISTIC_MEAN_TYPE_NONE,
-                        "name": f"Beestat {thermostat.name} {spec.name}",
-                        "source": STATISTIC_SOURCE,
-                        "statistic_id": (
-                            f"{STATISTIC_SOURCE}:{thermostat.slug}_{spec.statistic_suffix}"
-                        ),
-                        "unit_class": spec.unit_class,
-                        "unit_of_measurement": spec.unit,
-                    },
+                    metadata=_series_metadata(
+                        f"Beestat {thermostat.name} {spec.name}",
+                        f"{thermostat.slug}_{spec.statistic_suffix}",
+                        spec.unit_class,
+                        spec.unit,
+                        has_sum=True,
+                    ),
                     statistics=stats,
                     source_rows=len(rows),
                 )
@@ -362,17 +375,13 @@ def build_summary_mean_statistics(
                 continue
             series.append(
                 StatisticsSeries(
-                    metadata={
-                        "has_sum": False,
-                        "mean_type": STATISTIC_MEAN_TYPE_ARITHMETIC,
-                        "name": f"Beestat {thermostat.name} {spec.name}",
-                        "source": STATISTIC_SOURCE,
-                        "statistic_id": (
-                            f"{STATISTIC_SOURCE}:{thermostat.slug}_{spec.statistic_suffix}"
-                        ),
-                        "unit_class": spec.unit_class,
-                        "unit_of_measurement": spec.unit,
-                    },
+                    metadata=_series_metadata(
+                        f"Beestat {thermostat.name} {spec.name}",
+                        f"{thermostat.slug}_{spec.statistic_suffix}",
+                        spec.unit_class,
+                        spec.unit,
+                        has_sum=False,
+                    ),
                     statistics=stats,
                     source_rows=len(stats),
                 )
@@ -410,17 +419,13 @@ def build_thermostat_point_statistics(
                 continue
             series.append(
                 StatisticsSeries(
-                    metadata={
-                        "has_sum": False,
-                        "mean_type": STATISTIC_MEAN_TYPE_ARITHMETIC,
-                        "name": f"Beestat {thermostat.name} {spec.name}",
-                        "source": STATISTIC_SOURCE,
-                        "statistic_id": (
-                            f"{STATISTIC_SOURCE}:{thermostat.slug}_{spec.statistic_suffix}"
-                        ),
-                        "unit_class": spec.unit_class,
-                        "unit_of_measurement": spec.unit,
-                    },
+                    metadata=_series_metadata(
+                        f"Beestat {thermostat.name} {spec.name}",
+                        f"{thermostat.slug}_{spec.statistic_suffix}",
+                        spec.unit_class,
+                        spec.unit,
+                        has_sum=False,
+                    ),
                     statistics=stats,
                     source_rows=source_count,
                 )
@@ -456,15 +461,13 @@ def build_sensor_statistics(
             continue
         series.append(
             StatisticsSeries(
-                metadata={
-                    "has_sum": False,
-                    "mean_type": STATISTIC_MEAN_TYPE_ARITHMETIC,
-                    "name": spec.name,
-                    "source": STATISTIC_SOURCE,
-                    "statistic_id": f"{STATISTIC_SOURCE}:{spec.statistic_suffix}",
-                    "unit_class": spec.unit_class,
-                    "unit_of_measurement": spec.unit,
-                },
+                metadata=_series_metadata(
+                    spec.name,
+                    spec.statistic_suffix,
+                    spec.unit_class,
+                    spec.unit,
+                    has_sum=False,
+                ),
                 statistics=stats,
                 source_rows=source_count,
             )

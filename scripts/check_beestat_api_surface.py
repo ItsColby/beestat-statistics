@@ -94,10 +94,7 @@ INTEGRATION_DECISIONS = (
         "decision": "used",
         "reason": (
             "Read bounded point-history windows for default daily Recorder "
-            "statistics and opt-in hourly history for explicitly adopted quantities. "
-            "Thermostat points also reconcile exact local filter-change "
-            "timestamps and expose observed runtime, gaps, and five-minute "
-            "boundary uncertainty without inventing missing measurements."
+            "statistics and opt-in hourly history for explicitly adopted quantities."
         ),
     },
     {
@@ -132,7 +129,7 @@ INTEGRATION_DECISIONS = (
         "decision": "not_used",
         "reason": (
             "General thermostat writes and alert restoration are outside this "
-            "integration's command surface. Filter-change baselines stay local; "
+            "integration's command surface. Filter replacement dates stay local; "
             "writing Beestat filter metadata would compete with upstream sync."
         ),
     },

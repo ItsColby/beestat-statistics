@@ -59,10 +59,12 @@ def beestat_error_boundary(
     record_error: bool = False,
     generic_key: str = "beestat_request_failed",
     passthrough: tuple[type[Exception], ...] = (),
+    reauth: bool = True,
+    generic_api_error: bool = False,
 ) -> Iterator[None]:
     """Map Beestat failures in the block to translated Home Assistant errors.
 
-    Authentication failures start reauth. Other failures are logged by type only.
+    Authentication failures start reauth when enabled. Logs use fingerprints.
     Exceptions listed in passthrough propagate untouched for the caller to map.
     """
 
@@ -74,18 +76,24 @@ def beestat_error_boundary(
         yield
     except passthrough:
         raise
-    except BeestatAuthError as err:
-        record(err)
-        coordinator.beestat_config_entry.async_start_reauth_if_available(
-            coordinator.hass
-        )
-        key = "beestat_auth_failed"
     except BeestatApiError as err:
         record(err)
-        key = "beestat_request_failed"
+        if reauth and isinstance(err, BeestatAuthError):
+            coordinator.beestat_config_entry.async_start_reauth_if_available(
+                coordinator.hass
+            )
+            key = "beestat_auth_failed"
+        elif generic_api_error:
+            _LOGGER.warning("%s (%s)", failure, exception_fingerprint(err))
+            key = generic_key
+        else:
+            key = "beestat_request_failed"
     except Exception as err:  # noqa: BLE001 - sanitize at the HA boundary
         record(err)
-        _LOGGER.error("Unexpected %s (%s)", failure, exception_fingerprint(err))
+        if generic_api_error:
+            _LOGGER.warning("%s (%s)", failure, exception_fingerprint(err))
+        else:
+            _LOGGER.error("Unexpected %s (%s)", failure, exception_fingerprint(err))
         key = generic_key
     else:
         return

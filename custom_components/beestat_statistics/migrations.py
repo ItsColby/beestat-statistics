@@ -3,84 +3,99 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.storage import Store
 
-from .const import CONF_HOURLY_HISTORY, CONF_HOURLY_HISTORY_ADOPTION, DOMAIN
+from .const import (
+    CONF_FILTER_CHANGED_DATE,
+    CONF_SENSORS,
+    CONF_THERMOSTATS,
+    CONFIG_ENTRY_MINOR_VERSION,
+    DOMAIN,
+)
 from .coordinator import BeestatRuntimeData
 from .entity import is_beestat_only_device
 from .runtime import BeestatStatisticsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-# Entry-data key the retired hourly journal used to bind its version.
-_LEGACY_MARKER = "hourly_import_contract"
+_RETIRED_FILTER_FIELDS = {
+    "filter_changed_at",
+    "filter_change_event",
+    "filter_changed_entity_id",
+    "filter_change_day_runtime_baseline_seconds",
+    "filter_change_boundary_reconciled_at",
+    "filter_change_boundary_source_data_end",
+}
+_RETIRED_FILTER_ENTITY_IDS = {
+    "sensor": re.compile(
+        r"thermostat_[1-9][0-9]*_filter_(?:runtime_hours|recent_runtime_hours_per_day|"
+        r"remaining_runtime_hours|runtime_due_date|max_age_due_date)"
+    ),
+    "binary_sensor": re.compile(r"thermostat_[1-9][0-9]*_filter_due(?:_soon)?"),
+}
 
 
-async def async_migrate_hourly_history(
-    hass: HomeAssistant, entry: ConfigEntry, minor_version: int
-) -> bool:
-    """Carry adopted quantities of the retired hourly journal into entry options.
-
-    The old journal and object folder are read-only inputs here and stay in
-    place; no Recorder row changes. Return False, changing nothing, when the
-    journal cannot be loaded now, so the next start retries.
-    """
+@callback
+def async_migrate_filter_cycle(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Move overrides to options and remove retired filter fields and entities."""
 
     data = dict(entry.data)
     options = dict(entry.options)
-    if data.pop(_LEGACY_MARKER, None) is not None:
-        try:
-            saved = await Store[dict[str, Any]](
-                hass,
-                1,
-                f"beestat_statistics.{entry.entry_id}.hourly_import",
-                private=True,
-                minor_version=1,
-            ).async_load()
-        except HomeAssistantError:
-            _LOGGER.warning(
-                "Hourly history journal of %s could not be loaded; "
-                "migration will retry at the next start",
-                entry.title,
-            )
-            return False
-        try:
-            selections = saved["history"]["selections"] if saved else {}
-            adopted = {
-                identifier: {
-                    "timezone": selection["timezone"],
-                    "adopted_at": selection["adopted_at"],
-                    "statistic_id": selection["descriptor"]["statistic_id"],
-                    "legacy_statistic_ids": list(
-                        selection["descriptor"]["legacy_statistic_ids"]
-                    ),
-                }
-                for identifier, selection in selections.items()
-                if selection["descriptor"]["writer_status"] == "adopted"
-            }
-        except KeyError, TypeError:
-            adopted = {}
-        if adopted:
-            options[CONF_HOURLY_HISTORY] = True
-            options[CONF_HOURLY_HISTORY_ADOPTION] = adopted
-        else:
-            _LOGGER.warning(
-                "Hourly history of %s was not carried over; its saved journal "
-                "is missing, unreadable or has no adopted quantity. Enable "
-                "hourly history in the options to restart it",
-                entry.title,
-            )
+    for key in (CONF_THERMOSTATS, CONF_SENSORS):
+        if key in data:
+            options.setdefault(key, data.pop(key))
+
+    thermostats = options.get(CONF_THERMOSTATS)
+    if isinstance(thermostats, list):
+        local_tz = ZoneInfo(str(hass.config.time_zone))
+        options[CONF_THERMOSTATS] = [
+            _migrate_filter_fields(row, local_tz) if isinstance(row, dict) else row
+            for row in thermostats
+        ]
+
+    registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        pattern = _RETIRED_FILTER_ENTITY_IDS.get(entity.domain)
+        if (
+            entity.platform == DOMAIN
+            and pattern
+            and pattern.fullmatch(entity.unique_id)
+        ):
+            registry.async_remove(entity.entity_id)
+
     hass.config_entries.async_update_entry(
-        entry, data=data, options=options, minor_version=minor_version
+        entry, data=data, options=options, minor_version=CONFIG_ENTRY_MINOR_VERSION
     )
-    return True
+
+
+def _migrate_filter_fields(
+    row: dict[str, object], local_tz: ZoneInfo
+) -> dict[str, object]:
+    """Keep the effective change date and drop the fields it replaces."""
+
+    migrated = {
+        field: value
+        for field, value in row.items()
+        if field not in _RETIRED_FILTER_FIELDS
+    }
+    timestamp = row.get("filter_changed_at")
+    if isinstance(timestamp, str):
+        try:
+            changed_at = datetime.fromisoformat(timestamp)
+            if changed_at.tzinfo is not None:
+                migrated[CONF_FILTER_CHANGED_DATE] = (
+                    changed_at.astimezone(local_tz).date().isoformat()
+                )
+        except ValueError, OverflowError:
+            pass
+    return migrated
 
 
 def _current_beestat_device_identifiers(
