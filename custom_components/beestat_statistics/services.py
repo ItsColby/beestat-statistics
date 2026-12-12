@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import logging
-from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import probatio
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -16,22 +13,16 @@ from homeassistant.core import (
     ServiceResponse,
     SupportsResponse,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
-from .api import BeestatAuthError, exception_fingerprint
 from .config_rows import positive_resource_id
 from .configuration import configuration_response
 from .const import (
-    ATTR_CHANGED_AT,
     ATTR_CONFIG_ENTRY_ID,
     ATTR_END,
     ATTR_END_DATE,
-    ATTR_EXPECTED_CHANGED_AT,
-    ATTR_EXPECTED_CHANGED_DATE,
-    ATTR_EXPECTED_REQUEST_ID,
-    ATTR_REQUEST_ID,
     ATTR_SKIP_SYNC,
     ATTR_START,
     ATTR_START_DATE,
@@ -45,19 +36,6 @@ from .const import (
     SERVICE_IMPORT_HOURLY_POINTS,
     SERVICE_IMPORT_STATISTICS,
     SERVICE_REBUILD_STATISTICS,
-    SERVICE_RECORD_FILTER_CHANGE,
-    SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-)
-from .coordinator import BeestatRuntimeDataCoordinator
-from .entry_options import (
-    FilterChangeConflictError,
-    async_mark_filter_changed,
-    resolve_filter_change_timestamp,
-    saved_filter_boundary,
-)
-from .filter_forecast import (
-    filter_forecast_quality_attributes,
-    forecast_for,
 )
 from .hourly_history_contract import CONTRACT_VERSION, HourlyHistoryError
 from .hourly_history_service import COVERAGE_HISTORY_SCHEMA, IMPORT_POINTS_SCHEMA
@@ -69,8 +47,6 @@ from .runtime import (
     entry_point_lookback_days,
     entry_scan_interval_seconds,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 IMPORT_SERVICE_SCHEMA = probatio.Schema(
     {
@@ -114,31 +90,6 @@ GET_RAW_POINTS_SERVICE_SCHEMA = probatio.Schema(
         probatio.Required("resource_id"): int,
         probatio.Required(ATTR_START): cv.datetime,
         probatio.Required(ATTR_END): cv.datetime,
-    }
-)
-
-REPAIR_FILTER_CHANGE_BOUNDARY_SERVICE_SCHEMA = probatio.Schema(
-    {
-        probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Required(CONF_THERMOSTAT_ID): _positive_thermostat_id,
-        probatio.Required(ATTR_CHANGED_AT): cv.datetime,
-    }
-)
-
-
-RECORD_FILTER_CHANGE_SERVICE_SCHEMA = probatio.Schema(
-    {
-        probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Required(CONF_THERMOSTAT_ID): _positive_thermostat_id,
-        probatio.Required(ATTR_CHANGED_AT): cv.datetime,
-        probatio.Required(ATTR_EXPECTED_CHANGED_AT): probatio.Any(None, cv.datetime),
-        probatio.Required(ATTR_EXPECTED_CHANGED_DATE): probatio.Any(None, cv.date),
-        probatio.Required(ATTR_EXPECTED_REQUEST_ID): probatio.Any(
-            None, probatio.All(cv.string, probatio.Length(min=1, max=128))
-        ),
-        probatio.Required(ATTR_REQUEST_ID): probatio.All(
-            cv.string, probatio.Length(min=1, max=128)
-        ),
     }
 )
 
@@ -192,23 +143,6 @@ def async_register_services(hass: HomeAssistant) -> None:
         SERVICE_REBUILD_STATISTICS,
         partial(_async_handle_rebuild_service, hass),
         schema=REBUILD_SERVICE_SCHEMA,
-    )
-
-    async_register_admin_service(
-        hass,
-        DOMAIN,
-        SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-        partial(_async_handle_repair_filter_change_boundary, hass),
-        schema=REPAIR_FILTER_CHANGE_BOUNDARY_SERVICE_SCHEMA,
-    )
-
-    async_register_admin_service(
-        hass,
-        DOMAIN,
-        SERVICE_RECORD_FILTER_CHANGE,
-        partial(_async_handle_record_filter_change, hass),
-        schema=RECORD_FILTER_CHANGE_SERVICE_SCHEMA,
-        supports_response=SupportsResponse.ONLY,
     )
 
 
@@ -275,20 +209,12 @@ async def _async_handle_get_configuration(
     data = runtime.coordinator.data
     return configuration_response(
         entry_id=entry.entry_id,
-        entry_data=entry.data,
         entry_options=entry.options,
         config=data.config,
         point_lookback_days=entry_point_lookback_days(entry),
         scan_interval_seconds=entry_scan_interval_seconds(entry),
         thermostat_rows=data.thermostat_rows,
         thermostat_settings=data.thermostat_settings,
-        thermostat_summaries=data.thermostats,
-        runtime_quality={
-            thermostat.thermostat_id: filter_forecast_quality_attributes(
-                forecast_for(data, thermostat, runtime.coordinator.local_tz)
-            )
-            for thermostat in data.config.thermostats
-        },
         hourly_statistics={"history_v3": runtime.importer.history_configuration()},
     )
 
@@ -296,34 +222,32 @@ async def _async_handle_get_configuration(
 async def _async_handle_hourly_service(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
-    entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    _entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
     if call.data["contract_version"] != CONTRACT_VERSION:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="hourly_contract_unsupported",
             translation_placeholders={"contract": str(CONTRACT_VERSION)},
         )
-    importer = runtime.importer
     try:
-        return await importer.async_get_hourly_history(dict(call.data))
-    except BeestatAuthError:
-        entry.async_start_reauth_if_available(hass)
-        raise HomeAssistantError(
-            translation_domain=DOMAIN, translation_key="beestat_auth_failed"
-        ) from None
+        with beestat_error_boundary(
+            runtime.coordinator,
+            "Hourly statistics action did not complete",
+            passthrough=(HourlyHistoryError,),
+            generic_key="hourly_statistics_failed",
+            generic_api_error=True,
+        ):
+            return await runtime.importer.async_get_hourly_history(dict(call.data))
     except HourlyHistoryError as err:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="hourly_request_invalid",
-            translation_placeholders={"code": str(err)},
-        ) from None
-    except Exception as err:  # noqa: BLE001 - sanitize the service boundary
-        _LOGGER.warning(
-            "Hourly statistics action did not complete (%s)", exception_fingerprint(err)
-        )
-        raise HomeAssistantError(
-            translation_domain=DOMAIN, translation_key="hourly_statistics_failed"
-        ) from None
+        raise _hourly_validation_error(err) from None
+
+
+def _hourly_validation_error(err: HourlyHistoryError) -> ServiceValidationError:
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="hourly_request_invalid",
+        translation_placeholders={"code": str(err)},
+    )
 
 
 async def _admin_required(hass: HomeAssistant, call: ServiceCall, key: str) -> None:
@@ -345,23 +269,20 @@ async def _async_handle_import_points(
     await _admin_required(hass, call, "hourly_history_admin_required")
     _entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
     try:
-        response: ServiceResponse = await runtime.importer.async_import_hourly_points(
-            dict(call.data)
-        )
-        return response
+        with beestat_error_boundary(
+            runtime.coordinator,
+            "History action did not complete",
+            passthrough=(HourlyHistoryError,),
+            generic_key="hourly_statistics_failed",
+            generic_api_error=True,
+            reauth=False,
+        ):
+            response: ServiceResponse = (
+                await runtime.importer.async_import_hourly_points(dict(call.data))
+            )
+            return response
     except HourlyHistoryError as err:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="hourly_request_invalid",
-            translation_placeholders={"code": str(err)},
-        ) from None
-    except Exception as err:  # noqa: BLE001 - no private payload or raw errors in output
-        _LOGGER.warning(
-            "History action did not complete (%s)", exception_fingerprint(err)
-        )
-        raise HomeAssistantError(
-            translation_domain=DOMAIN, translation_key="hourly_statistics_failed"
-        ) from None
+        raise _hourly_validation_error(err) from None
 
 
 async def _async_handle_raw_points_service(
@@ -371,25 +292,25 @@ async def _async_handle_raw_points_service(
 
     await _admin_required(hass, call, "raw_points_admin_required")
     _entry, runtime = _loaded_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
-    importer = runtime.importer
     try:
-        request = parse_raw_point_request(
-            call.data["resource"],
-            call.data["resource_id"],
-            call.data[ATTR_START],
-            call.data[ATTR_END],
-        )
-        return await importer.async_get_raw_points(request)
+        with beestat_error_boundary(
+            runtime.coordinator,
+            "Raw point read did not complete",
+            passthrough=(ValueError,),
+            generic_key="raw_points_failed",
+            generic_api_error=True,
+            reauth=False,
+        ):
+            request = parse_raw_point_request(
+                call.data["resource"],
+                call.data["resource_id"],
+                call.data[ATTR_START],
+                call.data[ATTR_END],
+            )
+            return await runtime.importer.async_get_raw_points(request)
     except ValueError:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="raw_points_invalid"
-        ) from None
-    except Exception as err:  # noqa: BLE001 - sanitize without reauth or status writes
-        _LOGGER.warning(
-            "Raw point read did not complete (%s)", exception_fingerprint(err)
-        )
-        raise HomeAssistantError(
-            translation_domain=DOMAIN, translation_key="raw_points_failed"
         ) from None
 
 
@@ -425,113 +346,3 @@ async def _async_handle_rebuild_service(hass: HomeAssistant, call: ServiceCall) 
             translation_key="unknown_thermostat_id",
             translation_placeholders={"thermostat_id": str(err.thermostat_id)},
         ) from None
-
-
-async def _async_mark_filter_changed_or_raise(
-    coordinator: BeestatRuntimeDataCoordinator,
-    thermostat_id: int,
-    changed_at: datetime,
-    **kwargs: Any,
-) -> ServiceResponse:
-    """Run a filter-change write and map failures to Home Assistant errors."""
-
-    try:
-        return await async_mark_filter_changed(
-            coordinator, thermostat_id, changed_at, **kwargs
-        )
-    except FilterChangeConflictError as err:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key=str(err),
-        ) from None
-    except Exception as err:  # noqa: BLE001 - sanitize at the HA service boundary
-        _LOGGER.error(
-            "Unexpected filter-change action failure (%s)", exception_fingerprint(err)
-        )
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="beestat_request_failed",
-        ) from None
-
-
-def _resolve_changed_at(value: datetime, local_tz: ZoneInfo) -> datetime:
-    """Resolve a service timestamp, mapping unrepresentable local times."""
-
-    try:
-        return resolve_filter_change_timestamp(value, local_tz)
-    except ValueError, OverflowError:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="filter_change_boundary_local_time_invalid",
-        ) from None
-
-
-async def _async_handle_repair_filter_change_boundary(
-    hass: HomeAssistant, call: ServiceCall
-) -> None:
-    """Repair the filter change timestamp for an existing calendar date."""
-
-    thermostat_id = call.data[CONF_THERMOSTAT_ID]
-    coordinator = _loaded_filter_coordinator(
-        hass, call.data[ATTR_CONFIG_ENTRY_ID], thermostat_id
-    )
-    changed_at = _resolve_changed_at(call.data[ATTR_CHANGED_AT], coordinator.local_tz)
-    now = datetime.now(UTC)
-    prior_boundary = saved_filter_boundary(coordinator, thermostat_id)
-    saved_date = prior_boundary[1]
-    repair_date = changed_at.astimezone(coordinator.local_tz).date()
-    if saved_date is None or saved_date != repair_date:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="filter_change_boundary_date_mismatch",
-        )
-    await _async_mark_filter_changed_or_raise(
-        coordinator,
-        thermostat_id,
-        changed_at,
-        dismiss_alerts=False,
-        source="repair",
-        expected_boundary=prior_boundary,
-        accepted_interval=(now - timedelta(days=31), now),
-    )
-
-
-async def _async_handle_record_filter_change(
-    hass: HomeAssistant, call: ServiceCall
-) -> ServiceResponse:
-    """Record a timestamped physical replacement against an explicit prior cycle."""
-
-    coordinator = _loaded_filter_coordinator(
-        hass, call.data[ATTR_CONFIG_ENTRY_ID], call.data[CONF_THERMOSTAT_ID]
-    )
-    changed_at = _resolve_changed_at(call.data[ATTR_CHANGED_AT], coordinator.local_tz)
-    expected_at = call.data[ATTR_EXPECTED_CHANGED_AT]
-    if expected_at is not None:
-        expected_at = _resolve_changed_at(expected_at, coordinator.local_tz)
-    now = datetime.now(UTC)
-    return await _async_mark_filter_changed_or_raise(
-        coordinator,
-        call.data[CONF_THERMOSTAT_ID],
-        changed_at,
-        source="service",
-        request_id=call.data[ATTR_REQUEST_ID],
-        expected_boundary=(
-            expected_at,
-            call.data[ATTR_EXPECTED_CHANGED_DATE],
-            call.data[ATTR_EXPECTED_REQUEST_ID],
-        ),
-        accepted_interval=(now - timedelta(days=31), now),
-    )
-
-
-def _loaded_filter_coordinator(
-    hass: HomeAssistant, entry_id: str, thermostat_id: int
-) -> BeestatRuntimeDataCoordinator:
-    _entry, runtime = _loaded_entry(hass, entry_id, require_data=True)
-    if runtime.coordinator.data.config.thermostat(thermostat_id) is None:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="unknown_thermostat_id",
-            translation_placeholders={"thermostat_id": str(thermostat_id)},
-        )
-    return runtime.coordinator

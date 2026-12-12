@@ -19,6 +19,7 @@ from custom_components.beestat_statistics.import_status import ImportResult
 from custom_components.beestat_statistics.sensor import (
     GLOBAL_SENSOR_DESCRIPTIONS,
     BeestatSensor,
+    _build_entities,
     mapping_summary,
 )
 from tests.runtime_support import _coordinator_data
@@ -61,13 +62,24 @@ PARTIAL_KEYS = {
 DATE_KEYS = {
     "source",
     "home_assistant_override_date",
-    "filter_changed_at",
-    "change_day_runtime_baseline_seconds",
-    "boundary_reconciled_at",
-    "boundary_source_data_end",
-    "boundary_precision_minutes",
-    "legacy_helper_entity_id",
-    "filter_change_event",
+}
+FORECAST_KEYS = {
+    "changed_date",
+    "changed_source",
+    "runtime_hours",
+    "recent_runtime_hours_per_day",
+    "lifetime_runtime_hours",
+    "remaining_runtime_hours",
+    "runtime_due_date",
+    "max_age_days",
+    "max_age_due_date",
+    "due_date",
+    "due_by",
+    "days_remaining",
+    "notice_days",
+    "due",
+    "due_soon",
+    "runtime_missing_days",
 }
 DIAGNOSTIC_KEYS = {
     "status",
@@ -97,9 +109,6 @@ DIAGNOSTIC_KEYS = {
     "last_filter_alert_dismiss_matched",
     "last_filter_alert_dismissed",
     "last_filter_alert_dismiss_error",
-    "last_filter_boundary_reconcile_attempt_at",
-    "last_filter_boundary_pending_count",
-    "last_filter_boundary_reconcile_error",
 }
 
 
@@ -156,7 +165,13 @@ async def test_attribute_key_sets_are_stable(
         assert set(status.extra_state_attributes) >= STATUS_KEYS
         assert set(status.extra_state_attributes) - STATUS_KEYS <= _MAPPING_KEYS(status)
         assert set(partial.extra_state_attributes) == PARTIAL_KEYS
-        assert DATE_KEYS <= set(date_entity.extra_state_attributes)
+        assert set(date_entity.extra_state_attributes) == DATE_KEYS
+        due_date = next(
+            entity
+            for entity in _build_entities(coordinator)
+            if entity.translation_key == "filter_due_date"
+        )
+        assert set(due_date.extra_state_attributes) == FORECAST_KEYS
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
         assert set(diagnostics["coordinator"]) == DIAGNOSTIC_KEYS
     finally:

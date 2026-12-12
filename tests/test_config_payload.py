@@ -49,11 +49,11 @@ class ConfigPayloadTest(unittest.TestCase):
         options = {"thermostats": rows}
         original = deepcopy(options)
         updated = config_payload.update_thermostat_override_options(
-            {}, options, 1, {"filter_notice_days": 14}
+            options, 1, {"filter_notice_days": 14}
         )
         self.assertEqual(updated["thermostats"][1:], original["thermostats"][1:])
         self.assertEqual(
-            config_payload.effective_thermostat_override({}, updated, 1),
+            config_rows.effective_override_map(updated["thermostats"])[1],
             {"id": 1, "filter_notice_days": 14},
         )
         self.assertEqual(options, original)
@@ -75,7 +75,7 @@ class ConfigPayloadTest(unittest.TestCase):
             config_rows.effective_override_map([sensor_override]), {2: sensor_override}
         )
 
-    def test_split_entry_payload_preserves_mapping_overrides(self) -> None:
+    def test_initial_payload_keeps_mappings_out_of_entry_data(self) -> None:
         data, options = config_payload.split_entry_payload(
             {
                 "api_key": "key",
@@ -92,55 +92,20 @@ class ConfigPayloadTest(unittest.TestCase):
             {
                 "api_key": "key",
                 "api_base": "https://example.test/",
-                "thermostats": [{"id": 1, "climate_entity_id": "climate.main"}],
-                "sensors": [{"id": 2, "temperature_entity_id": "sensor.room"}],
             },
         )
         self.assertEqual(options["point_lookback_days"], 45)
         self.assertEqual(options["scan_interval_seconds"], 300)
-
-    def test_effective_thermostat_override_prefers_current_options(self) -> None:
-        self.assertEqual(
-            config_payload.effective_thermostat_override(
-                {"thermostats": [{"id": 1, "filter_changed_at": "old"}]},
-                {
-                    "thermostats": [
-                        {"id": "invalid", "filter_changed_at": "ignore"},
-                        {"id": 1, "filter_changed_at": "new"},
-                    ]
-                },
-                1,
-            ),
-            {"id": 1, "filter_changed_at": "new"},
-        )
-
-    def test_split_entry_payload_normalizes_filter_changed_date(self) -> None:
-        data, _options = config_payload.split_entry_payload(
-            {
-                "api_key": "key",
-                "thermostats": [
-                    {
-                        "id": 1,
-                        "filter_changed_date": date(2026, 7, 5),
-                    }
-                ],
-            }
-        )
-
-        self.assertEqual(
-            data["thermostats"],
-            [{"id": 1, "filter_changed_date": "2026-07-05"}],
-        )
 
     def test_targeted_edits_preserve_unowned_rows_and_effective_defaults(self) -> None:
         rows = [
             {
                 "id": 1,
                 "enabled": False,
-                "filter_changed_at": "shadowed",
+                "future_extra": "shadowed",
                 "future": "keep",
             },
-            {"id": 1, "filter_changed_at": "effective"},
+            {"id": 1, "future_extra": "effective"},
             {"id": 99},
             {"id": "invalid"},
             None,
@@ -159,12 +124,12 @@ class ConfigPayloadTest(unittest.TestCase):
             (config_payload.update_sensor_override_options, "sensors", mapping),
         ):
             with self.subTest(key=key):
-                updated = update({}, options, 1, changes)
+                updated = update(options, 1, changes)
                 self.assertEqual(updated[key][0], original[key][0])
                 self.assertEqual(updated[key][2:], original[key][2:])
                 self.assertEqual(
                     updated[key][1],
-                    {"id": 1, "filter_changed_at": "effective", **changes},
+                    {"id": 1, "future_extra": "effective", **changes},
                 )
                 self.assertEqual(options, original)
 
@@ -172,7 +137,6 @@ class ConfigPayloadTest(unittest.TestCase):
         scope_options = dict.fromkeys(options, scope_rows)
         original_scope = deepcopy(scope_options)
         scoped = config_payload.update_source_scope_options(
-            {},
             scope_options,
             known_thermostat_ids=(1,),
             enabled_thermostat_ids=(1,),
@@ -180,13 +144,13 @@ class ConfigPayloadTest(unittest.TestCase):
             enabled_sensor_ids=(1,),
         )
         self.assertEqual(
-            config_payload.effective_thermostat_override({}, scoped, 1), {"id": 1}
+            config_rows.effective_override_map(scoped["thermostats"])[1], {"id": 1}
         )
         self.assertEqual(scoped, original_scope)
         self.assertEqual(scope_options, original_scope)
         self.assertEqual(
-            config_payload.effective_thermostat_override({}, options, 1),
-            {"id": 1, "filter_changed_at": "effective"},
+            config_rows.effective_override_map(options["thermostats"])[1],
+            {"id": 1, "future_extra": "effective"},
         )
         self.assertEqual(options, original)
 
@@ -274,7 +238,6 @@ class ConfigPayloadTest(unittest.TestCase):
         self.assertEqual(
             config_payload.entry_runtime_config_data(entry),
             {
-                "api_key": "key",
                 "thermostats": [{"id": 1, "climate_entity_id": "climate.new"}],
             },
         )
@@ -286,8 +249,6 @@ class ConfigPayloadTest(unittest.TestCase):
                     {"id": 1, "slug": "zone_a"},
                     {"id": 3, "enabled": False},
                 ],
-            },
-            {
                 "point_lookback_days": 45,
                 "sensors": [
                     {
@@ -327,7 +288,6 @@ class ConfigPayloadTest(unittest.TestCase):
 
     def test_update_source_scope_keeps_unknown_saved_items_unchanged(self) -> None:
         options = config_payload.update_source_scope_options(
-            {},
             {
                 "thermostats": [
                     {"id": 99, "name": "saved", "enabled": False},
@@ -353,9 +313,9 @@ class ConfigPayloadTest(unittest.TestCase):
                         "slug": "main",
                         "climate_entity_id": "climate.old",
                     }
-                ]
+                ],
+                "point_lookback_days": 45,
             },
-            {"point_lookback_days": 45},
             1,
             {
                 "climate_entity_id": "climate.new",
@@ -386,7 +346,6 @@ class ConfigPayloadTest(unittest.TestCase):
     def test_update_sensor_override_options_adds_one_item(self) -> None:
         options = config_payload.update_sensor_override_options(
             {},
-            {},
             2,
             {
                 "temperature_entity_id": "sensor.room",
@@ -416,7 +375,6 @@ class ConfigPayloadTest(unittest.TestCase):
         }
 
         options = config_payload.update_sensor_override_options(
-            {},
             {
                 "sensors": [
                     {
@@ -441,18 +399,6 @@ class ConfigPayloadTest(unittest.TestCase):
                 }
             ],
         )
-
-    def test_split_entry_payload_drops_malformed_thermostat_overrides(self) -> None:
-        for value in ("bad", {"id": 1}):
-            with self.subTest(value=value):
-                data, _ = config_payload.split_entry_payload(
-                    {"api_key": "key", "thermostats": value}
-                )
-                self.assertEqual(data["thermostats"], [])
-        data, _ = config_payload.split_entry_payload(
-            {"api_key": "key", "thermostats": ["bad", {"id": 1}]}
-        )
-        self.assertEqual(data["thermostats"], [{"id": 1}])
 
     def test_account_hashes_pin_the_persisted_recipe(self) -> None:
         # sha256 of the canonical ID text is persisted in account_fingerprint and

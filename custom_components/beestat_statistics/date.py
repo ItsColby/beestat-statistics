@@ -20,17 +20,12 @@ from .entity import (
     thermostat_device_info,
 )
 from .entry_options import async_set_filter_changed_date
-from .filter_forecast import (
-    filter_forecast_quality_attributes,
-    forecast_for,
-)
 from .runtime import (
     BeestatStatisticsConfigEntry,
     beestat_error_boundary,
 )
 
 PARALLEL_UPDATES = 0
-_BOUNDARY_PRECISION_MINUTES = 5
 
 
 async def async_setup_entry(
@@ -98,7 +93,7 @@ class BeestatFilterChangedDate(
             data.thermostats.get(self._thermostat_id) if data is not None else None
         )
         if summary is not None:
-            return summary.filter_changed_date
+            return summary.filter_forecast.changed_date
         return thermostat.filter_changed_date
 
     @property
@@ -112,31 +107,11 @@ class BeestatFilterChangedDate(
         thermostat = self._thermostat
         if summary is None or thermostat is None:
             return None
-        forecast = forecast_for(data, thermostat, self.coordinator.local_tz)
-        change_day = summary.change_day
         return {
-            "source": summary.filter_changed_source,
+            "source": summary.filter_forecast.changed_source,
             "home_assistant_override_date": isoformat_or_none(
                 thermostat.filter_changed_date
             ),
-            "filter_changed_at": isoformat_or_none(thermostat.filter_changed_at),
-            "change_day_runtime_baseline_seconds": (
-                change_day.baseline_seconds if change_day else None
-            ),
-            "boundary_reconciled_at": isoformat_or_none(summary.change_day_read_at),
-            "boundary_source_data_end": isoformat_or_none(
-                change_day.source_data_end if change_day else None
-            ),
-            "boundary_precision_minutes": (
-                _BOUNDARY_PRECISION_MINUTES
-                if thermostat.filter_changed_at is not None
-                else None
-            ),
-            "legacy_helper_entity_id": thermostat.filter_changed_entity_id,
-            "filter_change_event": thermostat.filter_change_event.as_dict()
-            if thermostat.filter_change_event
-            else None,
-            **filter_forecast_quality_attributes(forecast),
         }
 
     async def async_set_value(self, value: date) -> None:

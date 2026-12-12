@@ -45,10 +45,6 @@ def _coordinator() -> Any:
     coordinator.async_update_listeners = lambda: None
     coordinator._summary_window_start = lambda _config, _rows, today: today
 
-    async def reconcile(*_args: Any) -> None:
-        return None
-
-    coordinator._async_read_filter_change_days = reconcile
     coordinator.import_record = ImportRecord()
     coordinator._build_runtime_data = MethodType(
         lambda *_args, **_kwargs: SimpleNamespace(), coordinator

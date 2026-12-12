@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from custom_components.beestat_statistics import config_model, config_rows, coordinator
-from custom_components.beestat_statistics.filter_runtime import parse_source_datetime
+from custom_components.beestat_statistics.config_rows import parse_source_datetime
 from custom_components.beestat_statistics.import_status import ImportRecord
 
 
@@ -412,68 +412,17 @@ class CoordinatorHelpersTest(unittest.TestCase):
             ({"id": 1, "name": "Real"},),
         )
 
-    def test_projection_change_ignores_local_date_without_sensitive_state(self) -> None:
-        projected_at = datetime(2026, 7, 1, 1, tzinfo=UTC)
-        config = config_model.BeestatConfig(thermostats=(), sensors=())
-        current = types.SimpleNamespace(
-            config=config,
-            thermostats={},
-            thermostat_metadata={},
-            projected_at=projected_at,
-        )
-        projected = types.SimpleNamespace(
-            config=config,
-            thermostats={},
-            thermostat_metadata={},
-            projected_at=projected_at,
-        )
-
-        self.assertFalse(
-            self.coordinator._projection_changed(
-                current, projected, ZoneInfo("America/New_York")
-            )
-        )
-
-    def test_projection_change_compares_filter_forecasts_across_dates(self) -> None:
-        projected_at = datetime(2026, 7, 1, 1, tzinfo=UTC)
-        thermostat = config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="zone_a",
-            name="Zone A",
-            filter_changed_date=date(2026, 6, 1),
-            filter_max_age_days=30,
-        )
-        config = config_model.BeestatConfig(
-            thermostats=(thermostat,),
-            sensors=(),
-        )
-        summary = self.coordinator.ThermostatRuntimeSummary(
-            latest_date=None,
-            lag_days=None,
-            filter_changed_date=date(2026, 6, 1),
-            filter_changed_source="home_assistant",
-            filter_runtime_hours=0.0,
-            recent_runtime_hours_per_day=None,
-        )
-        current = types.SimpleNamespace(
-            config=config,
-            thermostats={1: summary},
-            thermostat_metadata={},
-            projected_at=projected_at,
-        )
-
-        projected = types.SimpleNamespace(
-            config=config,
-            thermostats={1: summary},
-            thermostat_metadata={},
-            projected_at=projected_at + timedelta(hours=4),
-        )
-
-        self.assertTrue(
-            self.coordinator._projection_changed(
-                current, projected, ZoneInfo("America/New_York")
-            )
-        )
+    def test_projection_changes_with_entity_visible_state_only(self) -> None:
+        state = {"config": object(), "thermostats": {}, "thermostat_metadata": {}}
+        current = types.SimpleNamespace(**state, projected_at=1)
+        same = types.SimpleNamespace(**state, projected_at=2)
+        self.assertFalse(self.coordinator._projection_changed(current, same))
+        for field in state:
+            with self.subTest(field=field):
+                projected = types.SimpleNamespace(**{**state, field: {1: "changed"}})
+                self.assertTrue(
+                    self.coordinator._projection_changed(current, projected)
+                )
 
     def test_unrepresentable_utc_timestamps_do_not_break_source_projection(
         self,
@@ -494,38 +443,6 @@ class CoordinatorHelpersTest(unittest.TestCase):
                     fallback,
                 )
 
-    def test_exact_boundary_date_tracks_timezone_without_mutating_saved_date(
-        self,
-    ) -> None:
-        thermostat = config_model.ConfiguredThermostat(
-            thermostat_id=1,
-            slug="zone",
-            name="Zone",
-            filter_changed_date=date(2026, 7, 4),
-            filter_changed_at=datetime(2026, 7, 5, 1, tzinfo=UTC),
-        )
-        coordinator = types.SimpleNamespace(_local_tz=ZoneInfo("Asia/Tokyo"))
-        self.assertEqual(
-            self.coordinator.BeestatRuntimeDataCoordinator._filter_changed_date(
-                coordinator, thermostat, {}
-            ),
-            (date(2026, 7, 5), "home_assistant"),
-        )
-        self.assertEqual(thermostat.filter_changed_date, date(2026, 7, 4))
-
-    def test_filter_boundary_fast_retry_window_is_bounded(self) -> None:
-        now = datetime.fromisoformat("2026-07-06T03:00:00+00:00")
-        for changed_at, expected in (
-            (now - timedelta(hours=5, minutes=59), True),
-            (now - timedelta(hours=6, minutes=1), False),
-            (now + timedelta(minutes=1), False),
-        ):
-            with self.subTest(changed_at=changed_at):
-                self.assertEqual(
-                    self.coordinator._filter_boundary_fast_retry_due(changed_at, now),
-                    expected,
-                )
-
     def test_filter_changed_date_walks_nested_filter_payloads(self) -> None:
         self.assertEqual(
             self.coordinator._beestat_filter_changed_date(
@@ -539,27 +456,17 @@ class CoordinatorHelpersTest(unittest.TestCase):
             date(2026, 7, 2),
         )
 
-    def test_home_assistant_filter_changed_date_overrides_helper_and_beestat(
+    def test_home_assistant_filter_changed_date_overrides_beestat(
         self,
     ) -> None:
         thermostat = config_model.ConfiguredThermostat(
             thermostat_id=1,
             slug="main",
             name="Main",
-            filter_changed_entity_id="input_datetime.main_hvac_filter_changed",
             filter_changed_date=date(2026, 7, 5),
         )
-        coordinator = types.SimpleNamespace(
-            hass=types.SimpleNamespace(
-                states=types.SimpleNamespace(
-                    get=lambda _entity_id: types.SimpleNamespace(state="2026-06-18")
-                )
-            )
-        )
-
         changed_date, source = (
             self.coordinator.BeestatRuntimeDataCoordinator._filter_changed_date(
-                coordinator,
                 thermostat,
                 {"filters": {"primary": {"changed": "2026-06-01"}}},
             )
@@ -1046,7 +953,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         self.assertTrue(coordinator.import_record.failed)
 
 
-class CoordinatorBoundaryReconcileTest(unittest.IsolatedAsyncioTestCase):
+class CoordinatorRuntimeTest(unittest.IsolatedAsyncioTestCase):
     """Validate pending boundary persistence across the real coordinator method."""
 
     def setUp(self) -> None:

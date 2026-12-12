@@ -40,7 +40,7 @@ from .issues import (
 from .migrations import (
     _async_migrate_homekit_device_assignments,
     _current_beestat_device_identifiers,
-    async_migrate_hourly_history,
+    async_migrate_filter_cycle,
 )
 from .runtime import (
     BeestatStatisticsConfigEntry,
@@ -52,10 +52,8 @@ from .services import async_register_services
 from .task_coalescer import CoalescingTaskScheduler
 from .tracking import (
     _async_track_room_temperature_sources,
-    _async_track_runtime_entity_states,
     _async_track_source_device_relinks,
     _async_track_time_zone_updates,
-    _filter_changed_entity_ids,
 )
 from .url_validation import normalize_api_base
 
@@ -171,13 +169,6 @@ async def async_setup_entry(
 
         import_scheduler.schedule()
 
-    _async_track_runtime_entity_states(
-        hass,
-        entry,
-        _filter_changed_entity_ids,
-        async_schedule_import,
-    )
-
     remove_interval = async_track_time_interval(
         hass,
         async_schedule_import,
@@ -230,18 +221,14 @@ def _validated_entry_api_base(
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Move the previous minor version forward; reject any other schema.
-
-    A False result leaves the entry unmigrated, so the next start retries.
-    """
+    """Move the previous minor version forward; reject any other schema."""
 
     if (entry.version, entry.minor_version) == (
         CONFIG_ENTRY_VERSION,
         CONFIG_ENTRY_MINOR_VERSION - 1,
     ):
-        return await async_migrate_hourly_history(
-            hass, entry, CONFIG_ENTRY_MINOR_VERSION
-        )
+        async_migrate_filter_cycle(hass, entry)
+        return True
     _LOGGER.error(
         "Cannot migrate Beestat Statistics config entry from version %s.%s; "
         "install the release that saved it, or an earlier one to migrate an older entry",

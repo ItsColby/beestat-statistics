@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import UTC, date, datetime
 from math import isfinite
 from typing import Any
 
@@ -174,3 +174,13 @@ def exact_int_or_none(value: Any) -> int | None:
     if isinstance(value, float) and value != parsed:
         return None
     return parsed
+
+
+def parse_source_datetime(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
+    except ValueError, OverflowError:
+        return None

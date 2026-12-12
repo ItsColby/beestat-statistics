@@ -76,7 +76,8 @@ Configuration is managed in the UI; YAML configuration is not supported, so
 remove any `beestat_statistics` entry from `configuration.yaml`. Use
 [`get_configuration`](#call-actions-and-handle-their-results) to distinguish
 saved overrides from effective configuration. Upgrade config entries older than
-version 1.6 through v2026.10.7 first.
+version 1.7 through v2026.12.5 first, and those older than version 1.6 through
+v2026.10.7 before that.
 
 ## Read the data at the right level
 
@@ -162,84 +163,37 @@ for the details.
 
 ## Maintain a filter record
 
-### Choose the operation by what happened
+Press **Mark filter changed** after replacing a filter today. The button saves
+today in Home Assistant's time zone and attempts to acknowledge matching active
+filter alerts in Beestat. Edit **Filter changed date** to enter an earlier
+replacement or correct a date. Editing refreshes Beestat history and leaves
+alerts alone. The saved date takes precedence over Beestat's reported date.
+Keep maintenance history in your own workflow.
 
-| Situation | Operation and effect |
+### Interpret the estimate
+
+Fan runtime includes each summary after the replacement date, including
+today's partial total when available. The recent rate averages complete
+local days in the previous 30 days. If observed fan runtime reaches the
+configured lifetime, the runtime due date is the day that happened.
+Otherwise the runtime projection starts at the latest available summary day.
+
+**Filter due date** uses the earlier of the runtime projection and the
+maximum-age date. **Filter days remaining** counts local calendar days to the
+due date and goes negative after it passes.
+
+The **Filter due date** attributes provide one snapshot for automations.
+
+| Attributes | Meaning |
 | --- | --- |
-| You replaced the filter now | Press **Mark filter changed**. Saves the press time as a replacement and attempts to acknowledge matching filter alerts. |
-| You are recording a replacement at its actual earlier time | Use `record_filter_change` with the prior boundary and a unique request ID. |
-| The saved replacement date is wrong | Edit **Filter changed date**. Saves a correction and clears the exact-time boundary without acknowledging filter alerts. |
-| The date is right and you now know its exact time | Use `repair_filter_change_boundary`. Saves a correction and refreshes runtime without acknowledging alerts. |
+| `changed_date`, `changed_source` | Effective replacement date and its source (`home_assistant` or `beestat`). |
+| `runtime_hours`, `runtime_missing_days` | Observed fan hours and the number of past days after the replacement with no summary. Short days contribute their observed hours. |
+| `recent_runtime_hours_per_day`, `lifetime_runtime_hours`, `remaining_runtime_hours` | Recent daily average, configured lifetime and hours remaining. |
+| `runtime_due_date`, `max_age_days`, `max_age_due_date` | Runtime projection, configured calendar limit and the date it expires. |
+| `due_date`, `due_by`, `days_remaining` | Earlier due date, governing limit (`runtime` or `max_age`, including ties) and signed days remaining. |
+| `notice_days`, `due`, `due_soon` | Configured notice window and whether the due date or notice window has arrived. |
 
-The effective boundary prefers a saved exact timestamp, then a Home Assistant
-date override, then a configured or discovered helper, then Beestat's date.
-An exact boundary counts complete five-minute intervals after the timestamp and
-leaves the crossing interval uncertain. A date-only boundary omits the change day.
-`filter_change_event` holds the latest action. Keep physical-work evidence and
-maintenance history in your own workflow.
-These actions leave Ecobee settings and Beestat's sync-owned filter metadata alone.
-
-New timestamped replacements and repairs must be within the last 31 days and
-not in the future. A new replacement must follow the saved exact timestamp and
-cannot predate the saved override date. A repair must match that date in Home
-Assistant's timezone. Include a UTC offset for a repeated local clock time;
-ambiguous or nonexistent offset-free local times are rejected.
-
-### Interpret the estimate and its uncertainty
-
-Filter runtime estimates exposure from observed fan operation. Missing or invalid
-records leave gaps. The recent rate uses complete days in the preceding 30-day
-window, excluding today. The runtime due date projects remaining hours at that
-rate. The maximum-age date applies the calendar limit.
-**Filter due date** is the earlier available date. **Filter due soon** follows
-that projected date and the configured notice window, independently of **Filter
-due**. It remains on at and after the projected date; a zero-day notice starts on
-that date. It sends no notification by itself.
-
-**Filter due** is true when the calendar limit expires or observed runtime reaches
-its limit. It can be unknown even with a projected due date when gaps prevent
-proving the filter remains below its limit. These estimates cannot measure filter
-condition.
-
-Read the quality attributes alongside the number: `runtime_coverage`,
-`runtime_is_lower_bound`, `runtime_source_data_end`,
-`runtime_unknown_interval_minutes`, `runtime_boundary_uncertainty_minutes`, and
-`runtime_threshold_reached`. When runtime is a lower bound, remaining runtime is
-an upper bound and the runtime-based due date is provisional. Recent complete
-and excluded day counts describe the rate's evidence.
-
-`earliest_due_date` bounds that provisional date: it is the earlier of the
-maximum-age date and the runtime due date recomputed as if the entire unknown
-interval had been fan runtime. It equals the due date when coverage is complete
-and is unknown when the unknown interval is unbounded or runtime is missing.
-As unreported time elapses, it and `runtime_unknown_interval_minutes` can change.
-Changes to these two fields alone leave `forecast_revision` unchanged. A change
-in **Filter due** advances it.
-
-**Filter due date**, **Filter days remaining**, and **Filter changed date** are
-enabled by default. **Filter due**, **Filter due soon**, and the runtime, recent
-rate, remaining-runtime, runtime due date, and maximum-age due date sensors are
-disabled by default. The sibling sensors publish only the quality attributes
-in this section; the full snapshot is on **Filter due date**.
-
-For automations, read the complete **Filter due date** attribute snapshot and
-`forecast_revision` rather than joining sibling sensors during sequential updates.
-These current-state details, including exact boundaries and receipts, are
-excluded from Recorder history.
-
-Successful replacements can have `boundary_status: pending_data`. Pending exact
-boundaries retry every 15 minutes for six hours from the replacement timestamp.
-Every refresh derives the boundary from Beestat's data for the replacement
-day; nothing is saved, so a restart rereads it (`pending_data` until the read
-succeeds). `finalized` means the change-day baseline was observed. Check current
-runtime quality for later gaps and corrections. `source_gap` means Beestat
-history has passed the replacement but lacks the intervals an exact baseline
-needs, for example after a thermostat outage. The fast retries stop while
-`change_day_runtime_baseline_seconds` is empty; read `boundary_status` rather
-than inferring it from those fields. `boundary_reconciled_at` is the time of the last change-day read and updates on each reread. A missing source horizon (`data_end`) keeps a missing replacement interval `pending_data`, never `source_gap`. The binary-sensor and date entity attributes are not recorded to history. Observed runtime remains a lower bound
-after the replacement. It can still establish `runtime_threshold_reached`.
-Missing post-replacement intervals remain in `runtime_unknown_interval_minutes`.
-A later Beestat backfill can finalize the baseline.
+Forecast attributes are excluded from Recorder history.
 
 ## Call actions and handle their results
 
@@ -260,14 +214,13 @@ response_variable: beestat_configuration
 ```
 
 The response includes timing, saved overrides, effective mappings and filter
-quality, comfort profiles, allowed cached hardware/Ecobee settings, and
+policy, comfort profiles, allowed cached hardware/Ecobee settings, and
 `hourly_statistics` identities, daily policy and quantities.
 It does not include the API key, but contains private local names and IDs; do not attach
 this response to public issues.
 
-`import_statistics`, `rebuild_statistics`, `record_filter_change` and
-`repair_filter_change_boundary` write persistent state, so a Home Assistant user
-calling them must be an administrator. Automations and scripts without a user
+A Home Assistant user calling `import_statistics` or `rebuild_statistics`
+must be an administrator. Automations and scripts without a user
 context are allowed. The read actions `get_configuration` and
 `get_hourly_coverage` stay open to any authenticated caller.
 
@@ -346,52 +299,6 @@ transport response leaves provider history completeness, sample completeness and
 settlement unknown. Empty results do not establish the first or last available
 observation. The response contains private raw history; review it before sharing.
 
-### Record filter actions
-
-For a physical replacement, first capture `filter_changed_at`,
-`home_assistant_override_date`, and `filter_change_event.request_id` from the
-Filter changed date entity. Supply those prior values, including explicit
-`null` when absent:
-
-```yaml
-action: beestat_statistics.record_filter_change
-data:
-  config_entry_id: YOUR_CONFIG_ENTRY_ID
-  thermostat_id: 12345
-  changed_at: "2026-09-10T09:30:00-04:00"
-  expected_changed_at: null
-  expected_changed_date: null
-  expected_request_id: null
-  request_id: "main-filter-2026-09-10-0930"
-response_variable: filter_change_result
-```
-
-Use a 1–128-character request ID for this replacement and retain the exact
-request for retries. Handle `status` before continuing an automation:
-
-- `recorded`: this replacement was saved; the boundary may still be `pending_data`.
-- `already_recorded`: the current saved request matches; effects were not
-  repeated. Identical retries remain valid after the 31-day acceptance window.
-- `superseded`: another change won before completion; inspect the current record.
-
-A changed prior boundary/token or reused request ID with different contents is
-rejected. Never refresh the expected values just to force an old request through.
-The boundary is updated in config-entry options before alert acknowledgment and
-runtime refresh. Home Assistant schedules disk persistence; the response does
-not confirm that write has completed. Network failure can leave the replacement
-recorded. Read back after an uncertain outcome, and retry the same request rather
-than creating a new replacement.
-
-To refine an existing date without acknowledging its alerts:
-
-```yaml
-action: beestat_statistics.repair_filter_change_boundary
-data:
-  config_entry_id: YOUR_CONFIG_ENTRY_ID
-  thermostat_id: 12345
-  changed_at: "2026-09-10T09:30:00-04:00"
-```
-
 ## Resolve a problem
 
 - **Connection/authentication:** follow Reauthenticate for rejected keys or
@@ -415,9 +322,7 @@ data:
   `get_hourly_coverage`. An hour with a missing slot or a short horizon stays
   empty until Beestat supplies it; `import_hourly_points` can fill older gaps.
   See the [sync rule](hourly-history.md#sync-rule).
-- **Unexpected filter estimate:** inspect the effective date source, boundary
-  status, recent complete-day count, and runtime quality before changing policy.
-  Use corrections for erroneous records, not another replacement action.
+- **Unexpected filter estimate:** inspect the effective changed date, recent runtime rate and missing-day count.
 
 For an issue, download [integration diagnostics](architecture.md#transport-privacy-and-verification-boundaries)
 and retain relevant sanitized log messages. Review files before sharing them.

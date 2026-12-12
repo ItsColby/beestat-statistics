@@ -4,21 +4,17 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from datetime import date
 from hashlib import sha256
 from typing import Any
 
 from homeassistant.const import CONF_API_KEY
 
-from .config_rows import effective_override_map, override_id, row_resource_id
+from .config_rows import override_id, row_resource_id
 from .const import (
     API_BASE,
     CONF_API_BASE,
     CONF_ENABLED,
-    CONF_FILTER_CHANGE_EVENT,
-    CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
-    CONF_FILTER_CHANGED_ENTITY_ID,
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
@@ -71,12 +67,6 @@ def split_entry_payload(
             _clean_string(payload.get(CONF_API_BASE, API_BASE)) or API_BASE
         ),
     }
-    if payload.get(CONF_THERMOSTATS):
-        data[CONF_THERMOSTATS] = _normalize_thermostat_overrides(
-            payload[CONF_THERMOSTATS]
-        )
-    if payload.get(CONF_SENSORS):
-        data[CONF_SENSORS] = payload[CONF_SENSORS]
     return data, options_from_user_input(payload)
 
 
@@ -136,7 +126,7 @@ def entry_runtime_config_data(
 ) -> dict[str, Any]:
     """Overlay mapping collections from saved or candidate options."""
 
-    data = dict(entry.data)
+    data: dict[str, Any] = {}
     if options is None:
         options = entry.options
     for key in (CONF_THERMOSTATS, CONF_SENSORS):
@@ -145,41 +135,7 @@ def entry_runtime_config_data(
     return data
 
 
-def saved_override_collection(
-    data: Mapping[str, Any], options: Mapping[str, Any], key: str
-) -> tuple[str, Any]:
-    """Return the owner and value of one saved override collection."""
-
-    if key in options:
-        return "options", options[key]
-    if key in data:
-        return "data", data[key]
-    return "automatic", None
-
-
-def effective_thermostat_override(
-    data: Mapping[str, Any],
-    options: Mapping[str, Any],
-    thermostat_id: int,
-) -> dict[str, Any] | None:
-    """Return the current effective override for one thermostat."""
-
-    _source, value = saved_override_collection(data, options, CONF_THERMOSTATS)
-    item = effective_override_map(value).get(thermostat_id)
-    return dict(item) if item is not None else None
-
-
-# Click-boundary values older versions persisted; they are derived live now, so
-# stored copies are ignored on read and dropped on the next override write.
-RETIRED_FILTER_BOUNDARY_FIELDS = (
-    "filter_change_day_runtime_baseline_seconds",
-    "filter_change_boundary_reconciled_at",
-    "filter_change_boundary_source_data_end",
-)
-
-
 def update_thermostat_override_options(
-    data: Mapping[str, Any],
     options: Mapping[str, Any],
     thermostat_id: int,
     updates: Mapping[str, Any],
@@ -187,7 +143,6 @@ def update_thermostat_override_options(
     """Return options with one thermostat override merged."""
 
     return _update_override_options(
-        data,
         options,
         CONF_THERMOSTATS,
         thermostat_id,
@@ -195,20 +150,15 @@ def update_thermostat_override_options(
         managed_fields=(
             *THERMOSTAT_STABLE_ENTITY_FIELDS,
             *map(entity_reference_field, THERMOSTAT_STABLE_ENTITY_FIELDS),
-            CONF_FILTER_CHANGED_AT,
-            CONF_FILTER_CHANGE_EVENT,
-            CONF_FILTER_CHANGED_ENTITY_ID,
             CONF_FILTER_CHANGED_DATE,
             CONF_FILTER_LIFETIME_RUNTIME_HOURS,
             CONF_FILTER_MAX_AGE_DAYS,
             CONF_FILTER_NOTICE_DAYS,
         ),
-        retired_fields=RETIRED_FILTER_BOUNDARY_FIELDS,
     )
 
 
 def update_sensor_override_options(
-    data: Mapping[str, Any],
     options: Mapping[str, Any],
     sensor_id: int,
     updates: Mapping[str, Any],
@@ -216,7 +166,6 @@ def update_sensor_override_options(
     """Return options with one room-sensor override merged."""
 
     return _update_override_options(
-        data,
         options,
         CONF_SENSORS,
         sensor_id,
@@ -234,7 +183,6 @@ def update_sensor_override_options(
 
 
 def update_source_scope_options(
-    data: Mapping[str, Any],
     options: Mapping[str, Any],
     *,
     known_thermostat_ids: tuple[int, ...],
@@ -249,7 +197,6 @@ def update_source_scope_options(
     new_options = dict(options)
     _set_source_scope_options(
         new_options,
-        data,
         options,
         CONF_THERMOSTATS,
         known_thermostat_ids,
@@ -258,7 +205,6 @@ def update_source_scope_options(
     )
     _set_source_scope_options(
         new_options,
-        data,
         options,
         CONF_SENSORS,
         known_sensor_ids,
@@ -270,7 +216,6 @@ def update_source_scope_options(
 
 def _set_source_scope_options(
     new_options: dict[str, Any],
-    data: Mapping[str, Any],
     options: Mapping[str, Any],
     key: str,
     known_ids: tuple[int, ...],
@@ -279,8 +224,7 @@ def _set_source_scope_options(
 ) -> None:
     """Update enabled flags while preserving mapping fields and unknown rows."""
 
-    _source, value = saved_override_collection(data, options, key)
-    items = _copy_override_items(value)
+    items = _copy_override_items(options.get(key))
     enabled = set(enabled_ids)
     explicitly_enabled = set(explicitly_enabled_ids)
     for item_id in sorted(set(known_ids)):
@@ -306,28 +250,23 @@ def _set_source_scope_options(
             and identity_counts[row_id] == 1
         )
     ]
-    if items or key in data:
+    if items:
         new_options[key] = items
     else:
         new_options.pop(key, None)
 
 
 def _update_override_options(
-    data: Mapping[str, Any],
     options: Mapping[str, Any],
     key: str,
     item_id: int,
     updates: Mapping[str, Any],
     *,
     managed_fields: tuple[str, ...],
-    retired_fields: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     new_options = dict(options)
-    _source, value = saved_override_collection(data, options, key)
-    items = _copy_override_items(value)
+    items = _copy_override_items(options.get(key))
     item = _find_override_item(items, item_id)
-    for field in retired_fields:
-        item.pop(field, None)
     for field in managed_fields:
         if field not in updates:
             continue
@@ -356,22 +295,6 @@ def _copy_override_items(value: Any) -> list[Any]:
     if not isinstance(value, list):
         return []
     return [dict(item) if isinstance(item, dict) else item for item in value]
-
-
-def _normalize_thermostat_overrides(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    items: list[dict[str, Any]] = []
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        normalized = dict(item)
-        if isinstance(normalized.get(CONF_FILTER_CHANGED_DATE), date):
-            normalized[CONF_FILTER_CHANGED_DATE] = normalized[
-                CONF_FILTER_CHANGED_DATE
-            ].isoformat()
-        items.append(normalized)
-    return items
 
 
 def _bounded_int(

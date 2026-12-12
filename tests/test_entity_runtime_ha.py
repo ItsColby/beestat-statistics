@@ -19,10 +19,7 @@ import pytest
 from homeassistant.const import (
     CONF_API_KEY,
     MATCH_ALL,
-    STATE_OFF,
-    STATE_ON,
     STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -30,7 +27,6 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import frame
 from homeassistant.helpers.entity_platform import EntityPlatform
 from homeassistant.helpers.typing import UNDEFINED
-from homeassistant.helpers.update_coordinator import UpdateFailed
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed_exact,
@@ -45,10 +41,6 @@ from custom_components.beestat_statistics.api import (
     BeestatApiError,
     BeestatAuthError,
     BeestatClient,
-)
-from custom_components.beestat_statistics.binary_sensor import (
-    BeestatFilterDueProblemBinarySensor,
-    BeestatFilterDueSoonProblemBinarySensor,
 )
 from custom_components.beestat_statistics.button import (
     BUTTON_DESCRIPTIONS,
@@ -68,13 +60,9 @@ from custom_components.beestat_statistics.entity import (
 from custom_components.beestat_statistics.migrations import (
     _is_current_resource_fallback,
 )
-from custom_components.beestat_statistics.runtime import BeestatStatisticsRuntime
 from custom_components.beestat_statistics.sensor import (
     BeestatSensor,
     _thermostat_sensor_descriptions,
-)
-from custom_components.beestat_statistics.tracking import (
-    _async_track_room_temperature_sources,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -347,170 +335,6 @@ async def test_spread_recovers_and_changes_native_unit_with_its_value(
             assert state.attributes["unit_of_measurement"] in {"°C", "°F"}
             expected = 2.0 if state.attributes["unit_of_measurement"] == "°C" else 3.6
             assert float(state.state) == pytest.approx(expected)
-
-
-async def test_filter_notice_remains_independent_of_due_uncertainty(
-    hass: HomeAssistant,
-    coordinator: BeestatRuntimeDataCoordinator,
-) -> None:
-    """Missing exposure preserves unknown due while the calendar notice is usable."""
-
-    now = coordinator.data.projected_at
-    entry = coordinator.beestat_config_entry
-
-    def rebuild(*, maximum_days: int, notice_days: int):
-        hass.config_entries.async_update_entry(
-            entry,
-            options={
-                "thermostats": [
-                    {
-                        "id": 1,
-                        "filter_changed_date": (
-                            now.date() - timedelta(days=83)
-                        ).isoformat(),
-                        "filter_max_age_days": maximum_days,
-                        "filter_notice_days": notice_days,
-                    }
-                ]
-            },
-        )
-        return coordinator._build_runtime_data(
-            [],
-            [{"id": 1, "name": "Zone A"}],
-            [],
-            now,
-            now,
-            True,
-            None,
-            None,
-            evaluated_at=now,
-            fetched_at=now,
-        )
-
-    coordinator.async_set_updated_data(rebuild(maximum_days=90, notice_days=7))
-    thermostat = coordinator.data.config.thermostats[0]
-    due = BeestatFilterDueProblemBinarySensor(coordinator, thermostat)
-    notice = BeestatFilterDueSoonProblemBinarySensor(coordinator, thermostat)
-    due.entity_id = "binary_sensor.filter_due"
-    notice.entity_id = "binary_sensor.filter_notice"
-    due._attr_entity_registry_enabled_default = True
-    notice._attr_entity_registry_enabled_default = True
-    async with _entity_platform(coordinator, "binary_sensor") as platform:
-        await platform.async_add_entities([due, notice])
-        assert hass.states.get(due.entity_id).state == STATE_UNKNOWN
-        assert hass.states.get(notice.entity_id).state == STATE_ON
-
-        coordinator.async_set_updated_data(rebuild(maximum_days=90, notice_days=0))
-        await hass.async_block_till_done()
-        assert hass.states.get(due.entity_id).state == STATE_UNKNOWN
-        assert hass.states.get(notice.entity_id).state == STATE_OFF
-
-        coordinator.async_set_updated_data(rebuild(maximum_days=83, notice_days=0))
-        await hass.async_block_till_done()
-        assert hass.states.get(due.entity_id).state == STATE_ON
-        assert hass.states.get(notice.entity_id).state == STATE_ON
-
-        good_data = coordinator.data
-        coordinator.async_set_update_error(UpdateFailed("Synthetic source failure"))
-        await hass.async_block_till_done()
-        assert hass.states.get(due.entity_id).state == STATE_UNAVAILABLE
-        assert hass.states.get(notice.entity_id).state == STATE_UNAVAILABLE
-
-        coordinator.async_set_updated_data(
-            replace(good_data, config=replace(good_data.config, thermostats=()))
-        )
-        await hass.async_block_till_done()
-        assert hass.states.get(due.entity_id).state == STATE_UNAVAILABLE
-        assert hass.states.get(notice.entity_id).state == STATE_UNAVAILABLE
-
-
-async def test_temperature_listener_updates_filter_uncertainty_without_revision_churn(
-    hass: HomeAssistant,
-    coordinator: BeestatRuntimeDataCoordinator,
-    freezer: Any,
-) -> None:
-    """An unrelated mapped-temperature report must not look like new filter evidence."""
-
-    now = coordinator.data.projected_at
-    changed = datetime(2026, 7, 4, tzinfo=UTC)
-    source_end = datetime(2026, 7, 4, 23, 55, tzinfo=UTC)
-    entry = coordinator.beestat_config_entry
-    hass.states.async_set("sensor.zone_temperature", 20, {"unit_of_measurement": "°C"})
-    await hass.async_block_till_done()
-    options = {
-        "thermostats": [
-            {
-                "id": 1,
-                "temperature_entity_id": "sensor.zone_temperature",
-                "filter_changed_at": changed.isoformat(),
-                "filter_changed_date": changed.date().isoformat(),
-            }
-        ]
-    }
-    hass.config_entries.async_update_entry(entry, options=options)
-    coordinator._filter_day_cache[1] = (
-        (changed,),
-        tuple(
-            {
-                "timestamp": (changed + timedelta(minutes=5 * index)).isoformat(),
-                "fan": 0,
-            }
-            for index in range(288)
-        ),
-        now,
-    )
-    coordinator.data = coordinator._build_runtime_data(
-        [],
-        [{"id": 1, "name": "Zone A", "data_end": source_end.isoformat()}],
-        [],
-        now,
-        now,
-        True,
-        None,
-        None,
-        evaluated_at=now,
-        fetched_at=now,
-    )
-    entry.runtime_data = BeestatStatisticsRuntime(
-        coordinator._client, coordinator, Mock()
-    )
-    _async_track_room_temperature_sources(hass, entry)
-    thermostat = coordinator.data.config.thermostats[0]
-    description = next(
-        description
-        for description in _thermostat_sensor_descriptions(thermostat=thermostat)
-        if description.translation_key == "filter_due_date"
-    )
-    entity = BeestatSensor(coordinator, description, None)
-    entity.entity_id = "sensor.filter_due_date"
-    async with _entity_platform(coordinator, "sensor") as platform:
-        await platform.async_add_entities([entity])
-        before = hass.states.get(entity.entity_id)
-        assert before.attributes["runtime_unknown_interval_minutes"] == 720
-        assert before.attributes["runtime_threshold_reached"] is False
-
-        for seconds in (15, 30, 60):
-            freezer.move_to(now + timedelta(seconds=seconds))
-            hass.states.async_set(
-                "sensor.zone_temperature", 20 + seconds, {"unit_of_measurement": "°C"}
-            )
-            await hass.async_block_till_done()
-            after = hass.states.get(entity.entity_id)
-            assert coordinator.data.projected_at == now + timedelta(seconds=seconds)
-            assert after.state == before.state
-            assert (
-                after.attributes["forecast_revision"]
-                == before.attributes["forecast_revision"]
-            )
-            assert after.attributes["runtime_unknown_interval_minutes"] == (
-                720 + seconds / 60
-            )
-            assert after.attributes["changed_at"] == changed.isoformat()
-            assert after.attributes["runtime_source_data_end"] == source_end.isoformat()
-
-        assert entry.options == options
-        assert coordinator.data.fetched_at == now
-        assert not coordinator._client.mock_calls
 
 
 async def test_spread_context_tracks_cloud_membership_not_local_projection_time(
@@ -873,8 +697,6 @@ _PERSISTED_ENTITY_IDS = [
     ("binary_sensor", "thermostat_1_cloud_data_stale"),
     ("binary_sensor", "thermostat_1_cold_temperature_alert_enabled"),
     ("binary_sensor", "thermostat_1_equipment_alert"),
-    ("binary_sensor", "thermostat_1_filter_due"),
-    ("binary_sensor", "thermostat_1_filter_due_soon"),
     ("binary_sensor", "thermostat_1_follow_me_enabled"),
     ("binary_sensor", "thermostat_1_hot_temperature_alert_enabled"),
     ("binary_sensor", "thermostat_1_microphone_enabled"),
@@ -911,11 +733,6 @@ _PERSISTED_ENTITY_IDS = [
     ("sensor", "thermostat_1_current_profile_room_temperature_spread"),
     ("sensor", "thermostat_1_filter_days_remaining"),
     ("sensor", "thermostat_1_filter_due_date"),
-    ("sensor", "thermostat_1_filter_max_age_due_date"),
-    ("sensor", "thermostat_1_filter_recent_runtime_hours_per_day"),
-    ("sensor", "thermostat_1_filter_remaining_runtime_hours"),
-    ("sensor", "thermostat_1_filter_runtime_due_date"),
-    ("sensor", "thermostat_1_filter_runtime_hours"),
     ("sensor", "thermostat_1_heat_cool_minimum_delta"),
     ("sensor", "thermostat_1_heating_differential"),
     ("sensor", "thermostat_1_heating_dissipation_time"),

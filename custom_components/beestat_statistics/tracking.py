@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -117,35 +117,18 @@ def _async_track_room_temperature_sources(
 ) -> None:
     """Reproject current-profile spreads on local temperature state changes."""
 
-    @callback
-    def handle_temperature_change(_event: Event[Any]) -> None:
-        entry.runtime_data.coordinator.async_rebuild_runtime_from_cached_rows()
-
-    _async_track_runtime_entity_states(
-        hass,
-        entry,
-        _room_temperature_entity_ids,
-        handle_temperature_change,
-    )
-
-
-@callback
-def _async_track_runtime_entity_states(
-    hass: HomeAssistant,
-    entry: BeestatStatisticsConfigEntry,
-    sources: Callable[[BeestatRuntimeData | None], Iterable[str]],
-    action: Callable[[Event[Any]], None],
-) -> None:
-    """Keep one state listener aligned with the current normalized source set."""
-
     coordinator = entry.runtime_data.coordinator
     tracked_entity_ids: tuple[str, ...] = ()
     remove_state_listener: Callable[[], None] | None = None
 
     @callback
+    def handle_temperature_change(_event: Event[Any]) -> None:
+        coordinator.async_rebuild_runtime_from_cached_rows()
+
+    @callback
     def rebind_state_listener() -> None:
         nonlocal tracked_entity_ids, remove_state_listener
-        entity_ids = tuple(sorted(set(sources(coordinator.data))))
+        entity_ids = tuple(sorted(_room_temperature_entity_ids(coordinator.data)))
         if entity_ids == tracked_entity_ids:
             return
         if remove_state_listener is not None:
@@ -155,7 +138,7 @@ def _async_track_runtime_entity_states(
             async_track_state_change_event(
                 hass,
                 entity_ids,
-                action,
+                handle_temperature_change,
             )
             if entity_ids
             else None
@@ -266,13 +249,3 @@ def _async_track_source_device_relinks(
     for remove_listener in removers:
         entry.async_on_unload(remove_listener)
     return removers
-
-
-def _filter_changed_entity_ids(data: BeestatRuntimeData | None) -> set[str]:
-    if data is None:
-        return set()
-    return {
-        thermostat.filter_changed_entity_id
-        for thermostat in data.config.thermostats
-        if thermostat.filter_changed_entity_id is not None
-    }

@@ -23,8 +23,6 @@ from custom_components.beestat_statistics.const import (
     DOMAIN,
     SERVICE_IMPORT_STATISTICS,
     SERVICE_REBUILD_STATISTICS,
-    SERVICE_RECORD_FILTER_CHANGE,
-    SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
 )
 from custom_components.beestat_statistics.import_support import UnknownThermostatError
 from tests.runtime_support import _coordinator_data
@@ -117,26 +115,6 @@ async def test_rebuild_action_rejects_non_positive_integer_thermostat_id(
 _WRITE_ACTIONS = (
     (SERVICE_IMPORT_STATISTICS, {}),
     (SERVICE_REBUILD_STATISTICS, {}),
-    (
-        SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-        {
-            "config_entry_id": "missing",
-            "thermostat_id": 1,
-            "changed_at": "2026-07-06T12:00:00+00:00",
-        },
-    ),
-    (
-        SERVICE_RECORD_FILTER_CHANGE,
-        {
-            "config_entry_id": "missing",
-            "thermostat_id": 1,
-            "changed_at": "2026-07-06T12:00:00+00:00",
-            "expected_changed_at": None,
-            "expected_changed_date": None,
-            "expected_request_id": None,
-            "request_id": "fixture-request",
-        },
-    ),
 )
 
 
@@ -165,7 +143,6 @@ async def test_write_actions_refuse_non_admin_users(
             data,
             blocking=True,
             context=context,
-            return_response=service == SERVICE_RECORD_FILTER_CHANGE,
         )
     if expected is ServiceValidationError:
         assert raised.value.translation_key == "no_loaded_entry"

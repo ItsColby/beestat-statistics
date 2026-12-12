@@ -13,7 +13,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .alerts import active_alert_examples, classify_active_alerts
 from .config_model import ConfiguredSensor, ConfiguredThermostat
-from .config_rows import isoformat_or_none
 from .const import (
     sensor_entity_unique_id,
     thermostat_entity_unique_id,
@@ -33,7 +32,6 @@ from .entity import (
     service_device_info,
     thermostat_device_info,
 )
-from .filter_forecast import FilterForecast, forecast_for
 from .import_status import import_status_attributes
 from .runtime import BeestatStatisticsConfigEntry
 from .thermostat_settings import audio_boolean_setting, boolean_setting
@@ -91,8 +89,6 @@ def _build_entities(
     thermostat_sensors: tuple[type[_ThermostatBinarySensor], ...] = (
         BeestatThermostatAlertProblemBinarySensor,
         BeestatEquipmentAlertProblemBinarySensor,
-        BeestatFilterDueProblemBinarySensor,
-        BeestatFilterDueSoonProblemBinarySensor,
         BeestatRuntimeStaleProblemBinarySensor,
         BeestatCloudDataStaleProblemBinarySensor,
     )
@@ -433,69 +429,6 @@ class BeestatEquipmentAlertProblemBinarySensor(
             "equipment",
             "unknown",
         }
-
-
-class BeestatFilterDueProblemBinarySensor(_ThermostatBinarySensor):
-    """Expose whether the thermostat filter is due now."""
-
-    _attr_translation_key = "filter_due"
-    _attr_device_class: BinarySensorDeviceClass | None = BinarySensorDeviceClass.PROBLEM
-    _attr_entity_registry_enabled_default = False
-
-    @property
-    def available(self) -> bool:
-        """Return if the filter forecast is currently available."""
-
-        forecast = self._forecast
-        return super().available and forecast is not None
-
-    @property
-    def is_on(self) -> bool | None:
-        """Return the observed due state, retaining uncertain exposure as unknown."""
-
-        forecast = self._forecast
-        return forecast.due if forecast is not None else None
-
-    @property
-    def extra_state_attributes(self) -> dict[str, object] | None:
-        """Return filter due context."""
-
-        forecast = self._forecast
-        if forecast is None:
-            return None
-        return {
-            "changed_source": forecast.changed_source,
-            "days_remaining": forecast.days_remaining,
-            "due_date": isoformat_or_none(forecast.due_date),
-            "notice_days": forecast.notice_days,
-            "remaining_runtime_hours": forecast.remaining_runtime_hours,
-        }
-
-    @property
-    def _forecast(self) -> FilterForecast | None:
-        data: BeestatRuntimeData | None = self.coordinator.data
-        if data is None:
-            return None
-        thermostat = data.config.thermostat(self._thermostat.thermostat_id)
-        if thermostat is None:
-            return None
-        return forecast_for(data, thermostat, self.coordinator.local_tz)
-
-
-class BeestatFilterDueSoonProblemBinarySensor(BeestatFilterDueProblemBinarySensor):
-    """Expose when a thermostat filter is inside the notice window."""
-
-    _attr_translation_key = "filter_due_soon"
-    _attr_device_class = None
-
-    @property
-    def is_on(self) -> bool | None:
-        """Return the independent projected notice state, including overdue dates."""
-
-        forecast = self._forecast
-        if forecast is None:
-            return None
-        return forecast.due_soon
 
 
 class BeestatRuntimeStaleProblemBinarySensor(_ThermostatBinarySensor):

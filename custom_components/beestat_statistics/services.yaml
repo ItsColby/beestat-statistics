@@ -112,56 +112,6 @@ import_hourly_points:
       required: true
       selector:
         datetime: {}
-repair_filter_change_boundary:
-  fields:
-    config_entry_id:
-      required: true
-      selector:
-        config_entry:
-          integration: beestat_statistics
-    thermostat_id:
-      required: true
-      selector:
-        number:
-          min: 1
-          mode: box
-    changed_at:
-      required: true
-      selector:
-        datetime: {}
-record_filter_change:
-  fields:
-    config_entry_id:
-      required: true
-      selector:
-        config_entry:
-          integration: beestat_statistics
-    thermostat_id:
-      required: true
-      selector:
-        number:
-          min: 1
-          mode: box
-    changed_at:
-      required: true
-      selector:
-        datetime: {}
-    expected_changed_at:
-      required: true
-      selector:
-        datetime: {}
-    expected_changed_date:
-      required: true
-      selector:
-        date: {}
-    expected_request_id:
-      required: true
-      selector:
-        text: {}
-    request_id:
-      required: true
-      selector:
-        text: {}
 rebuild_statistics:
   fields:
     thermostat_id:

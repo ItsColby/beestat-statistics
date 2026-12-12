@@ -41,12 +41,7 @@ from .entity import (
     service_device_info,
     thermostat_device_info,
 )
-from .filter_forecast import (
-    FilterForecast,
-    filter_forecast_quality_attributes,
-    filter_forecast_revision,
-    forecast_for,
-)
+from .filter_forecast import FilterForecast
 from .import_status import dismiss_attributes, import_status_attributes
 from .profile import schedule_profile_payload
 from .runtime import BeestatStatisticsConfigEntry
@@ -646,106 +641,6 @@ def _thermostat_sensor_descriptions(
             ),
         ),
         BeestatSensorEntityDescription(
-            key="filter_runtime_hours",
-            translation_key="filter_runtime_hours",
-            entity_registry_enabled_default=False,
-            device_class=SensorDeviceClass.DURATION,
-            native_unit_of_measurement=UnitOfTime.HOURS,
-            state_class=SensorStateClass.MEASUREMENT,
-            entity_category=EntityCategory.DIAGNOSTIC,
-            available_fn=partial(_summary_available, thermostat_id=thermostat_id),
-            value_fn=partial(
-                _summary_value,
-                thermostat_id=thermostat_id,
-                field="filter_runtime_hours",
-            ),
-            extra_attributes_fn=partial(
-                _filter_quality_attributes, thermostat_id=thermostat_id
-            ),
-        ),
-        BeestatSensorEntityDescription(
-            key="filter_recent_runtime_hours_per_day",
-            translation_key="filter_recent_runtime_hours_per_day",
-            entity_registry_enabled_default=False,
-            native_unit_of_measurement="h/d",
-            state_class=SensorStateClass.MEASUREMENT,
-            entity_category=EntityCategory.DIAGNOSTIC,
-            available_fn=partial(_summary_available, thermostat_id=thermostat_id),
-            value_fn=partial(
-                _summary_value,
-                thermostat_id=thermostat_id,
-                field="recent_runtime_hours_per_day",
-            ),
-            extra_attributes_fn=partial(
-                _filter_quality_attributes, thermostat_id=thermostat_id
-            ),
-        ),
-        BeestatSensorEntityDescription(
-            key="filter_remaining_runtime_hours",
-            translation_key="filter_remaining_runtime_hours",
-            entity_registry_enabled_default=False,
-            device_class=SensorDeviceClass.DURATION,
-            native_unit_of_measurement=UnitOfTime.HOURS,
-            state_class=SensorStateClass.MEASUREMENT,
-            entity_category=EntityCategory.DIAGNOSTIC,
-            available_fn=partial(
-                _filter_forecast_available,
-                thermostat_id=thermostat_id,
-                field="remaining_runtime_hours",
-            ),
-            value_fn=partial(
-                _filter_forecast_value,
-                thermostat_id=thermostat_id,
-                field="remaining_runtime_hours",
-            ),
-            extra_attributes_fn=partial(
-                _filter_quality_attributes,
-                thermostat_id=thermostat_id,
-            ),
-        ),
-        BeestatSensorEntityDescription(
-            key="filter_runtime_due_date",
-            translation_key="filter_runtime_due_date",
-            entity_registry_enabled_default=False,
-            device_class=SensorDeviceClass.DATE,
-            entity_category=EntityCategory.DIAGNOSTIC,
-            available_fn=partial(
-                _filter_forecast_available,
-                thermostat_id=thermostat_id,
-                field="runtime_due_date",
-            ),
-            value_fn=partial(
-                _filter_forecast_value,
-                thermostat_id=thermostat_id,
-                field="runtime_due_date",
-            ),
-            extra_attributes_fn=partial(
-                _filter_quality_attributes,
-                thermostat_id=thermostat_id,
-            ),
-        ),
-        BeestatSensorEntityDescription(
-            key="filter_max_age_due_date",
-            translation_key="filter_max_age_due_date",
-            entity_registry_enabled_default=False,
-            device_class=SensorDeviceClass.DATE,
-            entity_category=EntityCategory.DIAGNOSTIC,
-            available_fn=partial(
-                _filter_forecast_available,
-                thermostat_id=thermostat_id,
-                field="max_age_due_date",
-            ),
-            value_fn=partial(
-                _filter_forecast_value,
-                thermostat_id=thermostat_id,
-                field="max_age_due_date",
-            ),
-            extra_attributes_fn=partial(
-                _filter_quality_attributes,
-                thermostat_id=thermostat_id,
-            ),
-        ),
-        BeestatSensorEntityDescription(
             key="filter_due_date",
             translation_key="filter_due_date",
             device_class=SensorDeviceClass.DATE,
@@ -779,10 +674,6 @@ def _thermostat_sensor_descriptions(
                 _filter_forecast_value,
                 thermostat_id=thermostat_id,
                 field="days_remaining",
-            ),
-            extra_attributes_fn=partial(
-                _filter_quality_attributes,
-                thermostat_id=thermostat_id,
             ),
         ),
     )
@@ -958,10 +849,8 @@ def _filter_forecast(
     data: BeestatRuntimeData | None = coordinator.data
     if data is None:
         return None
-    thermostat = data.config.thermostat(thermostat_id)
-    if thermostat is None:
-        return None
-    return forecast_for(data, thermostat, coordinator.local_tz)
+    summary = data.thermostats.get(thermostat_id)
+    return summary.filter_forecast if summary is not None else None
 
 
 def _filter_forecast_value(
@@ -993,10 +882,7 @@ def _filter_forecast_snapshot_attributes(
     if forecast is None:
         return None
     return {
-        **filter_forecast_quality_attributes(forecast),
-        "forecast_revision": filter_forecast_revision(forecast),
         "changed_date": isoformat_or_none(forecast.changed_date),
-        "changed_at": isoformat_or_none(forecast.changed_at),
         "changed_source": forecast.changed_source,
         "runtime_hours": forecast.runtime_hours,
         "recent_runtime_hours_per_day": forecast.recent_runtime_hours_per_day,
@@ -1006,21 +892,13 @@ def _filter_forecast_snapshot_attributes(
         "max_age_days": forecast.max_age_days,
         "max_age_due_date": isoformat_or_none(forecast.max_age_due_date),
         "due_date": isoformat_or_none(forecast.due_date),
+        "due_by": forecast.due_by,
         "days_remaining": forecast.days_remaining,
         "notice_days": forecast.notice_days,
         "due": forecast.due,
         "due_soon": forecast.due_soon,
+        "runtime_missing_days": forecast.runtime_missing_days,
     }
-
-
-def _filter_quality_attributes(
-    coordinator: BeestatRuntimeDataCoordinator,
-    thermostat_id: int,
-) -> dict[str, Any] | None:
-    forecast = _filter_forecast(coordinator, thermostat_id)
-    return (
-        filter_forecast_quality_attributes(forecast) if forecast is not None else None
-    )
 
 
 def _comfort_profile_attributes(

@@ -45,7 +45,6 @@ from .config_payload import (
     connection_data_from_user_input,
     entry_runtime_config_data,
     options_from_user_input,
-    saved_override_collection,
     split_entry_payload,
     thermostat_account_hashes,
     update_sensor_override_options,
@@ -58,7 +57,6 @@ from .const import (
     CONF_ACCOUNT_FINGERPRINT,
     CONF_API_BASE,
     CONF_CLIMATE_ENTITY_ID,
-    CONF_FILTER_CHANGED_ENTITY_ID,
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
@@ -137,9 +135,6 @@ OCCUPANCY_ENTITY_SELECTOR = EntitySelector(
 )
 MOTION_ENTITY_SELECTOR = EntitySelector(
     EntitySelectorConfig(domain="binary_sensor", device_class="motion"),
-)
-FILTER_CHANGED_ENTITY_SELECTOR = EntitySelector(
-    EntitySelectorConfig(domain="input_datetime"),
 )
 FILTER_LIFETIME_SELECTOR = NumberSelector(
     NumberSelectorConfig(
@@ -437,14 +432,7 @@ class BeestatStatisticsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_updates[CONF_ACCOUNT_FINGERPRINT] = account_fingerprint
             self._pending = _PendingAccountChange(
                 entry=entry,
-                data={
-                    **{
-                        key: value
-                        for key, value in data_snapshot.items()
-                        if key not in (CONF_THERMOSTATS, CONF_SENSORS)
-                    },
-                    **data_updates,
-                },
+                data={**data_snapshot, **data_updates},
                 options={
                     key: value
                     for key, value in options_snapshot.items()
@@ -720,9 +708,6 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
                         probatio.Optional(
                             CONF_MOTION_ENTITY_ID
                         ): MOTION_ENTITY_SELECTOR,
-                        probatio.Optional(CONF_FILTER_CHANGED_ENTITY_ID): (
-                            FILTER_CHANGED_ENTITY_SELECTOR
-                        ),
                         probatio.Optional(CONF_FILTER_LIFETIME_RUNTIME_HOURS): (
                             FILTER_LIFETIME_SELECTOR
                         ),
@@ -824,14 +809,12 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
             (
                 CONF_THERMOSTATS,
                 THERMOSTAT_STABLE_ENTITY_FIELDS,
-                (CONF_FILTER_CHANGED_ENTITY_ID, *_FILTER_POLICY_DEFAULTS),
+                tuple(_FILTER_POLICY_DEFAULTS),
             )
             if thermostats
             else (CONF_SENSORS, SENSOR_STABLE_ENTITY_FIELDS, (CONF_THERMOSTAT_ID,))
         )
-        _, rows = saved_override_collection(
-            self.config_entry.data, self.config_entry.options, key
-        )
+        rows = self.config_entry.options.get(key)
         override = effective_override_map(rows).get(resource_id, {})
         defaults = resolve_mapping_fields(er.async_get(self.hass), override, fields)
         self._displayed_mapping_fields = tuple(
@@ -858,9 +841,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
             )
         except ValueError:
             return "mapping_source_unavailable"
-        candidate = update_options(
-            self.config_entry.data, self.config_entry.options, resource_id, updates
-        )
+        candidate = update_options(self.config_entry.options, resource_id, updates)
         if _has_new_mapping_device_conflicts(
             self.config_entry,
             entity_registry,
@@ -1127,7 +1108,6 @@ def _source_scope_candidate(
 
     enabled_thermostats, enabled_sensors = _source_scope_defaults(entry)
     options = update_source_scope_options(
-        entry.data,
         entry.options,
         known_thermostat_ids=_option_ids(thermostats.options),
         enabled_thermostat_ids=tuple(sorted(selected_thermostats)),
@@ -1224,7 +1204,7 @@ def _automatic_mapping_options(
             if mapping is None:
                 continue
             updates, mapped_fields = mapping
-            options = update_options(entry.data, options, item_id, updates)
+            options = update_options(options, item_id, updates)
             counts[index] += 1
             entity_count += len(mapped_fields)
             _append_mapping_preview(

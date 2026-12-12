@@ -14,7 +14,12 @@ from math import fsum, isfinite
 from typing import Any
 
 from .config_model import BeestatConfig, build_sensor_statistics
-from .config_rows import as_bool, finite_float_or_none, positive_resource_id
+from .config_rows import (
+    as_bool,
+    finite_float_or_none,
+    parse_source_datetime,
+    positive_resource_id,
+)
 from .const import (
     DETAILED_RUNTIME_FIELDS,
     RUNTIME_FIELD_GROUPS,
@@ -28,7 +33,6 @@ from .const import (
     THERMOSTAT_POINT_STATISTICS,
     StatisticSpec,
 )
-from .filter_runtime import parse_source_datetime
 from .hourly_history_contract import bounds, utc
 from .temperature import absolute_temperature_value
 

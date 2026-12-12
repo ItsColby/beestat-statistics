@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import types
 from collections.abc import AsyncIterator, Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -23,7 +23,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ConfigEntryError, ServiceValidationError
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -48,14 +48,12 @@ from custom_components.beestat_statistics.config_model import (
 )
 from custom_components.beestat_statistics.const import (
     API_BASE,
-    ATTR_CHANGED_AT,
     ATTR_CONFIG_ENTRY_ID,
     CONF_ACCOUNT_FINGERPRINT,
     CONF_API_BASE,
     CONF_CLIMATE_ENTITY_ID,
     CONF_CLIMATE_ENTITY_REF,
     CONF_FILTER_CHANGED_DATE,
-    CONF_FILTER_CHANGED_ENTITY_ID,
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
@@ -82,10 +80,8 @@ from custom_components.beestat_statistics.const import (
     DEFAULT_SCAN_INTERVAL_SECONDS,
     DOMAIN,
     SERVICE_GET_CONFIGURATION,
-    SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
     thermostat_entity_unique_id,
 )
-from custom_components.beestat_statistics.date import BeestatFilterChangedDate
 from custom_components.beestat_statistics.entity import (
     async_remove_cross_integration_device_ownership,
     link_entity_to_device,
@@ -1709,210 +1705,6 @@ async def test_get_configuration_service_returns_exact_non_secret_response(
     assert "api_key" not in repr(response)
 
 
-async def test_repair_filter_change_boundary_service_uses_verified_timestamp(
-    hass: HomeAssistant, freezer: Any
-) -> None:
-    freezer.move_to(datetime(2026, 7, 6, 18, tzinfo=UTC))
-    entry = _add_mock_entry(hass)
-    local_tz = ZoneInfo("America/New_York")
-    repair_at = (datetime.now(UTC) - timedelta(days=1)).astimezone(local_tz)
-    repair_at = repair_at.replace(microsecond=0)
-    hass.config_entries.async_update_entry(
-        entry,
-        options={
-            "thermostats": [
-                {"id": 1001, "filter_changed_date": repair_at.date().isoformat()}
-            ]
-        },
-    )
-    thermostat = ConfiguredThermostat(
-        thermostat_id=1001,
-        name="Zone A",
-        slug="zone_a",
-        filter_changed_date=repair_at.date(),
-    )
-    coordinator = types.SimpleNamespace(
-        config_entry=entry,
-        data=types.SimpleNamespace(
-            config=BeestatConfig(thermostats=(thermostat,), sensors=())
-        ),
-        local_tz=local_tz,
-    )
-    entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
-    entry.mock_state(hass, ConfigEntryState.LOADED)
-    assert await async_setup(hass, {})
-
-    changed_at = repair_at.replace(tzinfo=None).isoformat()
-    with patch(
-        "custom_components.beestat_statistics.services.async_mark_filter_changed",
-        new_callable=AsyncMock,
-    ) as mark_changed:
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-            {
-                ATTR_CONFIG_ENTRY_ID: entry.entry_id,
-                # A string id proves the schema's coerced id reaches the handler.
-                "thermostat_id": "1001",
-                ATTR_CHANGED_AT: changed_at,
-            },
-            blocking=True,
-        )
-
-    mark_changed.assert_awaited_once()
-    assert mark_changed.await_args.args[1] == 1001
-    assert mark_changed.await_args.args[2] == repair_at.astimezone(UTC)
-    assert mark_changed.await_args.kwargs == {
-        "dismiss_alerts": False,
-        "source": "repair",
-        "expected_boundary": (None, repair_at.date(), None),
-        "accepted_interval": (
-            datetime(2026, 7, 6, 18, tzinfo=UTC) - timedelta(days=31),
-            datetime(2026, 7, 6, 18, tzinfo=UTC),
-        ),
-    }
-
-
-async def test_repair_filter_change_boundary_rejects_invalid_identity_without_effects(
-    hass: HomeAssistant,
-) -> None:
-    assert await async_setup(hass, {})
-    with (
-        patch(
-            "custom_components.beestat_statistics.services._loaded_filter_coordinator"
-        ) as loaded,
-        patch(
-            "custom_components.beestat_statistics.services.async_mark_filter_changed",
-            new_callable=AsyncMock,
-        ) as mark_changed,
-        pytest.raises(probatio.Invalid),
-    ):
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-            {
-                ATTR_CONFIG_ENTRY_ID: "example-entry",
-                "thermostat_id": 1001.9,
-                ATTR_CHANGED_AT: "2026-07-05T12:00:00+00:00",
-            },
-            blocking=True,
-        )
-    loaded.assert_not_called()
-    mark_changed.assert_not_awaited()
-
-
-@pytest.mark.parametrize(
-    "changed_at",
-    ["2026-03-08T02:30:00", "9999-12-31T23:59:59-05:00"],
-    ids=["gap", "utc-overflow"],
-)
-async def test_repair_filter_change_boundary_rejects_invalid_timestamp(
-    hass: HomeAssistant, changed_at: str
-) -> None:
-    entry = _add_mock_entry(hass)
-    local_tz = ZoneInfo("America/New_York")
-    thermostat = ConfiguredThermostat(thermostat_id=1001, name="Zone A", slug="zone_a")
-    coordinator = types.SimpleNamespace(
-        data=types.SimpleNamespace(
-            config=BeestatConfig(thermostats=(thermostat,), sensors=())
-        ),
-        local_tz=local_tz,
-    )
-    entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
-    entry.mock_state(hass, ConfigEntryState.LOADED)
-    assert await async_setup(hass, {})
-
-    with (
-        patch(
-            "custom_components.beestat_statistics.services.async_mark_filter_changed",
-            new_callable=AsyncMock,
-        ) as mark_changed,
-        pytest.raises(ServiceValidationError) as raised,
-    ):
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_REPAIR_FILTER_CHANGE_BOUNDARY,
-            {
-                ATTR_CONFIG_ENTRY_ID: entry.entry_id,
-                "thermostat_id": 1001,
-                ATTR_CHANGED_AT: changed_at,
-            },
-            blocking=True,
-        )
-
-    assert raised.value.translation_key == "filter_change_boundary_local_time_invalid"
-    mark_changed.assert_not_awaited()
-
-
-async def test_native_filter_date_exposes_and_updates_click_boundary(
-    hass: HomeAssistant,
-) -> None:
-    changed_at = datetime.fromisoformat("2026-07-05T21:48:00+00:00")
-    reconciled_at = datetime.fromisoformat("2026-07-06T06:05:00+00:00")
-    source_data_end = datetime.fromisoformat("2026-07-06T04:00:00+00:00")
-    thermostat = ConfiguredThermostat(
-        thermostat_id=1001,
-        name="Zone A",
-        slug="zone_a",
-        filter_changed_date=changed_at.date(),
-        filter_changed_at=changed_at,
-    )
-    summary = types.SimpleNamespace(
-        filter_changed_date=changed_at.date(),
-        filter_changed_source="home_assistant_override",
-        filter_runtime_hours=None,
-        recent_runtime_hours_per_day=None,
-        change_day=types.SimpleNamespace(
-            baseline_seconds=7200.0, source_data_end=source_data_end
-        ),
-        change_day_read_at=reconciled_at,
-    )
-    coordinator = types.SimpleNamespace(
-        hass=hass,
-        last_update_success=True,
-        local_tz=ZoneInfo("America/New_York"),
-        data=types.SimpleNamespace(
-            config=BeestatConfig(thermostats=(thermostat,), sensors=()),
-            thermostats={1001: summary},
-            projected_at=datetime.now(UTC),
-        ),
-    )
-    entity = BeestatFilterChangedDate(coordinator, thermostat)
-
-    assert entity.available
-    assert entity.native_value == changed_at.date()
-    expected_attributes = {
-        "source": "home_assistant_override",
-        "home_assistant_override_date": "2026-07-05",
-        "filter_changed_at": "2026-07-05T21:48:00+00:00",
-        "boundary_status": "pending_data",
-        "change_day_runtime_baseline_seconds": 7200.0,
-        "boundary_reconciled_at": "2026-07-06T06:05:00+00:00",
-        "boundary_source_data_end": "2026-07-06T04:00:00+00:00",
-        "boundary_precision_minutes": 5,
-        "legacy_helper_entity_id": None,
-        "filter_change_event": None,
-    }
-    attributes = entity.extra_state_attributes
-    assert {key: attributes[key] for key in expected_attributes} == expected_attributes
-    assert attributes["runtime_coverage"] == "unknown"
-    assert attributes["runtime_is_lower_bound"] is True
-
-    new_date = date(2026, 7, 7)
-    with patch(
-        "custom_components.beestat_statistics.date.async_set_filter_changed_date",
-        new_callable=AsyncMock,
-    ) as set_date:
-        await entity.async_set_value(new_date)
-
-    set_date.assert_awaited_once_with(coordinator, 1001, new_date)
-
-    coordinator.data.config = BeestatConfig(thermostats=(), sensors=())
-    assert not entity.available
-    assert entity.native_value is None
-    assert entity.extra_state_attributes is None
-
-
 @pytest.mark.parametrize("kind", ["thermostat", "sensor"])
 async def test_options_flow_updates_mapping(hass: HomeAssistant, kind: str) -> None:
     """Store the selected entity and its stable registry reference."""
@@ -2112,7 +1904,7 @@ async def test_options_flow_preserves_rejected_mapping_input(
     item_id = 1001 if thermostat else 2002
     section = CONF_THERMOSTATS if thermostat else CONF_SENSORS
     setting = CONF_FILTER_NOTICE_DAYS if thermostat else CONF_INCLUDE_TEMPERATURE
-    cleared_field = CONF_FILTER_CHANGED_ENTITY_ID if thermostat else CONF_THERMOSTAT_ID
+    cleared_field = CONF_FILTER_MAX_AGE_DAYS if thermostat else CONF_THERMOSTAT_ID
     saved_options = {
         section: [
             {
@@ -2126,7 +1918,7 @@ async def test_options_flow_preserves_rejected_mapping_input(
                     sources["motion_a"]
                 ),
                 setting: 7 if thermostat else True,
-                cleared_field: "input_datetime.filter_changed" if thermostat else 1001,
+                cleared_field: 60 if thermostat else 1001,
                 **({CONF_FILTER_CHANGED_DATE: "2026-08-01"} if thermostat else {}),
             }
         ]
@@ -2383,19 +2175,10 @@ def _add_source_mapping_entry(
     *,
     legacy: bool,
 ) -> MockConfigEntry:
-    """Create an entry with account-scoped rows in both supported owners."""
+    """Create an entry with account-scoped rows."""
 
     data = {
         **_add_mock_entry_data(),
-        CONF_THERMOSTATS: [
-            {
-                CONF_ID: 1001,
-                "slug": "zone_a",
-                CONF_FILTER_CHANGED_DATE: "2026-01-01",
-                CONF_FILTER_MAX_AGE_DAYS: 60,
-            }
-        ],
-        CONF_SENSORS: [{CONF_ID: 2001}],
         "future_data": {"preserve": True},
     }
     if legacy:
@@ -2406,7 +2189,14 @@ def _add_source_mapping_entry(
         options={
             CONF_POINT_LOOKBACK_DAYS: 30,
             CONF_SCAN_INTERVAL_SECONDS: 900,
-            CONF_THERMOSTATS: [{CONF_ID: 1001}],
+            CONF_THERMOSTATS: [
+                {
+                    CONF_ID: 1001,
+                    "slug": "zone_a",
+                    CONF_FILTER_CHANGED_DATE: "2026-01-01",
+                    CONF_FILTER_MAX_AGE_DAYS: 60,
+                }
+            ],
             CONF_SENSORS: [
                 {
                     CONF_ID: 2001,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 from homeassistant.helpers import device_registry as dr
@@ -22,10 +22,7 @@ from .config_rows import (
 from .const import (
     CONF_CLIMATE_ENTITY_ID,
     CONF_ENABLED,
-    CONF_FILTER_CHANGE_EVENT,
-    CONF_FILTER_CHANGED_AT,
     CONF_FILTER_CHANGED_DATE,
-    CONF_FILTER_CHANGED_ENTITY_ID,
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
@@ -60,7 +57,6 @@ from .entity_reference import (
     resolve_mapping_fields,
     resolve_override_entity_id,
 )
-from .filter_action import FilterChangeEvent, parse_filter_change_event
 from .source_identity import physical_thermostat_probe_devices
 
 _AIR_QUALITY_CAPABILITIES = {"airquality", "air_quality"}
@@ -74,7 +70,6 @@ _THERMOSTAT_OVERRIDE_ENTITY_DOMAINS = (
     (CONF_TEMPERATURE_ENTITY_ID, "sensor"),
     (CONF_OCCUPANCY_ENTITY_ID, "binary_sensor"),
     (CONF_MOTION_ENTITY_ID, "binary_sensor"),
-    (CONF_FILTER_CHANGED_ENTITY_ID, "input_datetime"),
 )
 _SENSOR_OVERRIDE_ENTITY_DOMAINS = (
     (CONF_TEMPERATURE_ENTITY_ID, "sensor"),
@@ -139,10 +134,7 @@ class ConfiguredThermostat:
     thermostat_id: int
     slug: str
     name: str
-    filter_changed_entity_id: str | None = None
     filter_changed_date: date | None = None
-    filter_changed_at: datetime | None = None
-    filter_change_event: FilterChangeEvent | None = None
     filter_lifetime_runtime_hours: float = DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS
     filter_max_age_days: int = DEFAULT_FILTER_MAX_AGE_DAYS
     filter_notice_days: int = DEFAULT_FILTER_NOTICE_DAYS
@@ -338,7 +330,7 @@ def configured_override_entity_ids(
     for key, fields in (
         (
             CONF_THERMOSTATS,
-            (*THERMOSTAT_STABLE_ENTITY_FIELDS, CONF_FILTER_CHANGED_ENTITY_ID),
+            THERMOSTAT_STABLE_ENTITY_FIELDS,
         ),
         (CONF_SENSORS, SENSOR_STABLE_ENTITY_FIELDS),
     ):
@@ -615,7 +607,6 @@ def _build_thermostats(
     for thermostat_id, row, override in items:
         thermostats.append(
             _thermostat_from_row(
-                hass,
                 row,
                 override,
                 used_slugs,
@@ -629,7 +620,6 @@ def _build_thermostats(
 
 
 def _thermostat_from_row(
-    hass: Any,
     row: dict[str, Any],
     override: dict[str, Any],
     used_slugs: set[str],
@@ -659,12 +649,7 @@ def _thermostat_from_row(
         thermostat_id=thermostat_id,
         slug=slug,
         name=name,
-        filter_changed_entity_id=_filter_changed_entity_id(hass, slug, override),
         filter_changed_date=_date_or_none(override.get(CONF_FILTER_CHANGED_DATE)),
-        filter_changed_at=_aware_datetime_or_none(override.get(CONF_FILTER_CHANGED_AT)),
-        filter_change_event=parse_filter_change_event(
-            override.get(CONF_FILTER_CHANGE_EVENT)
-        ),
         filter_lifetime_runtime_hours=_bounded_float_or_default(
             override.get(CONF_FILTER_LIFETIME_RUNTIME_HOURS),
             DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS,
@@ -1186,20 +1171,6 @@ def _state_name(hass: Any, entity_id: str) -> str | None:
     return string_or_none(state.attributes.get("friendly_name"))
 
 
-def _filter_changed_entity_id(
-    hass: Any,
-    slug: str,
-    override: dict[str, Any],
-) -> str | None:
-    entity_id = string_or_none(override.get(CONF_FILTER_CHANGED_ENTITY_ID))
-    if entity_id:
-        return entity_id
-    candidate = f"input_datetime.{slug}_hvac_filter_changed"
-    if hass.states.get(candidate) is not None:
-        return candidate
-    return None
-
-
 def _mapped_entity_id(
     override: Mapping[str, Any], field: str, fallback: str | None
 ) -> str | None:
@@ -1353,21 +1324,6 @@ def _bounded_float_or_default(
 ) -> float:
     parsed = finite_float_or_none(value)
     return parsed if parsed is not None and minimum <= parsed <= maximum else default
-
-
-def _aware_datetime_or_none(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, str):
-        try:
-            parsed = datetime.fromisoformat(value)
-        except ValueError:
-            return None
-    else:
-        return None
-    if parsed.tzinfo is None:
-        return None
-    return parsed.astimezone(UTC)
 
 
 def _bounded_int_or_default(

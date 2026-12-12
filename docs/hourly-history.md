@@ -215,9 +215,6 @@ writes only ready hours that have no stored row and returns `written` and
 
 ## Upgrading
 
-Upgrading from v2026.12.x moves each adopted quantity's saved time zone and
-adoption time into the entry options and turns hourly history on; no Recorder row
-changes. The old journal file and `.objects` folder are no longer read and stay in
-place and are now unused; delete them after taking a backup. An earlier release
-cannot load a migrated entry, so a downgrade needs a backup taken before the
-upgrade.
+A journal file and `.objects` folder left by an earlier release are unused; delete
+them after taking a backup. An earlier release cannot load a migrated entry, so a
+downgrade needs a backup taken before the upgrade.

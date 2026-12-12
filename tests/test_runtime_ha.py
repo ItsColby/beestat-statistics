@@ -41,8 +41,6 @@ from custom_components.beestat_statistics.const import (
     DOMAIN,
 )
 from custom_components.beestat_statistics.coordinator import (
-    BeestatRuntimeDataCoordinator,
-    FilterRuntimeObservation,
     _effective_resource_rows,
     _effective_summary_rows,
     _next_projection_deadline,
@@ -50,7 +48,6 @@ from custom_components.beestat_statistics.coordinator import (
 from custom_components.beestat_statistics.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.beestat_statistics.filter_forecast import build_filter_forecast
 from custom_components.beestat_statistics.import_evidence import (
     MAX_TRANSIENT_WINDOW_FAILURES,
     SkippedWindowEvidence,
@@ -81,10 +78,8 @@ from custom_components.beestat_statistics.statistics_builder import (
     build_statistics,
 )
 from custom_components.beestat_statistics.tracking import (
-    _async_track_runtime_entity_states,
     _async_track_source_device_relinks,
     _async_track_time_zone_updates,
-    _filter_changed_entity_ids,
 )
 from tests.api_support import _FakeResponse, _FakeSession
 from tests.runtime_support import _coordinator_data
@@ -763,54 +758,6 @@ async def test_unload_cancels_active_and_queued_service_imports_before_recorder_
             await importer.async_import_statistics(skip_sync=True)
 
 
-async def test_filter_helper_listener_follows_sources_and_stops_on_unload(
-    hass: HomeAssistant,
-    freezer: Any,
-) -> None:
-    """A helper discovered or replaced after setup starts driving imports."""
-
-    now = datetime(2026, 7, 1, 16, tzinfo=UTC)
-    freezer.move_to(now)
-    entry, coordinator, client = _coordinator_data(hass, evaluated_at=now)
-    entry.runtime_data = types.SimpleNamespace(coordinator=coordinator)
-    calls: list[str] = []
-    _async_track_runtime_entity_states(
-        hass,
-        entry,
-        _filter_changed_entity_ids,
-        lambda event: calls.append(event.data["entity_id"]),
-    )
-
-    def select_helper(entity_id: str | None) -> None:
-        thermostat = replace(
-            coordinator.data.config.thermostats[0],
-            filter_changed_entity_id=entity_id,
-        )
-        coordinator.async_set_updated_data(
-            replace(
-                coordinator.data,
-                config=replace(coordinator.data.config, thermostats=(thermostat,)),
-            )
-        )
-
-    select_helper("input_datetime.first_filter")
-    hass.states.async_set("input_datetime.first_filter", "2026-07-01")
-    await hass.async_block_till_done()
-    assert calls == ["input_datetime.first_filter"]
-
-    select_helper("input_datetime.second_filter")
-    hass.states.async_set("input_datetime.first_filter", "2026-07-02")
-    hass.states.async_set("input_datetime.second_filter", "2026-07-02")
-    await hass.async_block_till_done()
-    assert calls == ["input_datetime.first_filter", "input_datetime.second_filter"]
-
-    await entry._async_process_on_unload(hass)
-    hass.states.async_set("input_datetime.second_filter", "2026-07-03")
-    await hass.async_block_till_done()
-    assert calls == ["input_datetime.first_filter", "input_datetime.second_filter"]
-    assert client.calls == []
-
-
 @pytest.mark.usefixtures("unload_entries")
 async def test_device_reconciliation_includes_all_owned_resource_entity_suffixes(
     hass: HomeAssistant,
@@ -975,193 +922,6 @@ async def test_repeated_unmapped_updates_preserve_only_the_own_resource_fallback
     assert client.calls == []
 
 
-def _filter_uncertainty_data(
-    hass: HomeAssistant,
-    entry: MockConfigEntry,
-    coordinator: BeestatRuntimeDataCoordinator,
-    *,
-    evaluated_at: datetime,
-    replacement_offset: timedelta = timedelta(),
-    corrected_runtime: bool = False,
-):
-    """Build the cached raw-day source for a 3,500-second filter observation."""
-    start = datetime(2026, 7, 1, 4, tzinfo=UTC)
-    changed_at = start + replacement_offset
-    hass.config_entries.async_update_entry(
-        entry,
-        options={
-            "thermostats": [
-                {
-                    "id": 1,
-                    "filter_changed_date": "2026-07-01",
-                    "filter_changed_at": changed_at.isoformat(),
-                    "filter_lifetime_runtime_hours": 1,
-                }
-            ]
-        },
-    )
-    points = tuple(
-        {
-            "timestamp": (start + timedelta(minutes=5 * index)).isoformat(),
-            "fan": 300
-            if index < 11
-            else (100 if corrected_runtime else 200)
-            if index == 11
-            else 0,
-        }
-        for index in range(108)
-    )
-    coordinator._filter_day_cache = {1: ((changed_at,), points, evaluated_at)}
-    return coordinator._build_runtime_data(
-        [],
-        [{"id": 1, "name": "Zone A", "data_end": "2026-07-01T12:55:00Z"}],
-        [],
-        evaluated_at,
-        evaluated_at,
-        True,
-        None,
-        None,
-        evaluated_at=evaluated_at,
-        fetched_at=evaluated_at,
-    )
-
-
-async def test_filter_uncertainty_timer_crosses_exact_boundary_without_source_event(
-    hass: HomeAssistant,
-    freezer: Any,
-) -> None:
-    before = datetime(2026, 7, 1, 13, tzinfo=UTC)
-    boundary = before + timedelta(seconds=100)
-    freezer.move_to(before)
-    entry, coordinator, client = _coordinator_data(hass, evaluated_at=before)
-    coordinator.data = _filter_uncertainty_data(
-        hass, entry, coordinator, evaluated_at=before
-    )
-    original = coordinator.data
-    observation = original.thermostats[1].filter_runtime_observation
-    assert observation.observed_seconds == 3500
-    assert observation.threshold_reached(1) is False
-    updates: list[str] = []
-    coordinator.async_add_listener(lambda: updates.append("updated"))
-    try:
-        coordinator._async_schedule_projection_boundary()
-        freezer.move_to(boundary - timedelta(microseconds=1))
-        async_fire_time_changed_exact(hass, boundary - timedelta(microseconds=1))
-        await hass.async_block_till_done()
-        assert updates == []
-        with patch.object(
-            coordinator,
-            "_async_rebuild_projection_from_cached",
-            wraps=coordinator._async_rebuild_projection_from_cached,
-        ) as rebuild:
-            freezer.move_to(boundary)
-            async_fire_time_changed_exact(hass, boundary)
-            await hass.async_block_till_done()
-            rebuild.assert_called_once_with(boundary)
-        summary = coordinator.data.thermostats[1]
-        forecast = build_filter_forecast(
-            coordinator.data.config.thermostats[0], summary, today=before.date()
-        )
-        assert forecast.runtime_threshold_reached is None
-        assert forecast.due is None
-        assert summary.filter_runtime_observation.observed_seconds == 3500
-        assert summary.filter_runtime_observation.unknown_interval_seconds == 100
-        assert summary.filter_runtime_observation.source_unknown_interval_seconds == 0
-        assert (
-            summary.filter_runtime_observation.source_data_end
-            == observation.source_data_end
-        )
-        assert coordinator.data.fetched_at == original.fetched_at
-        assert coordinator.data.sync_success_at == original.sync_success_at
-        assert (
-            coordinator.data.metadata_sync_success_at
-            == original.metadata_sync_success_at
-        )
-        assert coordinator.data.projected_at == boundary
-        assert client.calls == []
-        assert updates == ["updated"]
-        assert coordinator._cancel_projection_boundary is not None
-    finally:
-        await entry._async_process_on_unload(hass)
-
-
-@pytest.mark.parametrize("change", ["refresh", "replacement"])
-async def test_filter_source_or_replacement_replaces_uncertainty_timer(
-    hass: HomeAssistant,
-    freezer: Any,
-    change: str,
-) -> None:
-    before = datetime(2026, 7, 1, 13, tzinfo=UTC)
-    old_deadline = before + timedelta(seconds=100)
-    new_deadline = before + timedelta(seconds=200 if change == "refresh" else 400)
-    freezer.move_to(before)
-    entry, coordinator, client = _coordinator_data(hass, evaluated_at=before)
-    coordinator.data = _filter_uncertainty_data(
-        hass, entry, coordinator, evaluated_at=before
-    )
-    coordinator._async_schedule_projection_boundary()
-    refreshed = _filter_uncertainty_data(
-        hass,
-        entry,
-        coordinator,
-        evaluated_at=before,
-        corrected_runtime=change == "refresh",
-        replacement_offset=timedelta(minutes=5 if change == "replacement" else 0),
-    )
-    coordinator.async_set_updated_data(refreshed)
-    updates: list[str] = []
-    coordinator.async_add_listener(lambda: updates.append("updated"))
-    try:
-        freezer.move_to(old_deadline)
-        async_fire_time_changed_exact(hass, old_deadline)
-        await hass.async_block_till_done()
-        assert updates == []
-        assert (
-            coordinator.data.thermostats[
-                1
-            ].filter_runtime_observation.threshold_reached(1)
-            is False
-        )
-        freezer.move_to(new_deadline)
-        async_fire_time_changed_exact(hass, new_deadline)
-        await hass.async_block_till_done()
-        assert (
-            coordinator.data.thermostats[
-                1
-            ].filter_runtime_observation.threshold_reached(1)
-            is None
-        )
-        assert coordinator.data.projected_at == new_deadline
-        assert client.calls == []
-        assert updates == ["updated"]
-    finally:
-        await entry._async_process_on_unload(hass)
-
-
-async def test_unload_cancels_filter_uncertainty_timer(
-    hass: HomeAssistant,
-    freezer: Any,
-) -> None:
-    before = datetime(2026, 7, 1, 13, tzinfo=UTC)
-    boundary = before + timedelta(seconds=100)
-    freezer.move_to(before)
-    entry, coordinator, client = _coordinator_data(hass, evaluated_at=before)
-    coordinator.data = _filter_uncertainty_data(
-        hass, entry, coordinator, evaluated_at=before
-    )
-    updates: list[str] = []
-    coordinator.async_add_listener(lambda: updates.append("updated"))
-    coordinator._async_schedule_projection_boundary()
-    await entry._async_process_on_unload(hass)
-    freezer.move_to(boundary)
-    async_fire_time_changed_exact(hass, boundary)
-    await hass.async_block_till_done()
-    assert coordinator._cancel_projection_boundary is None
-    assert coordinator.data.projected_at == before
-    assert client.calls == []
-    assert updates == []
-
-
 @pytest.mark.usefixtures("unload_entries")
 async def test_source_refresh_replaces_real_stale_timer(
     hass: HomeAssistant,
@@ -1222,53 +982,6 @@ async def test_source_refresh_replaces_real_stale_timer(
     assert updates == ["updated"]
 
 
-@pytest.mark.parametrize(
-    ("before", "later", "window_changed"),
-    [
-        (
-            datetime(2026, 7, 1, 13, tzinfo=UTC),
-            datetime(2026, 7, 1, 13, 5, tzinfo=UTC),
-            False,
-        ),
-        (
-            datetime(2026, 7, 6, 3, 59, tzinfo=UTC),
-            datetime(2026, 7, 6, 4, tzinfo=UTC),
-            True,
-        ),
-    ],
-    ids=["same_local_date", "empty_local_midnight"],
-)
-async def test_cached_projection_dispatches_changed_rate_window_only(
-    hass: HomeAssistant,
-    freezer: Any,
-    before: datetime,
-    later: datetime,
-    window_changed: bool,
-) -> None:
-    freezer.move_to(later)
-    entry, coordinator, client = _coordinator_data(hass, evaluated_at=before)
-    updates: list[str] = []
-    coordinator.async_add_listener(lambda: updates.append("updated"))
-    before_rate = coordinator.data.thermostats[1].recent_runtime_rate
-    try:
-        coordinator._async_rebuild_projection_from_cached(later)
-
-        rate = coordinator.data.thermostats[1].recent_runtime_rate
-        assert rate is not None
-        assert rate.hours_per_day is None
-        assert rate.complete_days == 0
-        assert rate.excluded_days == 30
-        assert rate.window_end == later.astimezone(
-            coordinator.local_tz
-        ).date() - timedelta(days=1)
-        assert (rate != before_rate) is window_changed
-        assert coordinator.data.projected_at == (later if window_changed else before)
-        assert client.calls == []
-        assert updates == (["updated"] if window_changed else [])
-    finally:
-        await entry._async_process_on_unload(hass)
-
-
 async def test_normalized_integral_ids_match_summary_and_metadata(
     hass: HomeAssistant,
 ) -> None:
@@ -1286,7 +999,7 @@ async def test_normalized_integral_ids_match_summary_and_metadata(
         evaluated_at=now,
     )
     assert data.thermostats[1].latest_date == date(2026, 6, 30)
-    assert data.thermostats[1].recent_runtime_hours_per_day == 1
+    assert data.thermostats[1].filter_forecast.recent_runtime_hours_per_day == 1
     assert data.thermostat_metadata[1].data_end == now
 
 
@@ -1329,56 +1042,6 @@ async def test_scheduler_selects_earliest_cached_projection_boundary(
     assert _next_projection_deadline(
         coordinator.data, coordinator.local_tz, CLOUD_DATA_STALE_MINIMUM_MINUTES
     ) == datetime(2026, 7, 1, 13, 30, 30, tzinfo=UTC)
-
-
-async def test_scheduler_selects_filter_uncertainty_before_cloud_staleness(
-    hass: HomeAssistant,
-) -> None:
-    before = datetime(2026, 7, 1, 13, tzinfo=UTC)
-    _entry, coordinator, _client = _coordinator_data(
-        hass, evaluated_at=before, data_end=before - timedelta(seconds=300)
-    )
-    data = coordinator.data
-    observation = FilterRuntimeObservation(
-        3500, "complete", 0, 0, "finalized", before - timedelta(seconds=300)
-    )
-    data = replace(
-        data,
-        config=replace(
-            data.config,
-            thermostats=(
-                replace(data.config.thermostats[0], filter_lifetime_runtime_hours=1),
-            ),
-        ),
-        thermostats={
-            1: replace(data.thermostats[1], filter_runtime_observation=observation)
-        },
-    )
-
-    assert _next_projection_deadline(
-        data, coordinator.local_tz, CLOUD_DATA_STALE_MINIMUM_MINUTES
-    ) == before + timedelta(seconds=100)
-    for observed, unknown in ((3500, 100), (3600, 0)):
-        projected = replace(
-            data,
-            projected_at=before + timedelta(seconds=100),
-            thermostats={
-                1: replace(
-                    data.thermostats[1],
-                    filter_runtime_observation=replace(
-                        observation,
-                        observed_seconds=observed,
-                        unknown_interval_seconds=unknown,
-                    ),
-                )
-            },
-        )
-        assert _next_projection_deadline(
-            projected, coordinator.local_tz, CLOUD_DATA_STALE_MINIMUM_MINUTES
-        ) == before + timedelta(minutes=115, seconds=30, microseconds=1), (
-            observed,
-            unknown,
-        )
 
 
 async def test_scheduler_rebuilds_boundary_crossed_during_registration(
@@ -1457,7 +1120,7 @@ async def test_late_projection_callback_uses_actual_evaluation_time(
         await entry._async_process_on_unload(hass)
 
 
-async def test_midnight_quality_update_rearms_real_timer_for_next_schedule_change(
+async def test_midnight_filter_update_rearms_real_timer_for_next_schedule_change(
     hass: HomeAssistant,
     freezer: Any,
 ) -> None:
@@ -1472,6 +1135,16 @@ async def test_midnight_quality_update_rearms_real_timer_for_next_schedule_chang
         evaluated_at=before,
         schedule=schedule,
     )
+    options = {
+        "thermostats": [
+            {"id": 1, "filter_changed_date": "2026-06-30", "filter_max_age_days": 1}
+        ]
+    }
+    hass.config_entries.async_update_entry(entry, options=options)
+    coordinator.async_rebuild_runtime_from_cached_rows()
+    forecast = coordinator.data.thermostats[1].filter_forecast
+    assert forecast.days_remaining == 1
+    assert forecast.due is False
     updates: list[str] = []
     coordinator.async_add_listener(lambda: updates.append("updated"))
     fetched_at = coordinator.data.fetched_at
@@ -1484,10 +1157,9 @@ async def test_midnight_quality_update_rearms_real_timer_for_next_schedule_chang
 
         assert coordinator.data.projected_at == midnight
         assert coordinator.data.thermostat_metadata[1].scheduled_climate_name == "Sleep"
-        rate = coordinator.data.thermostats[1].recent_runtime_rate
-        assert rate is not None
-        assert rate.window_end == date(2026, 6, 30)
-        assert rate.hours_per_day is None
+        forecast = coordinator.data.thermostats[1].filter_forecast
+        assert forecast.days_remaining == 0
+        assert forecast.due is True
         assert updates == ["updated"]
 
         freezer.move_to(schedule_boundary)

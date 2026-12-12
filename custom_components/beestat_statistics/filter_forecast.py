@@ -1,33 +1,21 @@
-"""Shared HVAC filter forecast calculations."""
+"""Calculate the filter replacement forecast from daily Beestat summaries."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
-from datetime import date, datetime, timedelta, tzinfo
-from hashlib import sha256
-from math import ceil
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from math import ceil, floor, fsum
+from typing import TYPE_CHECKING, Any, Literal
+from zoneinfo import ZoneInfo
+
+from .config_rows import as_bool, finite_nonnegative, parse_iso_date_prefix
+from .const import FILTER_RECENT_RUNTIME_DAYS
 
 if TYPE_CHECKING:
     from .config_model import ConfiguredThermostat
-    from .coordinator import BeestatRuntimeData, ThermostatRuntimeSummary
 
-FILTER_FORECAST_QUALITY_FIELDS = frozenset(
-    {
-        "runtime_coverage",
-        "runtime_is_lower_bound",
-        "runtime_source_data_end",
-        "runtime_unknown_interval_minutes",
-        "earliest_due_date",
-        "runtime_boundary_uncertainty_minutes",
-        "runtime_threshold_reached",
-        "boundary_status",
-        "recent_runtime_window_start",
-        "recent_runtime_window_end",
-        "recent_runtime_complete_days",
-        "recent_runtime_excluded_days",
-    }
-)
+_STEP = 300
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,239 +23,152 @@ class FilterForecast:
     """Derived replacement forecast for one thermostat filter."""
 
     changed_date: date | None
-    changed_at: datetime | None
     changed_source: str | None
     runtime_hours: float | None
     recent_runtime_hours_per_day: float | None
     lifetime_runtime_hours: float
-    max_age_days: int
-    notice_days: int
     remaining_runtime_hours: float | None
     runtime_due_date: date | None
+    max_age_days: int
     max_age_due_date: date | None
     due_date: date | None
+    due_by: Literal["runtime", "max_age"] | None
     days_remaining: int | None
+    notice_days: int
     due: bool | None
     due_soon: bool | None
-    runtime_coverage: str = "unknown"
-    runtime_is_lower_bound: bool = True
-    runtime_source_data_end: datetime | None = None
-    runtime_unknown_interval_minutes: float | None = None
-    runtime_boundary_uncertainty_minutes: float = 0.0
-    runtime_threshold_reached: bool | None = None
-    boundary_status: str = "pending_data"
-    recent_runtime_window_start: date | None = None
-    recent_runtime_window_end: date | None = None
-    recent_runtime_complete_days: int = 0
-    recent_runtime_excluded_days: int = 0
-    # Earliest replacement date if the whole unknown interval was fan runtime.
-    earliest_due_date: date | None = None
-    # Revision input; the published uncertainty also includes the unreported tail.
-    runtime_source_unknown_interval_minutes: float | None = None
-
-
-def forecast_for(
-    data: BeestatRuntimeData, thermostat: ConfiguredThermostat, local_tz: tzinfo
-) -> FilterForecast:
-    """Return today's forecast for a configured thermostat from runtime data."""
-
-    return build_filter_forecast(
-        thermostat,
-        data.thermostats.get(thermostat.thermostat_id),
-        today=data.projected_at.astimezone(local_tz).date(),
-    )
+    runtime_missing_days: int | None
 
 
 def build_filter_forecast(
     thermostat: ConfiguredThermostat,
-    summary: ThermostatRuntimeSummary | None,
+    rows: Iterable[Mapping[str, Any]],
     *,
+    changed_date: date | None,
+    changed_source: str | None,
     today: date,
+    local_tz: ZoneInfo,
 ) -> FilterForecast:
-    """Return the generic filter replacement forecast for a thermostat."""
+    """Project replacement from observed fan runtime and the calendar limit."""
 
-    changed_date = summary.filter_changed_date if summary is not None else None
-    changed_source = summary.filter_changed_source if summary is not None else None
-    runtime_hours = summary.filter_runtime_hours if summary is not None else None
-    observation = getattr(summary, "filter_runtime_observation", None)
-    rate = getattr(summary, "recent_runtime_rate", None)
-    recent_runtime_hours_per_day = (
-        summary.recent_runtime_hours_per_day if summary is not None else None
-    )
-    threshold_reached = (
-        observation.threshold_reached(thermostat.filter_lifetime_runtime_hours)
-        if observation is not None
-        else None
-    )
-    remaining_runtime_hours = _remaining_runtime_hours(
-        runtime_hours,
-        thermostat.filter_lifetime_runtime_hours,
-    )
-    if threshold_reached is True:
-        remaining_runtime_hours = 0.0
-    threshold_date = getattr(summary, "filter_runtime_threshold_date", None)
-    runtime_due_date = _runtime_due_date(
-        today,
-        remaining_runtime_hours,
-        recent_runtime_hours_per_day,
-        threshold_date=threshold_date,
-    )
-    max_age_due_date = (
-        _date_after_days(changed_date, thermostat.filter_max_age_days)
-        if changed_date is not None
-        else None
-    )
-    due_date = _earliest_date(runtime_due_date, max_age_due_date)
-    unknown_interval_seconds = (
-        observation.unknown_interval_seconds if observation is not None else None
-    )
-    earliest_due_date = None
-    if runtime_hours is not None and unknown_interval_seconds is not None:
-        earliest_remaining_hours = (
-            0.0
-            if threshold_reached is True
-            else _remaining_runtime_hours(
-                runtime_hours + unknown_interval_seconds / 3600,
-                thermostat.filter_lifetime_runtime_hours,
-            )
+    days = _summary_days(rows)
+    rate = build_recent_runtime_rate(days, today=today, local_tz=local_tz)
+    lifetime = thermostat.filter_lifetime_runtime_hours
+    runtime = remaining = None
+    runtime_due = max_age_due = None
+    missing = None
+    if changed_date is not None:
+        runtime, remaining, runtime_due, missing = _cycle_runtime(
+            days, changed_date, today, local_tz, lifetime, rate
         )
-        earliest_due_date = _earliest_date(
-            _runtime_due_date(
-                today,
-                earliest_remaining_hours,
-                recent_runtime_hours_per_day,
-                threshold_date=threshold_date,
-            ),
-            max_age_due_date,
-        )
+        max_age_due = _date_after_days(changed_date, thermostat.filter_max_age_days)
+
+    due_by: Literal["runtime", "max_age"] | None = None
+    due_date = max_age_due
+    if runtime_due is not None and (max_age_due is None or runtime_due < max_age_due):
+        due_date, due_by = runtime_due, "runtime"
+    elif max_age_due is not None:
+        due_by = "max_age"
     days_remaining = (due_date - today).days if due_date is not None else None
-    due = days_remaining <= 0 if days_remaining is not None else None
-    due_soon = (
-        days_remaining <= thermostat.filter_notice_days
-        if days_remaining is not None
-        else None
-    )
-    if observation is not None:
-        calendar_due = max_age_due_date is not None and max_age_due_date <= today
-        due = (
-            True
-            if calendar_due or threshold_reached is True
-            else False
-            if threshold_reached is False
-            else None
-        )
-    lower_bound = observation.is_lower_bound if observation is not None else True
     return FilterForecast(
         changed_date=changed_date,
-        changed_at=thermostat.filter_changed_at,
         changed_source=changed_source,
-        runtime_hours=runtime_hours,
-        recent_runtime_hours_per_day=recent_runtime_hours_per_day,
-        lifetime_runtime_hours=thermostat.filter_lifetime_runtime_hours,
+        runtime_hours=runtime,
+        recent_runtime_hours_per_day=rate,
+        lifetime_runtime_hours=lifetime,
+        remaining_runtime_hours=remaining,
+        runtime_due_date=runtime_due,
         max_age_days=thermostat.filter_max_age_days,
-        notice_days=thermostat.filter_notice_days,
-        remaining_runtime_hours=remaining_runtime_hours,
-        runtime_due_date=runtime_due_date,
-        max_age_due_date=max_age_due_date,
+        max_age_due_date=max_age_due,
         due_date=due_date,
+        due_by=due_by,
         days_remaining=days_remaining,
-        due=due,
-        due_soon=due_soon,
-        runtime_coverage=observation.coverage if observation is not None else "unknown",
-        runtime_is_lower_bound=lower_bound,
-        runtime_source_data_end=observation.source_data_end
-        if observation is not None
-        else None,
-        runtime_unknown_interval_minutes=(
-            observation.unknown_interval_seconds / 60
-            if observation is not None
-            and observation.unknown_interval_seconds is not None
+        notice_days=thermostat.filter_notice_days,
+        due=days_remaining <= 0 if days_remaining is not None else None,
+        due_soon=(
+            days_remaining <= thermostat.filter_notice_days
+            if days_remaining is not None
             else None
         ),
-        runtime_boundary_uncertainty_minutes=(
-            observation.boundary_uncertainty_seconds / 60
-            if observation is not None
-            else 0.0
-        ),
-        runtime_threshold_reached=threshold_reached,
-        boundary_status=observation.boundary_status
-        if observation is not None
-        else "pending_data",
-        recent_runtime_window_start=rate.window_start if rate is not None else None,
-        recent_runtime_window_end=rate.window_end if rate is not None else None,
-        recent_runtime_complete_days=rate.complete_days if rate is not None else 0,
-        recent_runtime_excluded_days=rate.excluded_days if rate is not None else 0,
-        earliest_due_date=earliest_due_date,
-        runtime_source_unknown_interval_minutes=(
-            observation.source_unknown_interval_seconds / 60
-            if observation is not None
-            and observation.source_unknown_interval_seconds is not None
-            else None
-        ),
+        runtime_missing_days=missing,
     )
 
 
-def filter_forecast_revision(forecast: FilterForecast) -> str:
-    """Revise forecast semantics and source quality, not elapsed-only telemetry."""
-
-    elapsed_fields = {"runtime_unknown_interval_minutes", "earliest_due_date"}
-    payload = "\x1f".join(
-        _revision_value(getattr(forecast, field.name))
-        for field in fields(forecast)
-        if field.name not in elapsed_fields
-    )
-    return sha256(payload.encode()).hexdigest()[:16]
-
-
-def filter_forecast_quality_attributes(forecast: FilterForecast) -> dict[str, object]:
-    """Use the same allow-listed quality projection on every native surface."""
-    return {
-        key: value.isoformat()
-        if isinstance(value := getattr(forecast, key), (date, datetime))
-        else value
-        for key in sorted(FILTER_FORECAST_QUALITY_FIELDS)
-    }
-
-
-def _revision_value(value: object) -> str:
-    """Return one unambiguous, stable revision component."""
-
-    if value is None:
-        return "<none>"
-    if isinstance(value, (date, datetime)):
-        return value.isoformat()
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
-
-
-def _remaining_runtime_hours(
-    runtime_hours: float | None,
-    lifetime_runtime_hours: float,
-) -> float | None:
-    if runtime_hours is None:
-        return None
-    return ceil(max(lifetime_runtime_hours - runtime_hours, 0.0) * 10) / 10
-
-
-def _runtime_due_date(
+def _cycle_runtime(
+    days: Mapping[date, Mapping[str, Any]],
+    changed_date: date,
     today: date,
-    remaining_runtime_hours: float | None,
-    recent_runtime_hours_per_day: float | None,
+    local_tz: ZoneInfo,
+    lifetime: float,
+    rate: float | None,
+) -> tuple[float | None, float | None, date | None, int]:
+    cycle_days = sorted(day for day in days if changed_date < day <= today)
+    missing = max((today - changed_date).days - 1, 0) - sum(
+        day < today for day in cycle_days
+    )
+    lifetime_seconds = round(lifetime * 3600)
+    total = 0.0
+    has_runtime = False
+    threshold_date = None
+    for day in cycle_days:
+        if (fan := _fan_seconds(day, days[day], local_tz)) is None:
+            continue
+        has_runtime = True
+        total += fan
+        if threshold_date is None and total >= lifetime_seconds:
+            threshold_date = day
+    if not has_runtime:
+        return None, None, None, missing
+    runtime = floor(total / 360) / 10
+    remaining = ceil(max(lifetime_seconds - total, 0) / 360) / 10
+    runtime_due = threshold_date
+    if runtime_due is None and rate:
+        runtime_due = _date_after_days(cycle_days[-1], int(remaining / rate))
+    return runtime, remaining, runtime_due, missing
+
+
+def build_recent_runtime_rate(
+    days: Mapping[date, Mapping[str, Any]],
     *,
-    threshold_date: date | None,
-) -> date | None:
-    if remaining_runtime_hours == 0:
-        return threshold_date or today
-    if remaining_runtime_hours is None or recent_runtime_hours_per_day is None:
-        return None
-    if recent_runtime_hours_per_day <= 0:
-        return None
-    try:
-        days_until_due = int(remaining_runtime_hours / recent_runtime_hours_per_day)
-    except OverflowError, ValueError:
-        return None
-    return _date_after_days(today, max(days_until_due, 0))
+    today: date,
+    local_tz: ZoneInfo,
+) -> float | None:
+    """Average complete past local days in the recent window."""
+
+    first = today - timedelta(days=FILTER_RECENT_RUNTIME_DAYS)
+    values = []
+    for day, row in days.items():
+        if not first <= day < today:
+            continue
+        duration = _day_seconds(day, local_tz)
+        count = finite_nonnegative(row.get("count"))
+        fan = finite_nonnegative(row.get("sum_fan"), duration)
+        if count == duration / _STEP and fan is not None:
+            values.append(fan)
+    return round(fsum(values) / 3600 / len(values), 2) if values else None
+
+
+def _fan_seconds(day: date, row: Mapping[str, Any], local_tz: ZoneInfo) -> float | None:
+    return finite_nonnegative(row.get("sum_fan"), _day_seconds(day, local_tz))
+
+
+def _day_seconds(day: date, local_tz: ZoneInfo) -> float:
+    """Use elapsed UTC time for five-minute slots on DST transition days."""
+
+    start = datetime.combine(day, time.min, local_tz).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time.min, local_tz).astimezone(UTC)
+    return (end - start).total_seconds()
+
+
+def _summary_days(rows: Iterable[Mapping[str, Any]]) -> dict[date, Mapping[str, Any]]:
+    effective: dict[date, Mapping[str, Any]] = {}
+    for row in rows:
+        if (day := parse_iso_date_prefix(row.get("date"))) is None:
+            continue
+        effective[day] = row
+    return {
+        day: row for day, row in effective.items() if not as_bool(row.get("deleted"))
+    }
 
 
 def _date_after_days(start: date, days: int) -> date | None:
@@ -277,8 +178,3 @@ def _date_after_days(start: date, days: int) -> date | None:
         return start + timedelta(days=days)
     except OverflowError:
         return None
-
-
-def _earliest_date(*values: date | None) -> date | None:
-    valid = [value for value in values if value is not None]
-    return min(valid) if valid else None
