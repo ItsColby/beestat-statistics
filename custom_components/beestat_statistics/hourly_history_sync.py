@@ -429,11 +429,11 @@ def _without_repeated_hours(
     inventory: HourlyInventory,
     data: BeestatRuntimeData,
 ) -> tuple[HistorySeries, ...]:
-    """Mark hours of a repeated fall-back wall-clock hour as unplaced.
+    """Drop the hours of a repeated fall-back wall-clock hour.
 
-    The runtime feed merges or misplaces the two occurrences, so neither UTC hour
-    is ready from it; a stored row is kept and only an explicit-offset file fills
-    them. The thermostat's own timezone wins over the quantity's saved one.
+    The runtime feed merges or misplaces the two occurrences, so it can neither
+    write nor question either UTC hour; only an explicit-offset file fills them.
+    The thermostat's own timezone wins over the quantity's saved one.
     """
     zones = {
         thermostat_id: row["timezone"]
@@ -454,10 +454,7 @@ def _without_repeated_hours(
             result.append(item)
             continue
         hours = tuple(
-            replace(hour, values=None, reason="missing_slots")
-            if _repeated_wall_hour(hour.start, zone)
-            else hour
-            for hour in item.hours
+            hour for hour in item.hours if not _repeated_wall_hour(hour.start, zone)
         )
         result.append(replace(item, hours=hours))
     return tuple(result)
