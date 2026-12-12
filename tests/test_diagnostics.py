@@ -310,4 +310,7 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertNotIn("2026-07-05T22:30:00+00:00", text)
         self.assertNotIn("Private Future Value", text)
         self.assertNotIn("future_private_field", text)
-        self.assertIn("REDACTED", text)
+        self.assertEqual(
+            result["coordinator"]["last_error"],
+            "GET <redacted-url>/?api_key=<redacted> failed",
+        )
