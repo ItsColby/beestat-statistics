@@ -319,8 +319,8 @@ def fall_back_rows():
 
 
 @pytest.mark.parametrize("zone_source", ["thermostat", "adoption"])
-async def test_repeated_wall_clock_hours_are_never_ready_from_the_feed(
-    recorder, zone_source
+async def test_repeated_wall_clock_hours_are_left_alone_by_the_feed(
+    recorder, zone_source, caplog
 ):
     stored = [
         HourlyStatisticRow(FALL_BACK + offset * HOUR, 55.0, 55.0, 55.0)
@@ -342,6 +342,7 @@ async def test_repeated_wall_clock_hours_are_never_ready_from_the_feed(
     assert rows[FALL_BACK + 2 * HOUR].mean == 55.0
     assert rows[FALL_BACK].mean == 70.0
     assert rows[FALL_BACK + 3 * HOUR].mean == 70.0
+    assert "no longer ready" not in caplog.text
 
 
 async def test_import_fills_a_repeated_wall_clock_hour(recorder, monkeypatch):
