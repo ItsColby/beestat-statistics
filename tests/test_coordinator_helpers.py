@@ -13,7 +13,12 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
-from custom_components.beestat_statistics import config_model, config_rows, coordinator
+from custom_components.beestat_statistics import (
+    alerts,
+    config_model,
+    config_rows,
+    coordinator,
+)
 from custom_components.beestat_statistics.config_rows import parse_source_datetime
 from custom_components.beestat_statistics.import_status import ImportRecord
 
@@ -588,7 +593,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                     },
                 }
                 metadata = self.coordinator._build_thermostat_metadata(
-                    (row,),
+                    {1: row},
                     {},
                     datetime(2026, 7, 1, 13, 15, tzinfo=UTC),
                     ZoneInfo("UTC"),
@@ -807,8 +812,8 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
 
         metadata = self.coordinator._build_thermostat_metadata(
-            (
-                {
+            {
+                1: {
                     "id": 1,
                     "data_begin": "2026-07-01 00:00:00",
                     "data_end": "2026-07-01 12:00:00",
@@ -822,7 +827,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
                         {"code": "dismissed", "dismissed": True},
                     ],
                 },
-            ),
+            },
             sensor_metadata,
             datetime(2026, 7, 1, 13, 0, tzinfo=UTC),
             ZoneInfo("America/New_York"),
@@ -858,7 +863,7 @@ class CoordinatorHelpersTest(unittest.TestCase):
         )
 
         metadata = self.coordinator._build_thermostat_metadata(
-            ({"id": 1},),
+            {1: {"id": 1}},
             sensor_metadata,
             datetime(2026, 7, 1, 13, 0, tzinfo=UTC),
             ZoneInfo("America/New_York"),
@@ -870,13 +875,68 @@ class CoordinatorHelpersTest(unittest.TestCase):
         self.assertIsNone(metadata.active_sensor_count)
 
         empty_snapshot = self.coordinator._build_thermostat_metadata(
-            ({"id": 1},),
+            {1: {"id": 1}},
             {},
             datetime(2026, 7, 1, 13, 0, tzinfo=UTC),
             ZoneInfo("America/New_York"),
             (thermostat,),
         )[1]
         self.assertEqual(0, empty_snapshot.active_sensor_count)
+
+    def test_active_alerts_resolve_source_aliases_before_entity_projection(
+        self,
+    ) -> None:
+        for source, code, alert_type, category in (
+            (
+                {"code": 0, "alertNumber": 3137, "source": "Replace filter"},
+                "0",
+                "Replace filter",
+                "unknown",
+            ),
+            (
+                {"code": 9999, "type": "Replace filter"},
+                "9999",
+                "Replace filter",
+                "unknown",
+            ),
+            (
+                {"code": None, "alertNumber": 3137, "source": "Reminder"},
+                "3137",
+                "Reminder",
+                "maintenance",
+            ),
+            (
+                {"code": "", "alertNumber": 3137, "notificationType": "Reminder"},
+                "3137",
+                "Reminder",
+                "maintenance",
+            ),
+            (
+                {"alertNumber": 1028, "notificationType": "Sensor cooling heating"},
+                "1028",
+                "Sensor cooling heating",
+                "sensor",
+            ),
+            (
+                {"alertNumber": " 1027 ", "type": "Sensor cooling heating"},
+                "1027",
+                "Sensor cooling heating",
+                "info",
+            ),
+            (
+                {"alertNumber": 1029, "type": "Sensor cooling heating"},
+                "1029",
+                "Sensor cooling heating",
+                "info",
+            ),
+        ):
+            with self.subTest(source=source):
+                active = self.coordinator._active_alerts({"alerts": [source]})
+                self.assertEqual(alerts.classify_active_alerts(active), category)
+                self.assertEqual(
+                    alerts.active_alert_examples(active),
+                    [{"code": code, "type": alert_type, "category": category}],
+                )
 
     def test_filter_alert_guids_selects_active_filter_alerts_only(self) -> None:
         row = {

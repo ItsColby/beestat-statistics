@@ -74,7 +74,7 @@ class DiagnosticsTest(unittest.TestCase):
                 "last_import_summary_overlap_days",
                 "last_import_summary_fallback_reason",
                 "last_import_cumulative_seed_count",
-                "last_import_writers",
+                "last_import_hourly_blocked_reason",
                 "last_import_hourly_coverage_incomplete",
                 "hourly_history_status",
                 "hourly_history_revision",
@@ -197,7 +197,6 @@ class DiagnosticsTest(unittest.TestCase):
                         summary_fallback_reason=None,
                         cumulative_seed_count=5,
                         hourly_blocked_reason="secret-key",
-                        coverage_incomplete=True,
                     )
                 ),
                 hourly_history_status="blocked",
@@ -294,6 +293,9 @@ class DiagnosticsTest(unittest.TestCase):
             (True, "blocked", 3),
         )
         self.assertNotIn("secret-key", text)
+        self.assertEqual(
+            result["coordinator"]["last_import_hourly_blocked_reason"], "<redacted>"
+        )
         self.assertNotIn("fingerprint-secret", text)
         self.assertNotIn("https://api.example.test", text)
         self.assertNotIn("climate.zone_a", text)

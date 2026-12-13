@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import AsyncIterator, Awaitable, Iterable
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -34,19 +34,6 @@ async def wait_within(awaitable: Awaitable[Any], timeout: float) -> Any:
 
     async with within(timeout, repr(awaitable)):
         return await awaitable
-
-
-async def wait_any(
-    tasks: Iterable[asyncio.Future[Any]], timeout: float
-) -> set[asyncio.Future[Any]]:
-    """Return the first finished tasks, or raise the labelled timeout."""
-
-    done, _ = await asyncio.wait(
-        tuple(tasks), timeout=timeout, return_when=asyncio.FIRST_COMPLETED
-    )
-    if not done:
-        raise TimeoutError(f"No task finished within {timeout} seconds; {LOAD_NOTE}")
-    return done
 
 
 def wait_for_event(event: threading.Event, timeout: float) -> None:

@@ -23,8 +23,6 @@ from .config_rows import (
 from .const import (
     DETAILED_RUNTIME_FIELDS,
     RUNTIME_FIELD_GROUPS,
-    STATISTIC_MEAN_TYPE_ARITHMETIC,
-    STATISTIC_MEAN_TYPE_NONE,
     STATISTIC_SOURCE,
     STATISTIC_UNIT_CLASS_DURATION,
     STATISTIC_UNIT_CLASS_TEMPERATURE,
@@ -34,6 +32,7 @@ from .const import (
     StatisticSpec,
 )
 from .hourly_history_contract import bounds, utc
+from .statistics_builder import series_metadata
 from .temperature import absolute_temperature_value
 
 _HOUR = timedelta(hours=1)
@@ -45,19 +44,10 @@ _ACCESSORIES = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class HourlyBucket:
-    """One UTC hour and its quantity-specific source coverage.
-
-    Duplicate slots count distinct instants with more than one source row.
-    Missing and invalid slots partition the twelve expected slots with valid
-    slots; duplicates are independent and the final row remains authoritative.
-    """
+    """One UTC hour with qualified values or the reason coverage is incomplete."""
 
     start: datetime
     values: dict[str, float] | None
-    valid_slots: int
-    missing_slots: int
-    invalid_slots: int
-    duplicate_slots: int
     reason: str
 
 
@@ -67,8 +57,6 @@ class HourlySeries:
 
     metadata: dict[str, Any]
     hours: tuple[HourlyBucket, ...]
-    source_rows: int
-    rejected_timestamps: int = 0
     blocked_reason: str | None = None
 
     @property
@@ -99,9 +87,6 @@ class _Quantity:
 @dataclass(frozen=True, slots=True)
 class _Points:
     rows: dict[datetime, dict[str, Any]]
-    duplicates: frozenset[datetime]
-    source_rows: int
-    rejected_timestamps: int
     identity_invalid: bool
 
 
@@ -193,28 +178,18 @@ def _points(
     end: datetime,
 ) -> _Points:
     accepted: dict[datetime, dict[str, Any]] = {}
-    duplicates: set[datetime] = set()
-    rejected = 0
     identity_invalid = False
     for row in rows:
         stamp = parse_source_datetime(row.get("timestamp"))
-        if stamp is None:
-            rejected += 1
-            continue
-        if not start <= stamp < end:
+        if stamp is None or not start <= stamp < end:
             continue
         if stamp.minute % 5 or stamp.second or stamp.microsecond:
-            rejected += 1
             continue
         if id_field in row and positive_resource_id(row[id_field]) != resource_id:
             identity_invalid = True
             continue
-        if stamp in accepted:
-            duplicates.add(stamp)
         accepted[stamp] = row
-    return _Points(
-        accepted, frozenset(duplicates), len(rows), rejected, identity_invalid
-    )
+    return _Points(accepted, identity_invalid)
 
 
 def _thermostat_quantities(slug: str, name: str) -> tuple[_Quantity, ...]:
@@ -367,27 +342,15 @@ def _series(
     evaluated_at: datetime,
     horizon: datetime | None,
 ) -> HourlySeries:
-    metadata = {
-        "has_sum": quantity.cumulative,
-        "mean_type": (
-            STATISTIC_MEAN_TYPE_NONE
-            if quantity.cumulative
-            else STATISTIC_MEAN_TYPE_ARITHMETIC
-        ),
-        "name": f"{quantity.name} Hourly",
-        "source": STATISTIC_SOURCE,
-        "statistic_id": quantity.statistic_id,
-        "unit_class": quantity.unit_class,
-        "unit_of_measurement": quantity.unit,
-    }
+    metadata = series_metadata(
+        f"{quantity.name} Hourly",
+        quantity.suffix,
+        quantity.unit_class,
+        quantity.unit,
+        has_sum=quantity.cumulative,
+    )
     if points.identity_invalid:
-        return HourlySeries(
-            metadata,
-            (),
-            points.source_rows,
-            points.rejected_timestamps,
-            "resource_identity_mismatch",
-        )
+        return HourlySeries(metadata, (), "resource_identity_mismatch")
     if horizon is not None:
         horizon = utc(horizon)
     hours: list[HourlyBucket] = []
@@ -398,8 +361,6 @@ def _series(
     return HourlySeries(
         metadata,
         tuple(hours),
-        points.source_rows,
-        points.rejected_timestamps,
         "source_horizon_unavailable" if horizon is None else None,
     )
 
@@ -414,28 +375,19 @@ def _bucket(
     stamps = tuple(start + index * _STEP for index in range(12))
     present = [points.rows[stamp] for stamp in stamps if stamp in points.rows]
     values = [value for row in present if (value := _value(row, quantity)) is not None]
-    invalid, missing = len(present) - len(values), 12 - len(present)
     result = None
     if horizon is None or stamps[-1] > horizon or start + _HOUR > evaluated_at:
         reason = "provisional"
-    elif invalid:
+    elif len(values) != len(present):
         reason = "invalid_slots"
-    elif missing:
+    elif len(present) != len(stamps):
         reason = "missing_slots"
     else:
         reason = "ready"
         result = _aggregate(values, quantity.cumulative)
         if result is None:
             reason = "invalid_slots"
-    return HourlyBucket(
-        start,
-        result,
-        len(values),
-        missing,
-        invalid,
-        sum(stamp in points.duplicates for stamp in stamps),
-        reason,
-    )
+    return HourlyBucket(start, result, reason)
 
 
 def _aggregate(values: list[float], cumulative: bool) -> dict[str, float] | None:

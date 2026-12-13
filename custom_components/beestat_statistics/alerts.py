@@ -39,10 +39,10 @@ def normalize_alert(alert: dict[str, Any]) -> dict[str, Any]:
 def active_alert_examples(
     alerts: tuple[dict[str, Any], ...],
 ) -> list[dict[str, str]]:
-    """Return bounded, identifier-free alert examples for entity state."""
+    """Return bounded, identifier-free examples of normalized active alerts."""
 
     examples: list[dict[str, str]] = []
-    for alert in map(normalize_alert, alerts[:MAX_STATE_ALERT_EXAMPLES]):
+    for alert in alerts[:MAX_STATE_ALERT_EXAMPLES]:
         example = {"category": _classify_alert(alert)}
         for field in _STATE_ALERT_FIELDS:
             if (value := _bounded_scalar(alert.get(field))) is not None:
@@ -63,11 +63,11 @@ def _bounded_scalar(value: Any) -> str | None:
 
 
 def classify_active_alerts(alerts: tuple[dict[str, Any], ...]) -> str:
-    """Return a compact category for active thermostat alerts."""
+    """Return a compact category for normalized active thermostat alerts."""
 
     if not alerts:
         return "none"
-    categories = {_classify_alert(normalize_alert(alert)) for alert in alerts}
+    categories = {_classify_alert(alert) for alert in alerts}
     for category in _CATEGORY_PRIORITY:
         if category in categories:
             return category

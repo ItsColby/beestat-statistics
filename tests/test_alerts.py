@@ -39,27 +39,6 @@ class AlertClassificationTest(unittest.TestCase):
                     "unknown",
                 )
 
-    def test_source_aliases_share_the_canonical_classification(self) -> None:
-        for type_field in ("type", "notificationType", "source"):
-            with self.subTest(type_field=type_field, code=None):
-                self.assertTrue(alerts.is_filter_alert({type_field: "Replace filter"}))
-            for field in ("code", "alertNumber"):
-                for code, expected, dismissible in (
-                    (0, "unknown", False),
-                    (9999, "unknown", False),
-                    (3137, "maintenance", True),
-                ):
-                    with self.subTest(field=field, type_field=type_field, code=code):
-                        alert = {field: code, type_field: "Filter sensor fault"}
-                        self.assertEqual(
-                            alerts.classify_active_alerts((alert,)), expected
-                        )
-                        example = alerts.active_alert_examples((alert,))[0]
-                        self.assertEqual(example["category"], expected)
-                        self.assertEqual(example["code"], str(code))
-                        self.assertEqual(example["type"], "Filter sensor fault")
-                        self.assertIs(alerts.is_filter_alert(alert), dismissible)
-
     def test_fault_with_maintenance_words_stays_equipment(self) -> None:
         self.assertEqual(
             alerts.classify_active_alerts(
@@ -68,33 +47,16 @@ class AlertClassificationTest(unittest.TestCase):
             "equipment",
         )
 
-    def test_only_an_absent_or_empty_code_uses_the_source_alias(self) -> None:
-        for code, expected in (
-            (0, "unknown"),
-            (None, "maintenance"),
-            ("", "maintenance"),
-        ):
-            with self.subTest(code=code):
-                self.assertEqual(
-                    alerts.classify_active_alerts(
-                        ({"code": code, "alertNumber": 3137, "text": "Replace filter"},)
-                    ),
-                    expected,
-                )
-
     def test_remote_sensor_codes_are_not_equipment_alerts(self) -> None:
         for code, expected in ((1028, "sensor"), (1027, "info"), (1029, "info")):
-            for field in ("code", "alertNumber"):
-                for value in (code, f" {code} "):
-                    with self.subTest(code=value, field=field):
-                        alert = {field: value, "text": "Sensor cooling heating"}
-                        self.assertEqual(
-                            alerts.classify_active_alerts((alert,)), expected
-                        )
-                        self.assertEqual(
-                            alerts.active_alert_examples((alert,))[0]["category"],
-                            expected,
-                        )
+            for value in (code, f" {code} "):
+                with self.subTest(code=value):
+                    alert = {"code": value, "text": "Sensor cooling heating"}
+                    self.assertEqual(alerts.classify_active_alerts((alert,)), expected)
+                    self.assertEqual(
+                        alerts.active_alert_examples((alert,))[0]["category"],
+                        expected,
+                    )
 
     def test_neighbouring_sensor_reading_codes_stay_unknown(self) -> None:
         for code in (1026, 1030, 1031, 1032, 1033):

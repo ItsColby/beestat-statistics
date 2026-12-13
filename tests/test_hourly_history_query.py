@@ -9,19 +9,21 @@ from zoneinfo import ZoneInfo
 
 from custom_components.beestat_statistics import hourly_history_query as query_module
 from custom_components.beestat_statistics.hourly_history_contract import (
-    AMOUNT_SUMMARY_KEYS,
-    BUCKET_KEYS,
-    DAY_BUCKET_KEYS,
-    DESCRIPTOR_KEYS,
-    MEASUREMENT_SUMMARY_KEYS,
     METHOD_VERSION,
-    RESPONSE_KEYS,
-    SERIES_KEYS,
     HourlyHistoryError,
 )
 from custom_components.beestat_statistics.hourly_rows import (
     HourlyStatisticRow,
     RecorderSnapshot,
+)
+from tests.hourly_history_keys import (
+    AMOUNT_SUMMARY_KEYS,
+    BUCKET_KEYS,
+    DAY_BUCKET_KEYS,
+    DESCRIPTOR_KEYS,
+    MEASUREMENT_SUMMARY_KEYS,
+    RESPONSE_KEYS,
+    SERIES_KEYS,
 )
 
 HOUR = timedelta(hours=1)

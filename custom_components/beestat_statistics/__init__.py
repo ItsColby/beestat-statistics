@@ -221,26 +221,38 @@ def _validated_entry_api_base(
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Move the previous minor version forward; reject any other schema."""
+    """Migrate the previous schema and report upgrade steps for older entries."""
 
-    if (entry.version, entry.minor_version) == (
+    entry_version = (entry.version, entry.minor_version)
+    if entry_version == (
         CONFIG_ENTRY_VERSION,
         CONFIG_ENTRY_MINOR_VERSION - 1,
     ):
         async_migrate_filter_cycle(hass, entry)
         return True
+
+    version = f"{entry.version}.{entry.minor_version}"
+    # The bridge release still has the journal reader that preserves adopted statistics.
+    if entry_version <= (1, 6):
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="entry_version_requires_bridge",
+            translation_placeholders={
+                "version": version,
+                "bridge_release": "v2026.12.5",
+                "legacy_bridge_release": "v2026.10.7",
+            },
+        )
+
     _LOGGER.error(
-        "Cannot migrate Beestat Statistics config entry from version %s.%s; "
+        "Cannot migrate Beestat Statistics config entry from version %s; "
         "install the release that saved it, or an earlier one to migrate an older entry",
-        entry.version,
-        entry.minor_version,
+        version,
     )
     raise ConfigEntryError(
         translation_domain=DOMAIN,
         translation_key="unsupported_entry_version",
-        translation_placeholders={
-            "version": f"{entry.version}.{entry.minor_version}",
-        },
+        translation_placeholders={"version": version},
     )
 
 

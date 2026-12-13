@@ -613,29 +613,38 @@ async def test_user_flow_creates_config_entry(hass: HomeAssistant) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("version", "minor_version", "requires_bridge"),
+    [
+        (1, 5, True),
+        (1, 6, True),
+        (CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION + 1, False),
+        (CONFIG_ENTRY_VERSION + 1, 1, False),
+    ],
+)
 async def test_migrate_entry_rejects_entries_off_the_current_version(
     hass: HomeAssistant,
+    version: int,
+    minor_version: int,
+    requires_bridge: bool,
 ) -> None:
-    """Entries off the current storage version are not loaded."""
+    """Reject unsupported versions and identify the bridge for older entries."""
 
-    def entry_at(version: int, minor_version: int) -> MockConfigEntry:
-        return MockConfigEntry(
-            domain=DOMAIN,
-            version=version,
-            minor_version=minor_version,
-            data={CONF_API_KEY: "synthetic-key", CONF_API_BASE: API_BASE},
-        )
+    entry = MockConfigEntry(domain=DOMAIN, version=version, minor_version=minor_version)
+    with pytest.raises(ConfigEntryError) as raised:
+        await async_migrate_entry(hass, entry)
 
-    for unsupported in (
-        entry_at(CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION - 2),
-        entry_at(CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION + 1),
-        entry_at(CONFIG_ENTRY_VERSION + 1, 1),
-    ):
-        with pytest.raises(ConfigEntryError) as raised:
-            await async_migrate_entry(hass, unsupported)
+    if not requires_bridge:
         assert raised.value.translation_key == "unsupported_entry_version"
         assert raised.value.translation_placeholders == {
-            "version": f"{unsupported.version}.{unsupported.minor_version}"
+            "version": f"{version}.{minor_version}"
+        }
+    else:
+        assert raised.value.translation_key == "entry_version_requires_bridge"
+        assert raised.value.translation_placeholders == {
+            "version": f"{version}.{minor_version}",
+            "bridge_release": "v2026.12.5",
+            "legacy_bridge_release": "v2026.10.7",
         }
 
 

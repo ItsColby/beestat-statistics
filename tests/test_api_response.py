@@ -131,7 +131,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                     patch.object(self.api.asyncio, "sleep", new=sleep),
                     self.assertRaises(self.api.BeestatApiError) as raised,
                 ):
-                    await client.async_sync_runtime()
+                    await client.async_sync_resource("runtime")
                 self.assertEqual(
                     client.redact_error(raised.exception),
                     "Failed Beestat call runtime.sync: "
@@ -196,7 +196,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                     retries=1,
                 )
                 with self.assertRaises(self.api.BeestatApiError) as raised:
-                    await client.async_sync_runtime()
+                    await client.async_sync_resource("runtime")
                 self.assertIs(type(raised.exception), self.api.BeestatApiError)
                 code_detail = (
                     f"; provider_error_code={expected_code}"
@@ -220,7 +220,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                 )
                 sleep = AsyncMock()
                 with patch.object(self.api.asyncio, "sleep", new=sleep):
-                    self.assertEqual(await client.async_sync_runtime(), [])
+                    self.assertEqual(await client.async_sync_resource("runtime"), [])
                 self.assertEqual(session.call_count, 1)
                 sleep.assert_not_awaited()
 
@@ -248,7 +248,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                 )
                 sleep = AsyncMock()
                 with patch.object(self.api.asyncio, "sleep", new=sleep):
-                    self.assertEqual(await client.async_sync_runtime(), [])
+                    self.assertEqual(await client.async_sync_resource("runtime"), [])
                 self.assertEqual(session.call_count, 2)
                 sleep.assert_awaited_once_with(2)
 
@@ -278,7 +278,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
                     patch.object(self.api.asyncio, "sleep", new=sleep),
                     self.assertRaises(self.api.BeestatApiError) as raised,
                 ):
-                    await client.async_sync_runtime()
+                    await client.async_sync_resource("runtime")
                 self.assertEqual(
                     client.redact_error(raised.exception),
                     f"Failed Beestat call runtime.sync: {final_detail} "
@@ -308,7 +308,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
             patch.object(self.api.asyncio, "sleep", new=sleep),
             self.assertRaises(self.api.BeestatApiError) as raised,
         ):
-            await client.async_sync_runtime()
+            await client.async_sync_resource("runtime")
         self.assertEqual(
             client.redact_error(raised.exception),
             "Failed Beestat call runtime.sync: Beestat network request failed "
@@ -332,7 +332,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
             patch.object(self.api.asyncio, "sleep", new=sleep),
             self.assertRaises(self.api.BeestatAuthError) as raised,
         ):
-            await client.async_sync_runtime()
+            await client.async_sync_resource("runtime")
         self.assertEqual(
             client.redact_error(raised.exception), "runtime.sync authentication failed"
         )

@@ -215,6 +215,8 @@ writes only ready hours that have no stored row and returns `written` and
 
 ## Upgrading
 
+See [configuration upgrades](usage.md#connection-and-configuration).
+
 A journal file and `.objects` folder left by an earlier release are unused; delete
 them after taking a backup. An earlier release cannot load a migrated entry, so a
 downgrade needs a backup taken before the upgrade.

@@ -1,4 +1,4 @@
-"""The hourly history guide names exactly the fields the contract module defines."""
+"""The hourly history guide and the produced responses share a test specification."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from custom_components.beestat_statistics import hourly_history_contract as contract
+from tests import hourly_history_keys as contract
 
 DOC = Path(__file__).parents[1] / "docs" / "hourly-history.md"
 
