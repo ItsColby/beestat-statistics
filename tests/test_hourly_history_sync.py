@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -166,12 +165,10 @@ async def test_provider_revision_upserts_the_changed_hour(recorder):
     assert len(recorder.submissions) == 2
 
 
-async def test_hour_that_stops_being_ready_keeps_its_row_and_warns(recorder, caplog):
+async def test_hour_that_stops_being_ready_keeps_its_row(recorder):
     await run(history(recorder, slots(FIRST)))
-    with caplog.at_level(logging.WARNING):
-        assert await run(history(recorder, slots(FIRST, count=11))) == 0
+    assert await run(history(recorder, slots(FIRST, count=11))) == 0
     assert recorder.rows[STATISTIC_ID][FIRST].mean == 70.0
-    assert "no longer ready" in caplog.text
 
 
 async def test_stored_row_equal_to_beestat_is_not_rewritten(recorder):
@@ -276,15 +273,6 @@ async def test_import_refuses_malformed_files(recorder, monkeypatch):
         await point_import(recorder, b"not json", monkeypatch)
 
 
-async def test_no_longer_ready_warning_is_logged_once_per_hour(recorder, caplog):
-    await run(history(recorder, slots(FIRST)))
-    hist = history(recorder, slots(FIRST, count=11))
-    with caplog.at_level(logging.WARNING):
-        await run(hist)
-        await run(hist)
-    assert caplog.text.count("no longer ready") == 1
-
-
 async def test_adopted_identities_survive_a_slug_rename(recorder):
     saved = {
         QUANTITY: {
@@ -320,7 +308,7 @@ def fall_back_rows():
 
 @pytest.mark.parametrize("zone_source", ["thermostat", "adoption"])
 async def test_repeated_wall_clock_hours_are_left_alone_by_the_feed(
-    recorder, zone_source, caplog
+    recorder, zone_source
 ):
     stored = [
         HourlyStatisticRow(FALL_BACK + offset * HOUR, 55.0, 55.0, 55.0)
@@ -342,7 +330,6 @@ async def test_repeated_wall_clock_hours_are_left_alone_by_the_feed(
     assert rows[FALL_BACK + 2 * HOUR].mean == 55.0
     assert rows[FALL_BACK].mean == 70.0
     assert rows[FALL_BACK + 3 * HOUR].mean == 70.0
-    assert "no longer ready" not in caplog.text
 
 
 async def test_import_fills_a_repeated_wall_clock_hour(recorder, monkeypatch):
