@@ -11,7 +11,6 @@ from unittest.mock import patch
 import pytest
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
-    get_metadata,
     statistics_during_period,
 )
 from homeassistant.components.recorder.tasks import RecorderTask
@@ -77,12 +76,6 @@ async def _read(
             None,
             {"state", "sum", "change"} if types is None else set(types),
         )
-    )
-
-
-async def _metadata_readback(hass, statistic_id):
-    return await get_instance(hass).async_add_executor_job(
-        partial(get_metadata, hass, statistic_ids={statistic_id})
     )
 
 

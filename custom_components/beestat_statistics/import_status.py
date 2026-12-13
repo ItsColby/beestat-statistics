@@ -31,7 +31,12 @@ class ImportResult:
     summary_fallback_reason: str | None
     cumulative_seed_count: int
     hourly_blocked_reason: str | None = None
-    coverage_incomplete: bool = False
+
+    @property
+    def coverage_incomplete(self) -> bool:
+        """Return whether the hourly writer reported blocked coverage."""
+
+        return bool(self.hourly_blocked_reason)
 
     @property
     def partial(self) -> bool:
@@ -111,15 +116,6 @@ def import_status_attributes(record: ImportRecord) -> dict[str, Any]:
         ),
         "last_import_hourly_blocked_reason": (
             None if summary_failed or not result else result.hourly_blocked_reason
-        ),
-        "last_import_writers": (
-            None
-            if summary_failed or not result
-            else {
-                "legacy_imported_series": result.imported_series,
-                "legacy_imported_rows": result.imported_rows,
-                "hourly_blocked_reason": result.hourly_blocked_reason,
-            }
         ),
     }
 

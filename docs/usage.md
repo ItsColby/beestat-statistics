@@ -75,9 +75,15 @@ series.
 Configuration is managed in the UI; YAML configuration is not supported, so
 remove any `beestat_statistics` entry from `configuration.yaml`. Use
 [`get_configuration`](#call-actions-and-handle-their-results) to distinguish
-saved overrides from effective configuration. Upgrade config entries older than
-version 1.7 through v2026.12.5 first, and those older than version 1.6 through
-v2026.10.7 before that.
+saved overrides from effective configuration.
+
+For a saved configuration older than 1.7, install
+[v2026.12.5](https://github.com/ItsColby/beestat-statistics/releases/tag/v2026.12.5)
+before moving to the current release. If the configuration is older than 1.6,
+start with
+[v2026.10.7](https://github.com/ItsColby/beestat-statistics/releases/tag/v2026.10.7).
+At each step, restart Home Assistant and confirm Beestat Statistics loads before
+installing the next release.
 
 ## Read the data at the right level
 

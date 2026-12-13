@@ -223,7 +223,6 @@ _STATUS_IMPORT_KEYS = (
     "last_import_summary_overlap_days",
     "last_import_summary_fallback_reason",
     "last_import_cumulative_seed_count",
-    "last_import_writers",
 )
 _STATUS_DISMISS_KEYS = (
     "last_filter_alert_dismiss_attempt_at",

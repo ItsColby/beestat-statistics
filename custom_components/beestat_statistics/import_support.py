@@ -119,14 +119,12 @@ def _combined_import_result(
             summary_fallback_reason=hourly_blocked_reason or None,
             cumulative_seed_count=0,
             hourly_blocked_reason=hourly_blocked_reason,
-            coverage_incomplete=bool(hourly_blocked_reason),
         )
     return replace(
         legacy,
         summary_mode="mixed" if has_hourly else legacy.summary_mode,
         summary_fallback_reason=hourly_blocked_reason or legacy.summary_fallback_reason,
         hourly_blocked_reason=hourly_blocked_reason,
-        coverage_incomplete=bool(hourly_blocked_reason or legacy.coverage_incomplete),
     )
 
 

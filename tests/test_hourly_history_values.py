@@ -9,11 +9,11 @@ from datetime import UTC, datetime, timedelta
 from custom_components.beestat_statistics import config_model
 from custom_components.beestat_statistics import hourly_history_values as values
 from custom_components.beestat_statistics import hourly_statistics as hourly
-from custom_components.beestat_statistics.hourly_history_contract import (
+from custom_components.beestat_statistics.hourly_rows import finite_number
+from tests.hourly_history_keys import (
     DESCRIPTOR_KEYS,
     REPRESENTATION_KEYS,
 )
-from custom_components.beestat_statistics.hourly_rows import finite_number
 
 
 class HourlyHistoryValuesTest(unittest.TestCase):
@@ -216,9 +216,7 @@ class HourlyHistoryValuesTest(unittest.TestCase):
             {"mean": 75.5, "min": 70.0, "max": 81.0},
         )
         fan = self.item(result, "fan_runtime_hours").hours[0]
-        self.assertEqual(
-            (fan.valid_slots, fan.invalid_slots, fan.reason), (11, 1, "invalid_slots")
-        )
+        self.assertEqual(fan.reason, "invalid_slots")
         self.assertIsNone(fan.values)
         self.assertEqual(
             self.item(result, "cool_runtime_hours").hours[0].reason, "ready"

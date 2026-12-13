@@ -250,6 +250,9 @@
     }
   },
   "exceptions": {
+    "entry_version_requires_bridge": {
+      "message": "Beestat Statistics configuration {version} needs an intermediate upgrade. Install {bridge_release} before updating to the current release. For configurations older than 1.6, install {legacy_bridge_release} first. Restart Home Assistant and confirm the entry loads at each step."
+    },
     "unsupported_entry_version": {
       "message": "This Beestat Statistics entry uses unsupported configuration version {version}. Install the release that saved it, or an earlier one to migrate an older entry."
     },

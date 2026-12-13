@@ -69,13 +69,10 @@ def _coordinator_diagnostics(
     coordinator = runtime.coordinator if runtime else None
     record = coordinator.import_record if coordinator else ImportRecord()
     imports = import_status_attributes(record)
-    imports.pop("last_import_hourly_blocked_reason")
-    writers = imports["last_import_writers"]
-    if writers is not None:
-        imports["last_import_writers"] = {
-            key: redact_text(item, replacements) if isinstance(item, str) else item
-            for key, item in writers.items()
-        }
+    if (blocked_reason := imports["last_import_hourly_blocked_reason"]) is not None:
+        imports["last_import_hourly_blocked_reason"] = redact_text(
+            blocked_reason, replacements
+        )
     dismiss = dismiss_attributes(
         coordinator.last_filter_alert_dismiss if coordinator else None
     )

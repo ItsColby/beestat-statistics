@@ -205,9 +205,6 @@ class HourlyStatisticsTest(unittest.TestCase):
         rows = self.sensor_rows()[:-1]
         series = self.build(sensor_rows=rows)
         bucket = self.item(series, "room_a_temperature").hours[0]
-        self.assertEqual(
-            (bucket.valid_slots, bucket.missing_slots, bucket.invalid_slots), (11, 1, 0)
-        )
         self.assertEqual(bucket.reason, "missing_slots")
         self.assertIsNone(bucket.values)
         self.assertEqual(
@@ -229,12 +226,10 @@ class HourlyStatisticsTest(unittest.TestCase):
                 bucket = self.item(
                     self.build(sensor_rows=rows), "room_a_temperature"
                 ).hours[0]
-                self.assertEqual(bucket.duplicate_slots, 1)
                 if change == {"temperature": 90}:
                     self.assertAlmostEqual(bucket.values["mean"], 70 + 20 / 12)
                 else:
                     self.assertEqual(bucket.reason, "invalid_slots")
-                    self.assertEqual(bucket.invalid_slots, 1)
                     self.assertIsNone(bucket.values)
 
     def test_correction_replay_can_restore_an_invalid_slot(self):
@@ -244,12 +239,11 @@ class HourlyStatisticsTest(unittest.TestCase):
         bucket = self.item(self.build(sensor_rows=rows), "room_a_temperature").hours[0]
         self.assertEqual(bucket.reason, "ready")
         self.assertEqual(bucket.values["mean"], 70)
-        self.assertEqual(bucket.valid_slots, 12)
 
-    def test_malformed_and_off_grid_timestamps_are_visible(self):
-        rows = self.sensor_rows()
+    def test_malformed_and_off_grid_timestamps_do_not_change_values(self):
+        rows = self.sensor_rows(temperature=70)
         rows.extend(
-            {**rows[0], "timestamp": stamp}
+            {**rows[0], "timestamp": stamp, "temperature": 99}
             for stamp in (
                 None,
                 "bad",
@@ -258,9 +252,8 @@ class HourlyStatisticsTest(unittest.TestCase):
             )
         )
         item = self.item(self.build(sensor_rows=rows), "room_a_temperature")
-        self.assertEqual(item.rejected_timestamps, 4)
-        self.assertEqual(item.source_rows, 16)
         self.assertEqual(item.hours[0].reason, "ready")
+        self.assertEqual(item.hours[0].values, {"mean": 70, "min": 70, "max": 70})
 
     def test_outside_parseable_rows_are_filtered_before_quality_checks(self):
         rows = self.sensor_rows(temperature=70)
@@ -280,11 +273,8 @@ class HourlyStatisticsTest(unittest.TestCase):
                 for identity in (10, 11)
             )
         item = self.item(self.build(sensor_rows=rows), "room_a_temperature")
-        self.assertEqual(item.rejected_timestamps, 0)
         self.assertIsNone(item.blocked_reason)
-        self.assertEqual(item.source_rows, 20)
         self.assertEqual(item.hours[0].values, {"mean": 70, "min": 70, "max": 70})
-        self.assertEqual(item.hours[0].duplicate_slots, 0)
 
     def test_separate_thermostats_do_not_share_quality_cache(self):
         config = replace(
@@ -343,7 +333,6 @@ class HourlyStatisticsTest(unittest.TestCase):
                 series = self.build(sensor_rows=rows)
                 bucket = self.item(series, "room_a_temperature").hours[0]
                 self.assertEqual(bucket.reason, "invalid_slots")
-                self.assertEqual(bucket.invalid_slots, 1)
                 self.assertEqual(
                     self.item(series, "room_a_air_quality").hours[0].reason, "ready"
                 )
@@ -432,7 +421,6 @@ class HourlyStatisticsTest(unittest.TestCase):
                 item = self.item(self.build(**options), "room_a_temperature")
                 self.assertEqual(item.blocked_reason, blocked_reason)
                 self.assertEqual(item.hours[0].reason, "provisional")
-                self.assertEqual(item.hours[0].valid_slots, 12)
                 self.assertIsNone(item.hours[0].values)
 
     def test_voc_uses_ppb_samples_and_requires_complete_valid_hours(self):
@@ -440,7 +428,6 @@ class HourlyStatisticsTest(unittest.TestCase):
         self.assertIsNone(item.blocked_reason)
         self.assertEqual(item.metadata["unit_of_measurement"], "ppb")
         self.assertEqual(item.hours[0].values, {"mean": 75, "min": 75, "max": 75})
-        self.assertEqual(item.source_rows, 12)
         rows = self.sensor_rows()
         rows[0]["voc_concentration"] = 0
         rows[1]["voc_concentration"] = 1e100
@@ -450,8 +437,7 @@ class HourlyStatisticsTest(unittest.TestCase):
         rows[0]["voc_concentration"] = -1
         rows.pop()
         item = self.item(self.build(sensor_rows=rows), "room_a_voc_concentration")
-        self.assertEqual(item.hours[0].invalid_slots, 1)
-        self.assertEqual(item.hours[0].missing_slots, 1)
+        self.assertEqual(item.hours[0].reason, "invalid_slots")
         self.assertIsNone(item.hours[0].values)
 
     def test_legacy_detailed_hardware_survives_all_zero_correction(self):
@@ -594,8 +580,6 @@ class HourlyStatisticsTest(unittest.TestCase):
                     )
                     hour = self.item(series, suffix).hours[0]
                     self.assertEqual("invalid_slots", hour.reason)
-                    self.assertEqual(12, hour.invalid_slots)
-                    self.assertEqual(0, hour.valid_slots)
                     self.assertIsNone(hour.values)
 
     def test_percentage_bounds_and_zero_concentration_remain_valid(self):

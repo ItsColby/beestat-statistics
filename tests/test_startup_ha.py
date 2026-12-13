@@ -49,7 +49,12 @@ async def test_startup_after_sync_failure(
     )
     entry.add_to_hass(hass)
     client = Mock(spec=BeestatClient)
-    client.async_sync_runtime.side_effect = sync_error("sync failed")
+
+    async def sync_resource(resource: str) -> None:
+        if resource == "runtime":
+            raise sync_error("sync failed")
+
+    client.async_sync_resource.side_effect = sync_resource
     client.redact_error.side_effect = str
     client.async_read_id.return_value = []
     if read_error is not None:
@@ -67,7 +72,7 @@ async def test_startup_after_sync_failure(
         await hass.async_block_till_done(wait_background_tasks=True)
 
         assert entry.state is expected_state
-        client.async_sync_runtime.assert_awaited_once()
+        client.async_sync_resource.assert_awaited_once_with("runtime")
         if expected_state is ConfigEntryState.LOADED:
             coordinator = entry.runtime_data.coordinator
             assert coordinator.data.sync_success_at is None

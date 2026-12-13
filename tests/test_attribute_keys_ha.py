@@ -43,7 +43,6 @@ STATUS_KEYS = {
     "last_import_summary_overlap_days",
     "last_import_summary_fallback_reason",
     "last_import_cumulative_seed_count",
-    "last_import_writers",
     "hourly_history_revision",
     "hourly_history_status",
     "last_filter_alert_dismiss_attempt_at",
@@ -100,7 +99,7 @@ DIAGNOSTIC_KEYS = {
     "last_import_summary_overlap_days",
     "last_import_summary_fallback_reason",
     "last_import_cumulative_seed_count",
-    "last_import_writers",
+    "last_import_hourly_blocked_reason",
     "last_import_hourly_coverage_incomplete",
     "hourly_history_status",
     "hourly_history_revision",
@@ -129,7 +128,6 @@ def _record_success(coordinator: Any) -> None:
             summary_fallback_reason=None,
             cumulative_seed_count=3,
             hourly_blocked_reason="incomplete_coverage",
-            coverage_incomplete=True,
         )
     )
 

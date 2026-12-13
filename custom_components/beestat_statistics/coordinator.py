@@ -411,7 +411,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         if data is None:
             self.async_update_listeners()
             return 0
-        row = _thermostat_row(data.thermostat_rows, thermostat_id)
+        row = rows_by_thermostat_id(data.thermostat_rows).get(thermostat_id)
         if row is None:
             self.async_update_listeners()
             return 0
@@ -481,7 +481,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                 self.data.metadata_sync_success_at if self.data else None
             )
             if not skip_sync:
-                await self._client.async_sync_runtime()
+                await self._client.async_sync_resource("runtime")
                 await self._client.async_sync_resource("thermostat")
                 await self._client.async_sync_resource("sensor")
                 now = datetime.now(UTC)
@@ -514,16 +514,16 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                     thermostat_rows_tuple,
                     ecobee_thermostat_rows,
                 )
-            config = build_beestat_config(
-                self.hass,
-                thermostat_rows_tuple,
-                sensor_rows_tuple,
-                entry_runtime_config_data(self._beestat_config_entry),
-            )
             summary_rows_full = True
             summary_window_start = None
             summary_window_end = None
             if summary_window:
+                config = build_beestat_config(
+                    self.hass,
+                    thermostat_rows_tuple,
+                    sensor_rows_tuple,
+                    entry_runtime_config_data(self._beestat_config_entry),
+                )
                 for _attempt in range(_SUMMARY_TEMPORAL_CONTEXT_ATTEMPTS):
                     query_day = self._local_today()
                     summary_start = self._summary_window_start(
@@ -565,8 +565,8 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                 rows = await self._client.async_read_id("runtime_thermostat_summary")
             data = self._build_runtime_data(
                 rows,
-                list(thermostat_rows_tuple),
-                list(sensor_rows_tuple),
+                thermostat_rows_tuple,
+                sensor_rows_tuple,
                 sync_success_at,
                 metadata_sync_success_at,
                 summary_rows_full,
@@ -698,7 +698,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
             )
 
         thermostat_metadata = _build_thermostat_metadata(
-            thermostat_rows_tuple,
+            thermostat_row_by_id,
             sensor_metadata,
             projected_at,
             local_tz,
@@ -805,16 +805,6 @@ def _next_local_midnight(now: datetime, local_tz: ZoneInfo) -> datetime:
     return datetime.combine(local_day, time.min, tzinfo=local_tz).astimezone(UTC)
 
 
-def _thermostat_row(
-    rows: tuple[dict[str, Any], ...],
-    thermostat_id: int,
-) -> dict[str, Any] | None:
-    for row in rows:
-        if row_resource_id(row, "thermostat_id", "id") == thermostat_id:
-            return row
-    return None
-
-
 def _build_sensor_metadata(
     rows: tuple[dict[str, Any], ...],
 ) -> dict[int, SensorMetadata]:
@@ -837,7 +827,7 @@ def _build_sensor_metadata(
 
 
 def _build_thermostat_metadata(
-    thermostat_rows: tuple[dict[str, Any], ...],
+    thermostat_row_by_id: dict[int, dict[str, Any]],
     sensor_metadata: dict[int, SensorMetadata],
     fetched_at: datetime,
     local_tz: ZoneInfo,
@@ -845,7 +835,7 @@ def _build_thermostat_metadata(
 ) -> dict[int, ThermostatMetadata]:
     metadata: dict[int, ThermostatMetadata] = {}
     for thermostat in thermostats:
-        row = _thermostat_row(thermostat_rows, thermostat.thermostat_id) or {}
+        row = thermostat_row_by_id.get(thermostat.thermostat_id, {})
         data_begin = parse_source_datetime(row.get("data_begin"))
         data_end = parse_source_datetime(row.get("data_end"))
         eligible_sensors = tuple(

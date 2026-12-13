@@ -58,7 +58,6 @@ async def _runtime(hass, freezer, monkeypatch, payloads):
         (
             client,
             (
-                "async_sync_runtime",
                 "async_sync_resource",
                 "async_read_id",
                 "async_dismiss_alert",

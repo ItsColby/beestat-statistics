@@ -61,7 +61,6 @@ from .statistics_builder import cumulative_statistic_ids
 
 _LOGGER = logging.getLogger(__name__)
 _HOUR = timedelta(hours=1)
-_SLOT = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True)

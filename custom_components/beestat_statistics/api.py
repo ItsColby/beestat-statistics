@@ -450,11 +450,6 @@ class BeestatClient:
         # worker result; the worker cannot mutate transport or receipt state.
         return await asyncio.to_thread(_decode_response, chunks)
 
-    async def async_sync_runtime(self) -> list[dict[str, Any]]:
-        """Ask Beestat to sync runtime data before reading it."""
-
-        return await self.async_sync_resource("runtime")
-
     async def async_sync_resource(self, resource: str) -> list[dict[str, Any]]:
         """Ask Beestat to sync one resource before reading it."""
 

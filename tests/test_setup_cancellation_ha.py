@@ -103,8 +103,10 @@ async def test_cancelled_setup_releases_resources_and_retries(
     release = asyncio.Event()
     acquisition_task: asyncio.Task[Any] | None = None
 
-    async def blocked_sync() -> None:
+    async def blocked_sync(resource: str) -> None:
         nonlocal acquisition_task
+        if resource != "runtime":
+            return
         acquisition_task = asyncio.current_task()
         acquisition_started.set()
         await release.wait()
@@ -150,7 +152,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
         ) as recorder_write,
     ):
         try:
-            client.async_sync_runtime.side_effect = (
+            client.async_sync_resource.side_effect = (
                 blocked_sync if cancel_at == "initial_refresh" else None
             )
             with (
@@ -189,7 +191,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
                     old_entities = dict(old_platform.entities)
                     assert old_entities
                     assert all(hass.states.get(key) for key in old_entities)
-                    client.async_sync_runtime.side_effect = blocked_sync
+                    client.async_sync_resource.side_effect = blocked_sync
                     # An import can already be running while platform setup
                     # awaits. Exercise its real entry-owned task as well.
                     import_at = now + timedelta(seconds=MIN_SCAN_INTERVAL_SECONDS + 1)
@@ -242,7 +244,7 @@ async def test_cancelled_setup_releases_resources_and_retries(
             assert entry.options is saved_options
             recorder_write.assert_not_called()
 
-            client.async_sync_runtime.side_effect = None
+            client.async_sync_resource.side_effect = None
             assert await hass.config_entries.async_reload(entry.entry_id)
             assert entry.state is ConfigEntryState.LOADED
             new_runtime = entry.runtime_data

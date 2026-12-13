@@ -129,7 +129,7 @@ def apply_cumulative_seeds(
     return adjusted
 
 
-def _series_metadata(
+def series_metadata(
     name: str,
     statistic_suffix: str,
     unit_class: str | None,
@@ -137,6 +137,8 @@ def _series_metadata(
     *,
     has_sum: bool,
 ) -> dict[str, Any]:
+    """Return Recorder metadata for one Beestat external statistic."""
+
     return {
         "has_sum": has_sum,
         "mean_type": STATISTIC_MEAN_TYPE_NONE
@@ -259,7 +261,7 @@ def _build_cumulative_runtime_series(
             }
         )
     return StatisticsSeries(
-        metadata=_series_metadata(
+        metadata=series_metadata(
             f"Beestat {thermostat_name} {runtime_label}",
             f"{thermostat_slug}_{runtime_slug}_runtime_hours",
             STATISTIC_UNIT_CLASS_DURATION,
@@ -305,7 +307,7 @@ def build_summary_sum_statistics(
                 )
             series.append(
                 StatisticsSeries(
-                    metadata=_series_metadata(
+                    metadata=series_metadata(
                         f"Beestat {thermostat.name} {spec.name}",
                         f"{thermostat.slug}_{spec.statistic_suffix}",
                         spec.unit_class,
@@ -375,7 +377,7 @@ def build_summary_mean_statistics(
                 continue
             series.append(
                 StatisticsSeries(
-                    metadata=_series_metadata(
+                    metadata=series_metadata(
                         f"Beestat {thermostat.name} {spec.name}",
                         f"{thermostat.slug}_{spec.statistic_suffix}",
                         spec.unit_class,
@@ -419,7 +421,7 @@ def build_thermostat_point_statistics(
                 continue
             series.append(
                 StatisticsSeries(
-                    metadata=_series_metadata(
+                    metadata=series_metadata(
                         f"Beestat {thermostat.name} {spec.name}",
                         f"{thermostat.slug}_{spec.statistic_suffix}",
                         spec.unit_class,
@@ -461,7 +463,7 @@ def build_sensor_statistics(
             continue
         series.append(
             StatisticsSeries(
-                metadata=_series_metadata(
+                metadata=series_metadata(
                     spec.name,
                     spec.statistic_suffix,
                     spec.unit_class,

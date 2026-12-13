@@ -166,7 +166,6 @@ class BinarySensorHelpersTest(unittest.TestCase):
             summary_fallback_reason=None,
             cumulative_seed_count=0,
             hourly_blocked_reason="pending",
-            coverage_incomplete=True,
         )
         fake_coordinator.import_record = ImportRecord(result=import_result)
 

@@ -52,10 +52,7 @@ from custom_components.beestat_statistics.import_evidence import (
     MAX_TRANSIENT_WINDOW_FAILURES,
     SkippedWindowEvidence,
 )
-from custom_components.beestat_statistics.import_status import (
-    ImportResult,
-    import_status_attributes,
-)
+from custom_components.beestat_statistics.import_status import ImportResult
 from custom_components.beestat_statistics.import_support import (
     SummaryImportPlan,
     _dedupe_rows,
@@ -82,13 +79,14 @@ from custom_components.beestat_statistics.tracking import (
     _async_track_time_zone_updates,
 )
 from tests.api_support import _FakeResponse, _FakeSession
+from tests.real_time_wait import wait_within
 from tests.runtime_support import _coordinator_data
 
 
-async def test_import_writer_status_is_detached_projected_and_cleared(
+async def test_import_partial_status_recovers_after_failure(
     hass: HomeAssistant, freezer: Any
 ) -> None:
-    """Writer-level progress reaches native status and never survives whole failure."""
+    """Hourly coverage reaches status and diagnostics through failure and recovery."""
 
     now = datetime(2026, 7, 1, 12, tzinfo=UTC)
     freezer.move_to(now)
@@ -126,38 +124,33 @@ async def test_import_writer_status_is_detached_projected_and_cleared(
         summary_fallback_reason=None,
         cumulative_seed_count=0,
         hourly_blocked_reason="incomplete_coverage",
-        coverage_incomplete=True,
     )
-    expected = {
-        "legacy_imported_series": 1,
-        "legacy_imported_rows": 2,
-        "hourly_blocked_reason": "incomplete_coverage",
-    }
     try:
         await platform.async_add_entities([status])
         assert coordinator.import_record.result is None
         coordinator.async_record_import_result(result)
         await hass.async_block_till_done()
         state = hass.states.get(status.entity_id)
-        assert state.attributes["last_import_writers"] == expected
+        assert state.attributes["last_imported_rows"] == 2
         assert state.attributes["last_import_partial"] is True
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-        assert diagnostics["coordinator"]["last_import_writers"] == expected
-        diagnostics["coordinator"]["last_import_writers"]["legacy_imported_rows"] = 888
         assert (
-            import_status_attributes(coordinator.import_record)["last_import_writers"]
-            == expected
+            diagnostics["coordinator"]["last_import_hourly_blocked_reason"]
+            == "incomplete_coverage"
         )
 
         coordinator.async_record_import_error(RuntimeError("whole import failed"))
         await hass.async_block_till_done()
-        assert (
-            hass.states.get(status.entity_id).attributes["last_import_writers"] is None
-        )
+        state = hass.states.get(status.entity_id)
+        assert state.attributes["last_import_summary_mode"] == "failed"
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-        assert diagnostics["coordinator"]["last_import_writers"] is None
+        assert diagnostics["coordinator"]["last_import_hourly_blocked_reason"] is None
         coordinator.async_record_import_result(
-            replace(result, coverage_incomplete=False, hourly_blocked_reason=None)
+            replace(result, hourly_blocked_reason=None)
+        )
+        await hass.async_block_till_done()
+        assert (
+            hass.states.get(status.entity_id).attributes["last_import_partial"] is False
         )
         assert coordinator.import_record.failed is False
         assert client.calls == []
@@ -1425,7 +1418,7 @@ async def test_time_zone_change_mid_import_reloads_and_next_pass_writes_clean_se
     async def zone_changes_mid_import(*_args: Any, **_kwargs: Any) -> dict[int, Any]:
         await hass.config.async_update(time_zone="Europe/London")
         # The scheduled reload unloads the entry, which cancels this wait.
-        await asyncio.wait_for(asyncio.Event().wait(), 5)
+        await wait_within(asyncio.Event().wait(), 5)
         return {}
 
     with (
