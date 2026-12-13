@@ -10,7 +10,6 @@ never cleared. The caller holds the entry's import lock.
 from __future__ import annotations
 
 import json
-import logging
 import math
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -59,7 +58,6 @@ from .import_support import (
 from .runtime import BeestatStatisticsConfigEntry
 from .statistics_builder import cumulative_statistic_ids
 
-_LOGGER = logging.getLogger(__name__)
 _HOUR = timedelta(hours=1)
 
 
@@ -201,7 +199,6 @@ class HourlyHistory:
         self._hass = hass
         self._client = client
         self.recorder = recorder or HourlyRecorder(hass)
-        self._warned: set[tuple[str, datetime]] = set()
 
     async def async_sync(
         self,
@@ -398,25 +395,13 @@ class HourlyHistory:
         for item in built:
             stored = await self._stored(item, start, end)
             changed: list[HourlyStatisticRow] = []
-            lost: list[datetime] = []
             for hour in item.hours:
                 row = _row(hour)
-                have = stored.get(hour.start)
                 if row is None:
-                    if (
-                        have is not None
-                        and (key := (item.statistic_id, hour.start)) not in self._warned
-                    ):
-                        self._warned.add(key)
-                        lost.append(hour.start)
-                elif have is None or not _same(have, row):
+                    continue
+                have = stored.get(hour.start)
+                if have is None or not _same(have, row):
                     changed.append(row)
-            if lost:
-                _LOGGER.warning(
-                    "%s hours of %s are stored but no longer ready; rows kept",
-                    len(lost),
-                    item.statistic_id,
-                )
             if changed:
                 self.recorder.submit(item.metadata, tuple(changed))
                 queued += len(changed)
@@ -430,8 +415,8 @@ def _without_repeated_hours(
 ) -> tuple[HistorySeries, ...]:
     """Drop the hours of a repeated fall-back wall-clock hour.
 
-    The runtime feed merges or misplaces the two occurrences, so it can neither
-    write nor question either UTC hour; only an explicit-offset file fills them.
+    The runtime feed merges or misplaces the two occurrences, so it must not
+    write either UTC hour; only an explicit-offset file fills them.
     The thermostat's own timezone wins over the quantity's saved one.
     """
     zones = {

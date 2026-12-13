@@ -178,11 +178,11 @@ for the enabled quantities:
 
 Both UTC hours of a local wall-clock hour that repeats when clocks fall back are
 never ready from the runtime feed, which merges their slots: nothing is written
-and a stored row is kept without a warning. The thermostat's time zone decides,
+and a stored row is kept. The thermostat's time zone decides,
 else the quantity's saved one; only `import_hourly_points` fills those hours.
 
-A write is never null or clearing. An hour that was written and is no longer
-ready keeps its row and logs a warning. A provider revision of a ready hour
+A write is never null or clearing. An hour that is not ready keeps its stored
+row. A provider revision of a ready hour
 overwrites the row. Rows edited by an administrator are authoritative: the pass
 rewrites one only when Beestat's value differs from the stored row. A rerun with
 nothing to change submits nothing, an interrupted pass resumes from the same
