@@ -30,11 +30,11 @@ For documentation changes, preserve translated placeholders and stable labels.
 Avoid making prose layout or sentence wording a runtime
 compatibility requirement.
 
-Run `python scripts/check_beestat_api_surface.py` to check the
-[saved inventory](beestat-api-surface.json) against a verified immutable upstream
-revision. Review drift before using `--update`; it replaces the snapshot after
-a complete acquisition. Keep integration-use decisions in the
-[checker](../scripts/check_beestat_api_surface.py).
+The monthly [Beestat API Surface workflow](../.github/workflows/beestat-api-surface.yaml)
+compares the [watched paths](beestat-api-surface.json) at the pinned commit
+with upstream `master`. If they differ, the job prints a summary and patch
+and fails. Review the patch against the integration decisions, then set
+`commit` to the reviewed upstream SHA printed by the job to accept the change.
 
 ## Prepare a release
 
