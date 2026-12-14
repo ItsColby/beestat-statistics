@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "17 10 1 * *"
   workflow_dispatch:
+  pull_request:
+    paths:
+      - docs/beestat-api-surface.json
+      - .github/workflows/beestat-api-surface.yaml
 
 permissions:
   contents: read
@@ -21,9 +25,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-      - run: python scripts/check_beestat_api_surface.py
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Compare watched files with the reviewed commit
+        shell: bash
+        run: |
+          surface=docs/beestat-api-surface.json
+          repo=$(jq -ber '.repo' "$surface")
+          branch=$(jq -ber '.branch' "$surface")
+          pin=$(jq -ber '.commit | select(test("^[0-9a-f]{40}$"))' "$surface")
+          files=$(jq -ber '.paths[]' "$surface")
+          mapfile -t paths <<< "$files"
+
+          upstream=$(mktemp -d)
+          cd "$upstream"
+          git init -q
+          policy=(-c protocol.allow=never -c protocol.https.allow=always -c http.followRedirects=false)
+          git "${policy[@]}" fetch --depth=1 --filter=blob:none "https://github.com/$repo" \
+            "$pin" "refs/heads/$branch:refs/up/tip"
+          git rev-parse refs/up/tip
+          for p in "${paths[@]}"; do
+            git rev-parse -q --verify "$pin:$p" >/dev/null || { echo "::error::$p not found at $pin"; exit 1; }
+          done
+          git "${policy[@]}" diff --exit-code --no-ext-diff --no-textconv --patch-with-stat \
+            "$pin" refs/up/tip -- "${paths[@]}"

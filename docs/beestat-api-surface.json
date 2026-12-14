@@ -1,4 +1,19 @@
 {
+  "repo": "beestat/app",
+  "branch": "master",
+  "commit": "116d96ee3409e0be3e84eb9d16a3e25b80378ea3",
+  "paths": [
+    "api/cora/api.php",
+    "api/cora/crud.php",
+    "api/ecobee_thermostat.php",
+    "api/index.php",
+    "api/runtime.php",
+    "api/runtime_sensor.php",
+    "api/runtime_thermostat.php",
+    "api/runtime_thermostat_summary.php",
+    "api/sensor.php",
+    "api/thermostat.php"
+  ],
   "integration_decisions": [
     {
       "decision": "used",
@@ -40,131 +55,5 @@
       "reason": "General thermostat writes and alert restoration are outside this integration's command surface. Filter replacement dates stay local; writing Beestat filter metadata would compete with upstream sync.",
       "surface": "thermostat.restore_alert, thermostat.update"
     }
-  ],
-  "snapshot": {
-    "captured_at": "2026-12-01T16:43:25.218326+00:00",
-    "commit_date": "2026-11-24T13:43:55Z",
-    "commit_sha": "116d96ee3409e0be3e84eb9d16a3e25b80378ea3"
-  },
-  "source": {
-    "api_docs_url": "https://api.beestat.io/doc",
-    "app_repo_url": "https://github.com/beestat/app",
-    "branch": "master",
-    "repo": "beestat/app"
-  },
-  "watched_files": {
-    "api/cora/api.php": {
-      "blob_sha": "d53eb4186ac57c90028cf21df9cf00d879728cb2",
-      "checks": {},
-      "exposed": null
-    },
-    "api/cora/crud.php": {
-      "blob_sha": "7e3c4cbd0c561dc972a09c64cc9e6899c1778ea8",
-      "checks": {
-        "read_id_forwards_attributes": true
-      },
-      "exposed": null
-    },
-    "api/ecobee_thermostat.php": {
-      "blob_sha": "c478b507892d873cf3e947b8831c76c915fce2e0",
-      "checks": {},
-      "exposed": {
-        "private": [
-          "read_id"
-        ],
-        "public": [
-          "create",
-          "update"
-        ]
-      }
-    },
-    "api/index.php": {
-      "blob_sha": "c6ae4a735042e1e4a43ad5c34977138fdffa6960",
-      "checks": {},
-      "exposed": null
-    },
-    "api/runtime.php": {
-      "blob_sha": "d57812e52ba1506ebbc625e5507f43cc2ca1bb39",
-      "checks": {},
-      "exposed": {
-        "private": [
-          "sync",
-          "download",
-          "download_glenwood_report"
-        ],
-        "public": []
-      }
-    },
-    "api/runtime_sensor.php": {
-      "blob_sha": "19f3334cf5f5fe538109e72ada7ef0d546628f40",
-      "checks": {
-        "sensor_divides_temperature_tenths": true,
-        "sensor_normalizes_air_quality": true,
-        "sensor_window_rejects_over_31_days": true
-      },
-      "exposed": {
-        "private": [
-          "read"
-        ],
-        "public": []
-      }
-    },
-    "api/runtime_thermostat.php": {
-      "blob_sha": "7630f2828026d7828e8d1a7240b128b2658c7e83",
-      "checks": {
-        "runtime_divides_temperature_tenths": true,
-        "runtime_window_rejects_over_31_days": true
-      },
-      "exposed": {
-        "private": [
-          "read"
-        ],
-        "public": []
-      }
-    },
-    "api/runtime_thermostat_summary.php": {
-      "blob_sha": "f0c5543625cd30e768fa974b004d8e8e1a4f2164",
-      "checks": {
-        "date_range_adjusts_lower_bound": true,
-        "date_range_adjusts_upper_bound": true,
-        "summary_divides_temperature_tenths": true
-      },
-      "exposed": {
-        "private": [
-          "read_id",
-          "sync"
-        ],
-        "public": []
-      }
-    },
-    "api/sensor.php": {
-      "blob_sha": "989cf4f9b1fd64d1639e83af7bfb00eb8df07ed9",
-      "checks": {},
-      "exposed": {
-        "private": [
-          "read_id",
-          "sync"
-        ],
-        "public": []
-      }
-    },
-    "api/thermostat.php": {
-      "blob_sha": "7d2b5bdd81460bfe8401d5b996e0899e82b72d1f",
-      "checks": {},
-      "exposed": {
-        "private": [
-          "read_id",
-          "sync",
-          "dismiss_alert",
-          "restore_alert",
-          "set_reported_system_types",
-          "generate_profile",
-          "generate_profiles",
-          "get_metrics",
-          "update"
-        ],
-        "public": []
-      }
-    }
-  }
+  ]
 }

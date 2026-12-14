@@ -37,5 +37,4 @@ extend-select = [
 max-complexity = 12
 
 [lint.per-file-ignores]
-"scripts/**" = ["T20"]
 "tests/**" = ["ASYNC109", "ASYNC240", "PLW0108", "S105", "S106"]
