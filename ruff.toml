@@ -1,0 +1,41 @@
+target-version = "py314"
+
+[lint]
+ignore = ["S101"]
+extend-select = [
+  "A001",
+  "ASYNC",
+  "B",
+  "BLE",
+  "C4",
+  "C901",
+  "DTZ",
+  "G",
+  "ICN001",
+  "LOG",
+  "N804",
+  "N805",
+  "N806",
+  "N815",
+  "N818",
+  "PERF",
+  "PGH",
+  "PIE",
+  "PLC",
+  "PLE",
+  "PLW",
+  "RET",
+  "RSE",
+  "RUF",
+  "S",
+  "T100",
+  "T20",
+  "TID",
+]
+
+[lint.mccabe]
+max-complexity = 12
+
+[lint.per-file-ignores]
+"scripts/**" = ["T20"]
+"tests/**" = ["ASYNC109", "ASYNC240", "PLW0108", "S105", "S106"]
