@@ -97,3 +97,20 @@ async def test_failed_read_keeps_cached_days_and_fabricates_nothing(hass) -> Non
     other._async_read = AsyncMock(side_effect=RuntimeError("recorder down"))  # type: ignore[method-assign]
     await other.async_refresh({ENTITY: first}, datetime(2026, 7, 2, 18, tzinfo=UTC))
     assert other.blower_hours(ENTITY, 82.0) == {}
+
+
+async def test_earlier_first_day_reads_back_without_rereading_settled_days(
+    hass,
+) -> None:
+    cache = PowerStatisticsCache(hass, LOCAL_TZ)
+    reader = AsyncMock(return_value=[])
+    cache._async_read = reader  # type: ignore[method-assign]
+    now = datetime(2026, 7, 10, 12, tzinfo=UTC)
+
+    await cache.async_refresh({ENTITY: date(2026, 7, 8)}, now)
+    await cache.async_refresh({ENTITY: date(2026, 7, 5)}, now)
+
+    starts = [call.args[1] for call in reader.await_args_list]
+    assert starts[0] == datetime(2026, 7, 8, 4, tzinfo=UTC)
+    assert starts[1] == datetime(2026, 7, 5, 4, tzinfo=UTC)
+    assert reader.await_args_list[1].args[2] == now

@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import UTC, date, datetime, time, timedelta
 from math import isfinite
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from homeassistant.core import HomeAssistant, callback
@@ -519,13 +519,13 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
             summary_rows_full = True
             summary_window_start = None
             summary_window_end = None
+            config = build_beestat_config(
+                self.hass,
+                thermostat_rows_tuple,
+                sensor_rows_tuple,
+                entry_runtime_config_data(self._beestat_config_entry),
+            )
             if summary_window:
-                config = build_beestat_config(
-                    self.hass,
-                    thermostat_rows_tuple,
-                    sensor_rows_tuple,
-                    entry_runtime_config_data(self._beestat_config_entry),
-                )
                 for _attempt in range(_SUMMARY_TEMPORAL_CONTEXT_ATTEMPTS):
                     query_day = self._local_today()
                     summary_start = self._summary_window_start(
@@ -565,15 +565,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                     )
             else:
                 rows = await self._client.async_read_id("runtime_thermostat_summary")
-            await self._async_refresh_power_statistics(
-                build_beestat_config(
-                    self.hass,
-                    thermostat_rows_tuple,
-                    sensor_rows_tuple,
-                    entry_runtime_config_data(self._beestat_config_entry),
-                ),
-                thermostat_rows_tuple,
-            )
+            await self._async_refresh_power_statistics(config, thermostat_rows_tuple)
             data = self._build_runtime_data(
                 rows,
                 thermostat_rows_tuple,
@@ -711,7 +703,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                             thermostat.filter_blower_power_w,
                         )
                         if thermostat.filter_power_entity_id
-                        else None
+                        else {}
                     ),
                 ),
             )
@@ -754,25 +746,21 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
     ) -> None:
         """Read furnace power statistics for the days the filter forecast uses."""
 
-        if not any(
-            thermostat.filter_power_entity_id for thermostat in config.thermostats
-        ):
+        powered = [t for t in config.thermostats if t.filter_power_entity_id]
+        if not powered:
             return
         today = self._local_today()
         thermostat_row_by_id = rows_by_thermostat_id(thermostat_rows)
         first_days: dict[str, date] = {}
-        for thermostat in config.thermostats:
-            if not (entity_id := thermostat.filter_power_entity_id):
-                continue
-            changed_date, _ = self._filter_changed_date(
-                thermostat, thermostat_row_by_id.get(thermostat.thermostat_id, {})
+        for thermostat in powered:
+            entity_id = cast(str, thermostat.filter_power_entity_id)
+            first = self._filter_first_day(
+                thermostat,
+                thermostat_row_by_id.get(thermostat.thermostat_id, {}),
+                today,
             )
-            first = today - timedelta(days=FILTER_RECENT_RUNTIME_DAYS)
-            if changed_date is not None:
-                first = min(first, changed_date)
             first_days[entity_id] = min(first, first_days.get(entity_id, first))
-        if first_days:
-            await self._power_statistics.async_refresh(first_days, datetime.now(UTC))
+        await self._power_statistics.async_refresh(first_days, datetime.now(UTC))
 
     def _summary_window_start(
         self,
@@ -782,16 +770,30 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
     ) -> date:
         """Return the earliest summary day needed for native status sensors."""
 
-        start = today - timedelta(days=FILTER_RECENT_RUNTIME_DAYS)
         thermostat_row_by_id = rows_by_thermostat_id(thermostat_rows)
-        for thermostat in config.thermostats:
-            changed_date, _ = self._filter_changed_date(
-                thermostat,
-                thermostat_row_by_id.get(thermostat.thermostat_id, {}),
-            )
-            if changed_date is not None:
-                start = min(start, changed_date)
-        return start
+        return min(
+            (
+                self._filter_first_day(
+                    thermostat,
+                    thermostat_row_by_id.get(thermostat.thermostat_id, {}),
+                    today,
+                )
+                for thermostat in config.thermostats
+            ),
+            default=today - timedelta(days=FILTER_RECENT_RUNTIME_DAYS),
+        )
+
+    def _filter_first_day(
+        self,
+        thermostat: ConfiguredThermostat,
+        thermostat_row: dict[str, Any],
+        today: date,
+    ) -> date:
+        """Return the earliest day the filter forecast reads for one thermostat."""
+
+        start = today - timedelta(days=FILTER_RECENT_RUNTIME_DAYS)
+        changed_date, _ = self._filter_changed_date(thermostat, thermostat_row)
+        return start if changed_date is None else min(start, changed_date)
 
     @staticmethod
     def _filter_changed_date(

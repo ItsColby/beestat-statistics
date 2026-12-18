@@ -2158,6 +2158,40 @@ async def test_mapping_clears_visible_filter_policy_overrides(
     assert CONF_FILTER_POWER_ENTITY_ID not in suggested
 
 
+@pytest.mark.parametrize(("statistics", "accepted"), [([], False), ([{}], True)])
+async def test_power_sensor_needs_long_term_statistics(
+    hass: HomeAssistant, statistics: list[dict[str, Any]], accepted: bool
+) -> None:
+    entry = _add_mock_entry(hass, options={CONF_THERMOSTATS: [{CONF_ID: 1}]})
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "thermostat_mapping"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_ID: "1"}
+    )
+    with (
+        patch(
+            "custom_components.beestat_statistics.config_flow.async_list_statistic_ids",
+            AsyncMock(return_value=statistics),
+        ),
+        patch.object(hass.config_entries, "async_reload", return_value=True),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_FILTER_POWER_ENTITY_ID: "sensor.furnace_power"}
+        )
+        await hass.async_block_till_done()
+
+    if accepted:
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        saved = entry.options[CONF_THERMOSTATS][0]
+        assert saved[CONF_FILTER_POWER_ENTITY_ID] == "sensor.furnace_power"
+    else:
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "power_statistics_unavailable"}
+        assert CONF_FILTER_POWER_ENTITY_ID not in entry.options[CONF_THERMOSTATS][0]
+
+
 def _suggested_values(result: dict[str, Any]) -> dict[str, Any]:
     """Return suggested values attached to one Home Assistant flow schema."""
 

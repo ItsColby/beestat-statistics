@@ -10,6 +10,7 @@ from typing import Any
 
 import probatio
 from homeassistant import config_entries
+from homeassistant.components.recorder.statistics import async_list_statistic_ids
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant, callback
@@ -696,13 +697,19 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
         if user_input is None:
             suggestions = self._mapping_defaults(self._thermostat_id, thermostats=True)
         else:
-            submission = self._mapping_submission(
-                self._thermostat_id, user_input, thermostats=True
-            )
-            if isinstance(submission, dict):
-                return self.async_create_entry(data=submission)
-            errors["base"] = submission
             suggestions = user_input
+            power_entity_id = user_input.get(CONF_FILTER_POWER_ENTITY_ID)
+            if power_entity_id and not await async_list_statistic_ids(
+                self.hass, statistic_ids={power_entity_id}
+            ):
+                errors["base"] = "power_statistics_unavailable"
+            else:
+                submission = self._mapping_submission(
+                    self._thermostat_id, user_input, thermostats=True
+                )
+                if isinstance(submission, dict):
+                    return self.async_create_entry(data=submission)
+                errors["base"] = submission
 
         return self.async_show_form(
             step_id="thermostat_mapping_detail",

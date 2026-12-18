@@ -58,13 +58,12 @@ def build_filter_forecast(
 ) -> FilterForecast:
     """Project replacement from observed runtime and the calendar limit.
 
-    `blower_hours` maps local days to power-derived blower hours and applies only
-    to a thermostat with a furnace power sensor; a day it omits counts Beestat fan
-    time alone.
+    `blower_hours` maps local days to power-derived blower hours; a day it omits
+    counts Beestat fan time alone.
     """
 
     days = _summary_days(rows)
-    blower_hours = (blower_hours or {}) if thermostat.filter_power_entity_id else {}
+    blower_hours = blower_hours or {}
     rate = build_recent_runtime_rate(
         days, today=today, local_tz=local_tz, blower_hours=blower_hours
     )
@@ -108,7 +107,8 @@ def build_filter_forecast(
         runtime_missing_days=missing,
         runtime_source=(
             "beestat_fan_or_blower_power"
-            if thermostat.filter_power_entity_id
+            if changed_date is not None
+            and any(changed_date < day <= today for day in blower_hours)
             else "beestat_fan"
         ),
     )
@@ -157,7 +157,7 @@ def build_recent_runtime_rate(
     *,
     today: date,
     local_tz: ZoneInfo,
-    blower_hours: Mapping[date, float] | None = None,
+    blower_hours: Mapping[date, float],
 ) -> float | None:
     """Average complete past local days in the recent window."""
 
@@ -168,9 +168,7 @@ def build_recent_runtime_rate(
             continue
         duration = _day_seconds(day, local_tz)
         count = finite_nonnegative(row.get("count"))
-        runtime = _day_runtime_seconds(
-            day, row, local_tz, (blower_hours or {}).get(day)
-        )
+        runtime = _day_runtime_seconds(day, row, local_tz, blower_hours.get(day))
         if count == duration / _STEP and runtime is not None:
             values.append(runtime)
     return round(fsum(values) / 3600 / len(values), 2) if values else None

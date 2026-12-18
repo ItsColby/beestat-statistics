@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import types
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call, patch
 from zoneinfo import ZoneInfo
@@ -17,6 +17,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.beestat_statistics.api import BeestatClient
 from custom_components.beestat_statistics.binary_sensor import (
     BeestatEquipmentAlertProblemBinarySensor,
+)
+from custom_components.beestat_statistics.config_model import (
+    BeestatConfig,
+    ConfiguredThermostat,
 )
 from custom_components.beestat_statistics.const import API_BASE, CONF_API_BASE, DOMAIN
 from custom_components.beestat_statistics.coordinator import (
@@ -430,3 +434,75 @@ async def test_room_spread_invalid_observation_and_recovery_without_io(
     assert coordinator.data.config == initial.config
     assert coordinator.data.fetched_at == initial.fetched_at
     assert client.mock_calls == []
+
+
+async def test_power_refresh_requests_one_read_per_shared_sensor(
+    hass: HomeAssistant,
+) -> None:
+    """Thermostats sharing a sensor read from the earliest day any of them needs."""
+
+    _entry, coordinator, _client = _coordinator(hass)
+    refresh = AsyncMock()
+    coordinator._power_statistics = types.SimpleNamespace(async_refresh=refresh)
+    today = coordinator._local_today()
+    config = BeestatConfig(
+        thermostats=(
+            ConfiguredThermostat(
+                1,
+                "a",
+                "A",
+                filter_power_entity_id="sensor.furnace",
+                filter_changed_date=today - timedelta(days=90),
+            ),
+            ConfiguredThermostat(
+                2,
+                "b",
+                "B",
+                filter_power_entity_id="sensor.furnace",
+                filter_changed_date=today - timedelta(days=5),
+            ),
+            ConfiguredThermostat(3, "c", "C"),
+        ),
+        sensors=(),
+    )
+
+    await coordinator._async_refresh_power_statistics(config, ())
+
+    refresh.assert_awaited_once()
+    assert refresh.await_args.args[0] == {"sensor.furnace": today - timedelta(days=90)}
+
+
+async def test_power_refresh_follows_a_changed_date_and_skips_unpowered_config(
+    hass: HomeAssistant,
+) -> None:
+    _entry, coordinator, _client = _coordinator(hass)
+    refresh = AsyncMock()
+    coordinator._power_statistics = types.SimpleNamespace(async_refresh=refresh)
+    today = coordinator._local_today()
+
+    def config(changed):
+        return BeestatConfig(
+            thermostats=(
+                ConfiguredThermostat(
+                    1,
+                    "a",
+                    "A",
+                    filter_power_entity_id="sensor.furnace",
+                    filter_changed_date=changed,
+                ),
+            ),
+            sensors=(),
+        )
+
+    await coordinator._async_refresh_power_statistics(config(None), ())
+    await coordinator._async_refresh_power_statistics(
+        config(today - timedelta(days=40)), ()
+    )
+    await coordinator._async_refresh_power_statistics(
+        BeestatConfig(thermostats=(ConfiguredThermostat(1, "a", "A"),), sensors=()), ()
+    )
+
+    assert [c.args[0] for c in refresh.await_args_list] == [
+        {"sensor.furnace": today - timedelta(days=30)},
+        {"sensor.furnace": today - timedelta(days=40)},
+    ]

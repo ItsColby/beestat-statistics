@@ -15,12 +15,11 @@ from homeassistant.components.recorder.statistics import statistics_during_perio
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.recorder import get_instance
 
+from .const import BLOWER_MAX_W
+
 _LOGGER = logging.getLogger(__name__)
 
 IDLE_FALLBACK_W = 10.0
-# Above this hourly maximum the furnace ran something other than the blower
-# alone; Beestat fan time covers that hour instead.
-BLOWER_MAX_W = 400.0
 # The recorder compiles an hour shortly after it ends; a day is final once its
 # last hour has had this long to compile.
 _SETTLE_DELAY = timedelta(hours=2)
@@ -62,8 +61,9 @@ def blower_hours_by_day(
 
     Idle is the day's lowest hourly minimum. Each hour whose maximum stays within
     the blower-only range adds its mean's fraction of the idle-to-blower span,
-    clamped to one hour. Hours reaching `BLOWER_MAX_W` add nothing. A heat-call
-    hour in range counts as blower time, so the result errs high on heat days.
+    clamped to one hour. Hours above `BLOWER_MAX_W` add nothing. A heat-call
+    hour in range counts as up to a full blower hour, so the result errs high
+    on heat days.
     """
 
     by_day: dict[date, list[PowerHour]] = {}

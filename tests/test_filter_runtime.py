@@ -200,13 +200,22 @@ def test_blower_hours_from_power(readings, expected) -> None:
     assert result[date(2026, 7, 2)] == pytest.approx(expected)
 
 
-def test_power_is_ignored_without_the_sensor_field() -> None:
+def test_empty_power_map_reports_beestat_fan() -> None:
     rows = [{"date": "2026-07-02", "count": 288, "sum_fan": 3600}]
-    without = _forecast(rows, blower_hours={date(2026, 7, 2): 9})
-    plain = _forecast(rows)
+    forecast = _forecast(rows, power="sensor.furnace_power", blower_hours={})
 
-    assert without.runtime_hours == plain.runtime_hours == 1
-    assert plain.runtime_source == "beestat_fan"
+    assert forecast.runtime_hours == _forecast(rows).runtime_hours == 1
+    assert forecast.runtime_source == "beestat_fan"
+
+
+def test_power_outside_the_cycle_does_not_change_the_source() -> None:
+    forecast = _forecast(
+        [{"date": "2026-07-02", "count": 288, "sum_fan": 3600}],
+        power="sensor.furnace_power",
+        blower_hours={date(2026, 6, 30): 5.0},
+    )
+
+    assert forecast.runtime_source == "beestat_fan"
 
 
 def test_humidifier_day_uses_power_over_beestat_fan() -> None:
@@ -223,12 +232,12 @@ def test_humidifier_day_uses_power_over_beestat_fan() -> None:
 def test_cooling_day_keeps_beestat_fan_when_power_is_excluded() -> None:
     blower = _blower(*_hours(2, (820.0, 7.5, 830.0), BLOWER_ONLY))
     forecast = _forecast(
-        [{"date": "2026-07-02", "count": 288, "sum_fan": 7200}],
+        [{"date": "2026-07-02", "count": 288, "sum_fan": 3600}],
         power="sensor.furnace_power",
         blower_hours=blower,
     )
 
-    assert forecast.runtime_hours == 2
+    assert forecast.runtime_hours == 1
 
 
 def test_day_without_statistics_falls_back_to_beestat() -> None:
@@ -255,3 +264,21 @@ def test_recent_rate_uses_the_same_per_day_rule() -> None:
     )
 
     assert forecast.recent_runtime_hours_per_day == 5
+
+
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [
+        # Spring-forward day is 23 local hours; the 24th row is the next day.
+        (
+            datetime(2026, 3, 8, 5, tzinfo=UTC),
+            {date(2026, 3, 8): 23, date(2026, 3, 9): 1},
+        ),
+        # Fall-back day is 25 local hours.
+        (datetime(2026, 11, 1, 4, tzinfo=UTC), {date(2026, 11, 1): 24}),
+    ],
+)
+def test_blower_hours_follow_local_days_across_dst(start, expected) -> None:
+    hours = [PowerHour(start + timedelta(hours=i), 82.0, 7.5, 90.0) for i in range(24)]
+
+    assert blower_hours_by_day(hours, 82, LOCAL_TZ) == pytest.approx(expected)
