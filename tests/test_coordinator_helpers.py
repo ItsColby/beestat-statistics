@@ -973,6 +973,10 @@ class CoordinatorHelpersTest(unittest.TestCase):
             return date(2026, 6, 1), "beestat"
 
         coordinator = types.SimpleNamespace(_filter_changed_date=filter_changed_date)
+        coordinator._filter_first_day = types.MethodType(
+            self.coordinator.BeestatRuntimeDataCoordinator._filter_first_day,
+            coordinator,
+        )
 
         start = self.coordinator.BeestatRuntimeDataCoordinator._summary_window_start(
             coordinator,

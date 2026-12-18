@@ -2,7 +2,7 @@
 
 Use your Beestat history in Home Assistant: chart HVAC statistics, see
 cloud-reported schedules and alerts beside your existing devices, and estimate
-filter use from recorded fan runtime.
+filter use from recorded blower runtime (Beestat fan time, or furnace-power blower time when configured and higher).
 
 Keep your existing HomeKit/Ecobee integration for live thermostat control.
 

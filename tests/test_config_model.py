@@ -479,6 +479,8 @@ class ConfigModelTest(unittest.TestCase):
         )
         self.assertEqual(default_config.thermostats[0].filter_max_age_days, 90)
         self.assertEqual(default_config.thermostats[0].filter_notice_days, 7)
+        self.assertIsNone(default_config.thermostats[0].filter_power_entity_id)
+        self.assertEqual(default_config.thermostats[0].filter_blower_power_w, 82.0)
 
         override_config = config_model.build_beestat_config(
             FakeHass({}),
@@ -491,6 +493,8 @@ class ConfigModelTest(unittest.TestCase):
                         "filter_lifetime_runtime_hours": "300",
                         "filter_max_age_days": "120",
                         "filter_notice_days": "14",
+                        "filter_power_entity_id": "sensor.furnace_power",
+                        "filter_blower_power_w": "90",
                     }
                 ]
             },
@@ -500,6 +504,8 @@ class ConfigModelTest(unittest.TestCase):
         self.assertEqual(thermostat.filter_lifetime_runtime_hours, 300.0)
         self.assertEqual(thermostat.filter_max_age_days, 120)
         self.assertEqual(thermostat.filter_notice_days, 14)
+        self.assertEqual(thermostat.filter_power_entity_id, "sensor.furnace_power")
+        self.assertEqual(thermostat.filter_blower_power_w, 90.0)
 
     def test_nonfinite_filter_values_fall_back_safely(self) -> None:
         """Non-finite persisted values must not poison filter projections."""
@@ -515,6 +521,7 @@ class ConfigModelTest(unittest.TestCase):
                         "filter_lifetime_runtime_hours": "NaN",
                         "filter_max_age_days": "Infinity",
                         "filter_notice_days": float("nan"),
+                        "filter_blower_power_w": 5000,
                     }
                 ]
             },
@@ -524,6 +531,7 @@ class ConfigModelTest(unittest.TestCase):
         self.assertEqual(thermostat.filter_lifetime_runtime_hours, 250.0)
         self.assertEqual(thermostat.filter_max_age_days, 90)
         self.assertEqual(thermostat.filter_notice_days, 7)
+        self.assertEqual(thermostat.filter_blower_power_w, 82.0)
 
     def test_maps_ecobee_shaped_homekit_devices_when_manufacturer_is_missing(
         self,

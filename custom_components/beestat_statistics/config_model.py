@@ -22,10 +22,12 @@ from .config_rows import (
 from .const import (
     CONF_CLIMATE_ENTITY_ID,
     CONF_ENABLED,
+    CONF_FILTER_BLOWER_POWER_W,
     CONF_FILTER_CHANGED_DATE,
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
+    CONF_FILTER_POWER_ENTITY_ID,
     CONF_INCLUDE_AIR_QUALITY,
     CONF_INCLUDE_CO2,
     CONF_INCLUDE_TEMPERATURE,
@@ -38,12 +40,15 @@ from .const import (
     CONF_TEMPERATURE_ENTITY_ID,
     CONF_THERMOSTAT_ID,
     CONF_THERMOSTATS,
+    DEFAULT_FILTER_BLOWER_POWER_W,
     DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS,
     DEFAULT_FILTER_MAX_AGE_DAYS,
     DEFAULT_FILTER_NOTICE_DAYS,
+    MAX_FILTER_BLOWER_POWER_W,
     MAX_FILTER_LIFETIME_RUNTIME_HOURS,
     MAX_FILTER_MAX_AGE_DAYS,
     MAX_FILTER_NOTICE_DAYS,
+    MIN_FILTER_BLOWER_POWER_W,
     STATISTIC_UNIT_CLASS_TEMPERATURE,
     STATISTIC_UNIT_CLASS_UNITLESS,
     UNIT_FAHRENHEIT,
@@ -138,6 +143,8 @@ class ConfiguredThermostat:
     filter_lifetime_runtime_hours: float = DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS
     filter_max_age_days: int = DEFAULT_FILTER_MAX_AGE_DAYS
     filter_notice_days: int = DEFAULT_FILTER_NOTICE_DAYS
+    filter_power_entity_id: str | None = None
+    filter_blower_power_w: float = DEFAULT_FILTER_BLOWER_POWER_W
     climate_entity_id: str | None = None
     temperature_entity_id: str | None = None
     occupancy_entity_id: str | None = None
@@ -667,6 +674,15 @@ def _thermostat_from_row(
             DEFAULT_FILTER_NOTICE_DAYS,
             minimum=0,
             maximum=MAX_FILTER_NOTICE_DAYS,
+        ),
+        filter_power_entity_id=string_or_none(
+            override.get(CONF_FILTER_POWER_ENTITY_ID)
+        ),
+        filter_blower_power_w=_bounded_float_or_default(
+            override.get(CONF_FILTER_BLOWER_POWER_W),
+            DEFAULT_FILTER_BLOWER_POWER_W,
+            minimum=MIN_FILTER_BLOWER_POWER_W,
+            maximum=MAX_FILTER_BLOWER_POWER_W,
         ),
         climate_entity_id=_mapped_entity_id(
             override, CONF_CLIMATE_ENTITY_ID, local.climate_entity_id if local else None

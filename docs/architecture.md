@@ -105,7 +105,7 @@ importer lock and checks the cached resource identity before and after the read.
 ## Filter cycle
 
 [`filter_forecast.py`](../custom_components/beestat_statistics/filter_forecast.py)
-calculates one forecast per thermostat from daily fan-runtime summaries. The
+calculates one forecast per thermostat from daily Beestat summaries and, when a furnace power sensor is configured, its hourly statistics. The
 coordinator stores it on the runtime snapshot and refreshes it at local midnight.
 The due-date sensor exposes the forecast to automations.
 

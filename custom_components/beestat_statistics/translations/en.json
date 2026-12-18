@@ -522,16 +522,20 @@
           "motion_entity_id": "Motion entity",
           "filter_lifetime_runtime_hours": "Filter lifetime runtime hours",
           "filter_max_age_days": "Filter max age days",
-          "filter_notice_days": "Filter notice days"
+          "filter_notice_days": "Filter notice days",
+          "filter_power_entity_id": "Furnace power sensor",
+          "filter_blower_power_w": "Blower-only power (W)"
         },
         "data_description": {
           "climate_entity_id": "Local climate entity for this thermostat. The mapping associates its Home Assistant device with Beestat data.",
           "temperature_entity_id": "Local temperature sensor for this thermostat.",
           "occupancy_entity_id": "Local occupancy sensor for this thermostat.",
           "motion_entity_id": "Local motion sensor for this thermostat.",
-          "filter_lifetime_runtime_hours": "Recorded fan-runtime limit for the filter estimate. The 250-hour software default is not an equipment recommendation. Incomplete history makes runtime projections provisional.",
+          "filter_lifetime_runtime_hours": "Recorded blower-runtime limit for the filter estimate (Beestat fan time, or furnace-power blower time when configured and higher). The 250-hour software default is not an equipment recommendation. Incomplete history makes runtime projections provisional.",
           "filter_max_age_days": "Calendar-age limit from the effective filter date, including when runtime history is incomplete. The 90-day software default is not an equipment recommendation.",
-          "filter_notice_days": "The due_soon attribute turns true this many days before the estimated due date. Default: 7; 0 means the due date."
+          "filter_notice_days": "The due_soon attribute turns true this many days before the estimated due date. Default: 7; 0 means the due date.",
+          "filter_power_entity_id": "Optional power sensor on the furnace. When set, each day counts the larger of Beestat fan time and blower time derived from the sensor's hourly statistics.",
+          "filter_blower_power_w": "Power draw with only the blower running. Default: 82. Used with the furnace power sensor."
         }
       },
       "sensor_mapping": {
@@ -571,6 +575,7 @@
     },
     "error": {
       "mapping_device_conflict": "Choose entities for one physical device and avoid reusing it for sources of the same type. A thermostat probe from another integration needs matching hardware identity.",
+      "power_statistics_unavailable": "The furnace power sensor has no long-term statistics. Choose a power sensor with a state class so Home Assistant records its statistics.",
       "mapping_source_unavailable": "A selected entity has no usable registry identity. Select an entity currently registered in Home Assistant.",
       "no_discovered_items": "No Beestat sources are available for this selection. Check the integration status and refresh runtime data."
     },

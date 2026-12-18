@@ -79,6 +79,7 @@ FORECAST_KEYS = {
     "due",
     "due_soon",
     "runtime_missing_days",
+    "runtime_source",
 }
 DIAGNOSTIC_KEYS = {
     "status",
