@@ -53,10 +53,12 @@ from custom_components.beestat_statistics.const import (
     CONF_API_BASE,
     CONF_CLIMATE_ENTITY_ID,
     CONF_CLIMATE_ENTITY_REF,
+    CONF_FILTER_BLOWER_POWER_W,
     CONF_FILTER_CHANGED_DATE,
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
+    CONF_FILTER_POWER_ENTITY_ID,
     CONF_HOURLY_HISTORY,
     CONF_ID,
     CONF_INCLUDE_TEMPERATURE,
@@ -73,6 +75,7 @@ from custom_components.beestat_statistics.const import (
     CONFIG_ENTRY_UNIQUE_ID,
     CONFIG_ENTRY_VERSION,
     CONFIG_TITLE,
+    DEFAULT_FILTER_BLOWER_POWER_W,
     DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS,
     DEFAULT_FILTER_MAX_AGE_DAYS,
     DEFAULT_FILTER_NOTICE_DAYS,
@@ -2107,6 +2110,8 @@ async def test_mapping_clears_visible_filter_policy_overrides(
                     CONF_FILTER_LIFETIME_RUNTIME_HOURS: 400,
                     CONF_FILTER_MAX_AGE_DAYS: 120,
                     CONF_FILTER_NOTICE_DAYS: 14,
+                    CONF_FILTER_POWER_ENTITY_ID: "sensor.furnace_power",
+                    CONF_FILTER_BLOWER_POWER_W: 90,
                     CONF_FILTER_CHANGED_DATE: saved_date,
                 }
             ]
@@ -2123,8 +2128,12 @@ async def test_mapping_clears_visible_filter_policy_overrides(
         CONF_FILTER_LIFETIME_RUNTIME_HOURS: DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS,
         CONF_FILTER_MAX_AGE_DAYS: DEFAULT_FILTER_MAX_AGE_DAYS,
         CONF_FILTER_NOTICE_DAYS: DEFAULT_FILTER_NOTICE_DAYS,
+        CONF_FILTER_BLOWER_POWER_W: DEFAULT_FILTER_BLOWER_POWER_W,
     }
     assert all(field in _suggested_values(result) for field in policy_defaults)
+    assert _suggested_values(result)[CONF_FILTER_POWER_ENTITY_ID] == (
+        "sensor.furnace_power"
+    )
     with patch.object(hass.config_entries, "async_reload", return_value=True) as reload:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {}
@@ -2133,6 +2142,7 @@ async def test_mapping_clears_visible_filter_policy_overrides(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     saved = entry.options[CONF_THERMOSTATS][0]
     assert all(field not in saved for field in policy_defaults)
+    assert CONF_FILTER_POWER_ENTITY_ID not in saved
     assert saved[CONF_FILTER_CHANGED_DATE] == saved_date
     reload.assert_awaited_once_with(entry.entry_id)
 
@@ -2145,6 +2155,7 @@ async def test_mapping_clears_visible_filter_policy_overrides(
     )
     suggested = _suggested_values(result)
     assert {field: suggested[field] for field in policy_defaults} == policy_defaults
+    assert CONF_FILTER_POWER_ENTITY_ID not in suggested
 
 
 def _suggested_values(result: dict[str, Any]) -> dict[str, Any]:

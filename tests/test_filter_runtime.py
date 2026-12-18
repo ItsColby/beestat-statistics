@@ -1,10 +1,14 @@
 """Filter cycle projections from daily Beestat data."""
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from custom_components.beestat_statistics.blower_power import (
+    PowerHour,
+    blower_hours_by_day,
+)
 from custom_components.beestat_statistics.config_model import ConfiguredThermostat
 from custom_components.beestat_statistics.filter_forecast import build_filter_forecast
 
@@ -12,7 +16,14 @@ LOCAL_TZ = ZoneInfo("America/New_York")
 
 
 def _forecast(
-    rows, *, today=date(2026, 7, 5), lifetime=10, max_age=30, changed=date(2026, 7, 1)
+    rows,
+    *,
+    today=date(2026, 7, 5),
+    lifetime=10,
+    max_age=30,
+    changed=date(2026, 7, 1),
+    power=None,
+    blower_hours=None,
 ):
     return build_filter_forecast(
         ConfiguredThermostat(
@@ -22,12 +33,14 @@ def _forecast(
             filter_lifetime_runtime_hours=lifetime,
             filter_max_age_days=max_age,
             filter_notice_days=2,
+            filter_power_entity_id=power,
         ),
         rows,
         changed_date=changed,
         changed_source="configured",
         today=today,
         local_tz=LOCAL_TZ,
+        blower_hours=blower_hours,
     )
 
 
@@ -142,3 +155,103 @@ def test_invalid_runtime_does_not_disable_calendar_limit() -> None:
 def test_unrepresentable_age_limit_is_unknown() -> None:
     forecast = _forecast([], today=date.max, changed=date.max)
     assert forecast.due_date is forecast.max_age_due_date is None
+
+
+def _hours(day: int, *readings: tuple[float, float, float]) -> list[PowerHour]:
+    """Hourly (mean, min, max) readings from local midnight of 2026-07-<day>."""
+
+    first = datetime(2026, 7, day, 4, tzinfo=UTC)
+    return [
+        PowerHour(first + timedelta(hours=index), mean, low, high)
+        for index, (mean, low, high) in enumerate(readings)
+    ]
+
+
+def _blower(*hours: PowerHour, blower_w: float = 82):
+    return blower_hours_by_day(hours, blower_w, LOCAL_TZ)
+
+
+IDLE = (7.5, 7.5, 9.0)
+BLOWER_ONLY = (82.0, 80.0, 90.0)
+
+
+@pytest.mark.parametrize(
+    ("readings", "expected"),
+    [
+        # Humidifier-only day: blower hours come from power.
+        ([IDLE] * 14 + [BLOWER_ONLY] * 10, 10),
+        # A cooling hour contributes nothing from power.
+        ([IDLE] * 23 + [(820.0, 7.5, 830.0)], 0),
+        ([IDLE, BLOWER_ONLY, BLOWER_ONLY, (820.0, 80.0, 830.0)], 2),
+        # A heat-call hour with a low maximum clamps to one blower hour.
+        ([IDLE, (320.0, 80.0, 399.0)], 1),
+        # Readings below idle never subtract.
+        ([IDLE, (5.0, 7.5, 9.0)], 0),
+        # Idle falls back to 10 W when minimums are missing.
+        ([(46.0, None, 50.0)], 0.5),
+    ],
+)
+def test_blower_hours_from_power(readings, expected) -> None:
+    hours = [
+        PowerHour(datetime(2026, 7, 2, 4, tzinfo=UTC) + timedelta(hours=i), *reading)
+        for i, reading in enumerate(readings)
+    ]
+    result = blower_hours_by_day(hours, 82, LOCAL_TZ)
+    assert result[date(2026, 7, 2)] == pytest.approx(expected)
+
+
+def test_power_is_ignored_without_the_sensor_field() -> None:
+    rows = [{"date": "2026-07-02", "count": 288, "sum_fan": 3600}]
+    without = _forecast(rows, blower_hours={date(2026, 7, 2): 9})
+    plain = _forecast(rows)
+
+    assert without.runtime_hours == plain.runtime_hours == 1
+    assert plain.runtime_source == "beestat_fan"
+
+
+def test_humidifier_day_uses_power_over_beestat_fan() -> None:
+    forecast = _forecast(
+        [{"date": "2026-07-02", "count": 288, "sum_fan": 2592}],
+        power="sensor.furnace_power",
+        blower_hours={date(2026, 7, 2): 9.0},
+    )
+
+    assert forecast.runtime_hours == 9
+    assert forecast.runtime_source == "beestat_fan_or_blower_power"
+
+
+def test_cooling_day_keeps_beestat_fan_when_power_is_excluded() -> None:
+    blower = _blower(*_hours(2, (820.0, 7.5, 830.0), BLOWER_ONLY))
+    forecast = _forecast(
+        [{"date": "2026-07-02", "count": 288, "sum_fan": 7200}],
+        power="sensor.furnace_power",
+        blower_hours=blower,
+    )
+
+    assert forecast.runtime_hours == 2
+
+
+def test_day_without_statistics_falls_back_to_beestat() -> None:
+    forecast = _forecast(
+        [
+            {"date": "2026-07-02", "count": 288, "sum_fan": 3600},
+            {"date": "2026-07-03", "count": 288, "sum_fan": 7200},
+        ],
+        power="sensor.furnace_power",
+        blower_hours={date(2026, 7, 2): 0.5},
+    )
+
+    assert forecast.runtime_hours == 3
+
+
+def test_recent_rate_uses_the_same_per_day_rule() -> None:
+    forecast = _forecast(
+        [
+            {"date": "2026-07-02", "count": 288, "sum_fan": 3600},
+            {"date": "2026-07-03", "count": 288, "sum_fan": 3600},
+        ],
+        power="sensor.furnace_power",
+        blower_hours={date(2026, 7, 2): 9.0},
+    )
+
+    assert forecast.recent_runtime_hours_per_day == 5

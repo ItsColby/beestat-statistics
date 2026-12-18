@@ -897,6 +897,7 @@ def _filter_forecast_snapshot_attributes(
         "due": forecast.due,
         "due_soon": forecast.due_soon,
         "runtime_missing_days": forecast.runtime_missing_days,
+        "runtime_source": forecast.runtime_source,
     }
 
 

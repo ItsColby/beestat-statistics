@@ -57,9 +57,11 @@ from .const import (
     CONF_ACCOUNT_FINGERPRINT,
     CONF_API_BASE,
     CONF_CLIMATE_ENTITY_ID,
+    CONF_FILTER_BLOWER_POWER_W,
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS,
+    CONF_FILTER_POWER_ENTITY_ID,
     CONF_HOURLY_HISTORY,
     CONF_ID,
     CONF_INCLUDE_AIR_QUALITY,
@@ -78,17 +80,20 @@ from .const import (
     CONFIG_ENTRY_UNIQUE_ID,
     CONFIG_ENTRY_VERSION,
     CONFIG_TITLE,
+    DEFAULT_FILTER_BLOWER_POWER_W,
     DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS,
     DEFAULT_FILTER_MAX_AGE_DAYS,
     DEFAULT_FILTER_NOTICE_DAYS,
     DEFAULT_POINT_LOOKBACK_DAYS,
     DEFAULT_SCAN_INTERVAL_SECONDS,
     DOMAIN,
+    MAX_FILTER_BLOWER_POWER_W,
     MAX_FILTER_LIFETIME_RUNTIME_HOURS,
     MAX_FILTER_MAX_AGE_DAYS,
     MAX_FILTER_NOTICE_DAYS,
     MAX_POINT_LOOKBACK_DAYS,
     MAX_SCAN_INTERVAL_SECONDS,
+    MIN_FILTER_BLOWER_POWER_W,
     MIN_SCAN_INTERVAL_SECONDS,
 )
 from .entity_reference import (
@@ -160,6 +165,18 @@ FILTER_NOTICE_SELECTOR = NumberSelector(
         step=1,
     )
 )
+FILTER_POWER_ENTITY_SELECTOR = EntitySelector(
+    EntitySelectorConfig(domain="sensor", device_class="power"),
+)
+FILTER_BLOWER_POWER_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=MIN_FILTER_BLOWER_POWER_W,
+        max=MAX_FILTER_BLOWER_POWER_W,
+        mode=NumberSelectorMode.BOX,
+        step=1,
+        unit_of_measurement="W",
+    )
+)
 BOOLEAN_SELECTOR = BooleanSelector()
 
 OPTIONS_SCHEMA = probatio.Schema(
@@ -192,6 +209,7 @@ _FILTER_POLICY_DEFAULTS = {
     CONF_FILTER_LIFETIME_RUNTIME_HOURS: DEFAULT_FILTER_LIFETIME_RUNTIME_HOURS,
     CONF_FILTER_MAX_AGE_DAYS: DEFAULT_FILTER_MAX_AGE_DAYS,
     CONF_FILTER_NOTICE_DAYS: DEFAULT_FILTER_NOTICE_DAYS,
+    CONF_FILTER_BLOWER_POWER_W: DEFAULT_FILTER_BLOWER_POWER_W,
 }
 
 _MAPPING_FIELD_LABELS = {
@@ -717,6 +735,12 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
                         probatio.Optional(
                             CONF_FILTER_NOTICE_DAYS
                         ): FILTER_NOTICE_SELECTOR,
+                        probatio.Optional(
+                            CONF_FILTER_POWER_ENTITY_ID
+                        ): FILTER_POWER_ENTITY_SELECTOR,
+                        probatio.Optional(
+                            CONF_FILTER_BLOWER_POWER_W
+                        ): FILTER_BLOWER_POWER_SELECTOR,
                     }
                 ),
                 suggestions,
@@ -809,7 +833,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
             (
                 CONF_THERMOSTATS,
                 THERMOSTAT_STABLE_ENTITY_FIELDS,
-                tuple(_FILTER_POLICY_DEFAULTS),
+                (*_FILTER_POLICY_DEFAULTS, CONF_FILTER_POWER_ENTITY_ID),
             )
             if thermostats
             else (CONF_SENSORS, SENSOR_STABLE_ENTITY_FIELDS, (CONF_THERMOSTAT_ID,))

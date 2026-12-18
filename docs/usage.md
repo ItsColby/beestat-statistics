@@ -51,6 +51,18 @@ manufacturer recommendations:
 | Filter lifetime | 250 fan-runtime hours | 1–10,000 hours |
 | Filter maximum age | 90 days | 1–730 days |
 | Filter notice | 7 days | 0–365 days |
+| Furnace power sensor | none | a `sensor` with the `power` device class |
+| Blower-only power | 82 W | 20–399 W |
+
+With a furnace power sensor, each day counts the larger of Beestat fan time and
+blower time derived from the sensor's hourly Home Assistant statistics, so a
+blower started by a humidifier or other equipment counts while the thermostat
+reports idle. Each hour contributes its mean's fraction of the span between that
+day's lowest hourly reading (idle) and the blower-only power; hours that reach
+400 W contribute nothing and Beestat fan time covers them. Hours with a heat
+call below 400 W count as blower time, so the estimate errs on the high side.
+A day with no statistics uses Beestat fan time alone. The sensor is stored by
+entity ID; select it again after renaming it.
 
 ## Connection and configuration
 
@@ -194,6 +206,7 @@ The **Filter due date** attributes provide one snapshot for automations.
 | --- | --- |
 | `changed_date`, `changed_source` | Effective replacement date and its source (`home_assistant` or `beestat`). |
 | `runtime_hours`, `runtime_missing_days` | Observed fan hours and the number of past days after the replacement with no summary. Short days contribute their observed hours. |
+| `runtime_source` | `beestat_fan`, or `beestat_fan_or_blower_power` when a furnace power sensor is configured. |
 | `recent_runtime_hours_per_day`, `lifetime_runtime_hours`, `remaining_runtime_hours` | Recent daily average, configured lifetime and hours remaining. |
 | `runtime_due_date`, `max_age_days`, `max_age_due_date` | Runtime projection, configured calendar limit and the date it expires. |
 | `due_date`, `due_by`, `days_remaining` | Earlier due date, governing limit (`runtime` or `max_age`, including ties) and signed days remaining. |

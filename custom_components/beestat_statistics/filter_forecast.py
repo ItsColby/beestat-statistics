@@ -1,4 +1,7 @@
-"""Calculate the filter replacement forecast from daily Beestat summaries."""
+"""Calculate the filter replacement forecast from daily Beestat summaries.
+
+A thermostat with a furnace power sensor counts each day as the larger of
+Beestat fan time and the blower time derived from that sensor."""
 
 from __future__ import annotations
 
@@ -38,6 +41,9 @@ class FilterForecast:
     due: bool | None
     due_soon: bool | None
     runtime_missing_days: int | None
+    runtime_source: Literal["beestat_fan", "beestat_fan_or_blower_power"] = (
+        "beestat_fan"
+    )
 
 
 def build_filter_forecast(
@@ -48,18 +54,27 @@ def build_filter_forecast(
     changed_source: str | None,
     today: date,
     local_tz: ZoneInfo,
+    blower_hours: Mapping[date, float] | None = None,
 ) -> FilterForecast:
-    """Project replacement from observed fan runtime and the calendar limit."""
+    """Project replacement from observed runtime and the calendar limit.
+
+    `blower_hours` maps local days to power-derived blower hours and applies only
+    to a thermostat with a furnace power sensor; a day it omits counts Beestat fan
+    time alone.
+    """
 
     days = _summary_days(rows)
-    rate = build_recent_runtime_rate(days, today=today, local_tz=local_tz)
+    blower_hours = (blower_hours or {}) if thermostat.filter_power_entity_id else {}
+    rate = build_recent_runtime_rate(
+        days, today=today, local_tz=local_tz, blower_hours=blower_hours
+    )
     lifetime = thermostat.filter_lifetime_runtime_hours
     runtime = remaining = None
     runtime_due = max_age_due = None
     missing = None
     if changed_date is not None:
         runtime, remaining, runtime_due, missing = _cycle_runtime(
-            days, changed_date, today, local_tz, lifetime, rate
+            days, changed_date, today, local_tz, lifetime, rate, blower_hours
         )
         max_age_due = _date_after_days(changed_date, thermostat.filter_max_age_days)
 
@@ -91,6 +106,11 @@ def build_filter_forecast(
             else None
         ),
         runtime_missing_days=missing,
+        runtime_source=(
+            "beestat_fan_or_blower_power"
+            if thermostat.filter_power_entity_id
+            else "beestat_fan"
+        ),
     )
 
 
@@ -101,6 +121,7 @@ def _cycle_runtime(
     local_tz: ZoneInfo,
     lifetime: float,
     rate: float | None,
+    blower_hours: Mapping[date, float],
 ) -> tuple[float | None, float | None, date | None, int]:
     cycle_days = sorted(day for day in days if changed_date < day <= today)
     missing = max((today - changed_date).days - 1, 0) - sum(
@@ -111,10 +132,14 @@ def _cycle_runtime(
     has_runtime = False
     threshold_date = None
     for day in cycle_days:
-        if (fan := _fan_seconds(day, days[day], local_tz)) is None:
+        if (
+            seconds := _day_runtime_seconds(
+                day, days[day], local_tz, blower_hours.get(day)
+            )
+        ) is None:
             continue
         has_runtime = True
-        total += fan
+        total += seconds
         if threshold_date is None and total >= lifetime_seconds:
             threshold_date = day
     if not has_runtime:
@@ -132,6 +157,7 @@ def build_recent_runtime_rate(
     *,
     today: date,
     local_tz: ZoneInfo,
+    blower_hours: Mapping[date, float] | None = None,
 ) -> float | None:
     """Average complete past local days in the recent window."""
 
@@ -142,14 +168,28 @@ def build_recent_runtime_rate(
             continue
         duration = _day_seconds(day, local_tz)
         count = finite_nonnegative(row.get("count"))
-        fan = finite_nonnegative(row.get("sum_fan"), duration)
-        if count == duration / _STEP and fan is not None:
-            values.append(fan)
+        runtime = _day_runtime_seconds(
+            day, row, local_tz, (blower_hours or {}).get(day)
+        )
+        if count == duration / _STEP and runtime is not None:
+            values.append(runtime)
     return round(fsum(values) / 3600 / len(values), 2) if values else None
 
 
-def _fan_seconds(day: date, row: Mapping[str, Any], local_tz: ZoneInfo) -> float | None:
-    return finite_nonnegative(row.get("sum_fan"), _day_seconds(day, local_tz))
+def _day_runtime_seconds(
+    day: date,
+    row: Mapping[str, Any],
+    local_tz: ZoneInfo,
+    blower_hours: float | None,
+) -> float | None:
+    """Return the larger of Beestat fan seconds and power-derived blower seconds."""
+
+    duration = _day_seconds(day, local_tz)
+    fan = finite_nonnegative(row.get("sum_fan"), duration)
+    if blower_hours is None:
+        return fan
+    blower = min(blower_hours * 3600, duration)
+    return blower if fan is None else max(fan, blower)
 
 
 def _day_seconds(day: date, local_tz: ZoneInfo) -> float:

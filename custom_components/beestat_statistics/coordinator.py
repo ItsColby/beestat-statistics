@@ -26,6 +26,7 @@ from .api import (
     BeestatSyncRejectedError,
     exception_fingerprint,
 )
+from .blower_power import PowerStatisticsCache
 from .config_model import (
     BeestatConfig,
     ConfiguredSensor,
@@ -180,6 +181,7 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
         self._closed = False
         self._beestat_config_entry = config_entry
         self._local_tz = local_tz
+        self._power_statistics = PowerStatisticsCache(hass, local_tz)
         self._cloud_data_stale_threshold_minutes = cloud_data_stale_threshold_minutes(
             scan_interval_seconds
         )
@@ -563,6 +565,15 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                     )
             else:
                 rows = await self._client.async_read_id("runtime_thermostat_summary")
+            await self._async_refresh_power_statistics(
+                build_beestat_config(
+                    self.hass,
+                    thermostat_rows_tuple,
+                    sensor_rows_tuple,
+                    entry_runtime_config_data(self._beestat_config_entry),
+                ),
+                thermostat_rows_tuple,
+            )
             data = self._build_runtime_data(
                 rows,
                 thermostat_rows_tuple,
@@ -694,6 +705,14 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                     changed_source=changed_source,
                     today=today,
                     local_tz=local_tz,
+                    blower_hours=(
+                        self._power_statistics.blower_hours(
+                            thermostat.filter_power_entity_id,
+                            thermostat.filter_blower_power_w,
+                        )
+                        if thermostat.filter_power_entity_id
+                        else None
+                    ),
                 ),
             )
 
@@ -727,6 +746,33 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
                 sensor_metadata,
             ),
         )
+
+    async def _async_refresh_power_statistics(
+        self,
+        config: BeestatConfig,
+        thermostat_rows: tuple[dict[str, Any], ...],
+    ) -> None:
+        """Read furnace power statistics for the days the filter forecast uses."""
+
+        if not any(
+            thermostat.filter_power_entity_id for thermostat in config.thermostats
+        ):
+            return
+        today = self._local_today()
+        thermostat_row_by_id = rows_by_thermostat_id(thermostat_rows)
+        first_days: dict[str, date] = {}
+        for thermostat in config.thermostats:
+            if not (entity_id := thermostat.filter_power_entity_id):
+                continue
+            changed_date, _ = self._filter_changed_date(
+                thermostat, thermostat_row_by_id.get(thermostat.thermostat_id, {})
+            )
+            first = today - timedelta(days=FILTER_RECENT_RUNTIME_DAYS)
+            if changed_date is not None:
+                first = min(first, changed_date)
+            first_days[entity_id] = min(first, first_days.get(entity_id, first))
+        if first_days:
+            await self._power_statistics.async_refresh(first_days, datetime.now(UTC))
 
     def _summary_window_start(
         self,

@@ -160,6 +160,8 @@ def _configured_thermostat(thermostat: ConfiguredThermostat) -> dict[str, Any]:
         "filter_lifetime_runtime_hours": thermostat.filter_lifetime_runtime_hours,
         "filter_max_age_days": thermostat.filter_max_age_days,
         "filter_notice_days": thermostat.filter_notice_days,
+        "filter_power_entity_id": thermostat.filter_power_entity_id,
+        "filter_blower_power_w": thermostat.filter_blower_power_w,
     }
 
 
