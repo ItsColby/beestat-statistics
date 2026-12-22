@@ -3,6 +3,9 @@ python_version = "3.14"
 strict = true
 files = ["custom_components"]
 
+[tool.pyright]
+typeCheckingMode = "basic"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -13,6 +16,7 @@ addopts = "-p no:respx"
 dev = ["pre-commit==4.6.2"]
 ha-current = [
   "homeassistant==2026.12.2",
-  "pytest-homeassistant==2026.12.2",
+  # The harness patches adapter recovery in an autouse fixture.
+  "pytest-homeassistant[bluetooth]==2026.12.2",
   "mypy==2.3.0",
 ]
