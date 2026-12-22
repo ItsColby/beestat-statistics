@@ -45,7 +45,7 @@ jobs:
           PY
           )"
           # --pre deliberately admits pre-release dependencies of the harness.
-          python -m pip install --pre pytest-homeassistant "$mypy_pin"
+          python -m pip install --pre "pytest-homeassistant[bluetooth]" "$mypy_pin"
           python -m pip check
       - name: Report resolved Core against the pin
         run: |
