@@ -6,9 +6,10 @@ proof or object store, and a consumer reads what is stored through
 `get_hourly_coverage`. Contract 3 requests are rejected with an error naming
 contract 4; consumers must be updated together with this release.
 
-Turn it on with **Hourly history** in the entry's timing options. Quantities
-whose hourly rows are written stop receiving daily values under their legacy
-statistic IDs, which keep their existing history.
+Turn it on with **Hourly history** in the entry's timing options. Every
+quantity it covers stops receiving daily values under its legacy statistic IDs,
+even while its hours are not ready or a sync fails. Those IDs keep their existing
+history. A room sensor without a parent thermostat stays daily-only.
 
 ## Identities
 

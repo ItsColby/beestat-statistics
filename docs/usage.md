@@ -130,7 +130,9 @@ or removing a source leaves its history intact.
 Daily imports are the default. Recorder stores each daily aggregate as one
 hourly row. Turn on **Hourly history** in the timing options for
 [individual-hour statistics](#hourly-history) and point charts at the hourly IDs.
-Quantities whose hours are not yet ready keep their daily imports.
+Daily imports then stop for every quantity hourly history covers, even while its
+hours are not ready or an hourly sync fails. Room sensors without a parent
+thermostat keep their daily imports.
 
 ### Context and health entities
 
