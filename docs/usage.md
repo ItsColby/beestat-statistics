@@ -1,8 +1,5 @@
 # Using Beestat Statistics
 
-This guide assumes the integration is already set up; see
-[Installation and connection](../README.md#get-connected) if it is not.
-
 ## Choose what to include
 
 Open the Beestat Statistics entry under **Settings → Devices & services**, then
@@ -89,13 +86,10 @@ remove any `beestat_statistics` entry from `configuration.yaml`. Use
 [`get_configuration`](#call-actions-and-handle-their-results) to distinguish
 saved overrides from effective configuration.
 
-For a saved configuration older than 1.7, install
-[v2026.12.5](https://github.com/ItsColby/beestat-statistics/releases/tag/v2026.12.5)
-before moving to the current release. If the configuration is older than 1.6,
-start with
-[v2026.10.7](https://github.com/ItsColby/beestat-statistics/releases/tag/v2026.10.7).
-At each step, restart Home Assistant and confirm Beestat Statistics loads before
-installing the next release.
+Removing the integration entry removes its native entities and stops future
+imports; imported external statistics may remain. Shared HomeKit/Ecobee devices
+are preserved. A pre-upgrade hourly journal and object store also stay; see
+[upgrading](hourly-history.md#upgrading).
 
 ## Read the data at the right level
 
@@ -161,10 +155,9 @@ health details are also disabled by default: Active alert (count and category
 carry the same signal), Metadata sync last success (always equal to Runtime
 sync last success), and Skipped windows (also in Import partial and Status
 attributes). Enable any of them from the entity's settings; they then behave as
-described above. Runtime summary lag days stays enabled because the bundled
-stale-runtime blueprint selects it. Equipment alert and the other health problem
-sensors, Runtime sync last success, Last import success, active alert category,
-scheduled comfort profile, and runtime summary latest date remain enabled.
+described above. Equipment alert and the other health problem sensors, Runtime
+sync last success, Last import success, active alert category, scheduled comfort
+profile, and runtime summary latest date and lag days remain enabled.
 Existing entities keep their current enabled or disabled setting when the
 integration is updated.
 
@@ -346,19 +339,3 @@ observation. The response contains private raw history; review it before sharing
   empty until Beestat supplies it; `import_hourly_points` can fill older gaps.
   See the [sync rule](hourly-history.md#sync-rule).
 - **Unexpected filter estimate:** inspect the effective changed date, recent runtime rate and missing-day count.
-
-For an issue, download [integration diagnostics](architecture.md#transport-privacy-and-verification-boundaries)
-and retain relevant sanitized log messages. Review files before sharing them.
-
-For optional stale-runtime notifications, use the
-[raw blueprint URL](https://raw.githubusercontent.com/ItsColby/beestat-statistics/main/blueprints/automation/beestat_statistics/stale_runtime_notification.yaml)
-to import the [blueprint](../blueprints/automation/beestat_statistics/stale_runtime_notification.yaml).
-Normal operation needs no automation; there are no custom device triggers or
-conditions.
-
-To uninstall, remove the integration entry, remove its Marketplace download if
-present, and restart Home Assistant after removing the integration files.
-Native integration entities are removed and future imports stop; imported
-external statistics may remain. Shared HomeKit/Ecobee devices are preserved.
-A pre-upgrade hourly journal and object store stay after removal; see
-[upgrading](hourly-history.md#upgrading).

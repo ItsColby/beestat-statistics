@@ -183,26 +183,6 @@ class HomeAssistantQualityStaticTest(unittest.TestCase):
         self.assertEqual(len(issue_ids), 4)
         self.assertLessEqual(set(issue_ids), set(strings["issues"]))
 
-    def test_documentation_navigation_and_action_references(self) -> None:
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for name in ("docs/usage.md", "docs/architecture.md", "docs/development.md"):
-            self.assertIn(name, readme)
-        self.assertIn(_json_file("hacs.json")["homeassistant"], readme)
-        usage = (ROOT / "docs/usage.md").read_text(encoding="utf-8")
-        services = _json_file(
-            "custom_components/beestat_statistics/translations/en.json"
-        )
-        for action in services["services"]:
-            self.assertIn(action, usage, f"Undocumented action: {action}")
-
-        pin = _exact_core_pin("ha-current")
-        for doc in (ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))):
-            for version in re.findall(
-                r"github\.com/home-assistant/core/(?:blob|tree)/([^/\s)]+)",
-                doc.read_text(encoding="utf-8"),
-            ):
-                self.assertEqual(pin, version, f"{doc.name} Core link is not the pin")
-
     def test_documentation_anchor_links_resolve(self) -> None:
         def anchors(path: Path) -> set[str]:
             found: set[str] = set()

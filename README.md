@@ -6,21 +6,6 @@ filter use from recorded blower runtime (Beestat fan time, or furnace-power blow
 
 Keep your existing HomeKit/Ecobee integration for live thermostat control.
 
-## Get connected
-
-You need Home Assistant **2026.12.3 or later**, Recorder, and a Beestat API key
-for an account that exposes at least one identifiable thermostat. Matching local
-HomeKit/Ecobee devices are useful but are not required for history imports.
-
-1. In **Settings > Marketplace**, select **Add from link**, enter
-   `https://github.com/ItsColby/beestat-statistics` and select **Add**. Adding a
-   custom repository asks you to connect GitHub through device sign-in.
-2. Install the integration and restart Home Assistant.
-3. Under **Settings > Devices & services**, add **Beestat Statistics** and enter
-   the API key. Keep the default API URL unless you need another supported
-   HTTPS endpoint.
-4. [Choose sources and review mappings](docs/usage.md#choose-what-to-include).
-
 ## Check the result
 
 After the initial import, check source freshness on each thermostat device and
