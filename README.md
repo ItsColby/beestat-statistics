@@ -25,4 +25,3 @@ for mapping issues. See [troubleshooting](docs/usage.md#resolve-a-problem).
 - [Architecture](docs/architecture.md)
 - [Development](docs/development.md)
 - [Releases](https://github.com/ItsColby/beestat-statistics/releases)
-- [Issue tracker](https://github.com/ItsColby/beestat-statistics/issues)
