@@ -239,14 +239,17 @@ class BeestatRuntimeDataCoordinator(DataUpdateCoordinator[BeestatRuntimeData]):
 
     @callback
     def async_rebuild_runtime_from_cached_rows(self) -> None:
-        """Rebuild derived state after a local option change without I/O."""
+        """Rebuild derived state after a local change without I/O.
+
+        Cached rows say nothing about Beestat, so a failed refresh stays failed.
+        """
 
         data = self.data
         if data is None:
             return
-        self.async_set_updated_data(
-            self._build_cached_runtime_data(data, datetime.now(UTC))
-        )
+        self.data = self._build_cached_runtime_data(data, datetime.now(UTC))
+        self.async_update_listeners()
+        self._async_schedule_projection_boundary()
 
     @callback
     def async_set_updated_data(self, data: BeestatRuntimeData) -> None:

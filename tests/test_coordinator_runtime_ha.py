@@ -288,6 +288,29 @@ async def test_framework_refresh_starts_cached_projection_scheduler(
     assert coordinator._cancel_projection_boundary is None
 
 
+async def test_local_rebuild_after_failed_refresh_keeps_failure(
+    hass: HomeAssistant, freezer: Any
+) -> None:
+    """Recomputing cached rows updates listeners without claiming a fresh read."""
+
+    freezer.move_to(datetime(2026, 7, 1, 16, tzinfo=UTC))
+    entry, coordinator, _client = _coordinator(hass)
+    await coordinator.async_refresh()
+    coordinator.async_set_update_error(RuntimeError("offline"))
+    previous = coordinator.data
+    listener = Mock()
+    remove_listener = coordinator.async_add_listener(listener)
+    freezer.tick(timedelta(minutes=1))
+
+    coordinator.async_rebuild_runtime_from_cached_rows()
+
+    assert coordinator.data.projected_at > previous.projected_at
+    listener.assert_called_once_with()
+    assert not coordinator.last_update_success
+    remove_listener()
+    await entry._async_process_on_unload(hass)
+
+
 async def test_summary_refresh_retries_when_local_day_rolls_over(
     hass: HomeAssistant,
     freezer: Any,
