@@ -43,6 +43,7 @@ from .config_model import (
     mapping_device_conflicts,
 )
 from .config_payload import (
+    SENSOR_IMPORT_FIELDS,
     connection_data_from_user_input,
     entry_runtime_config_data,
     options_from_user_input,
@@ -482,6 +483,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
     _sensor_id: int | None = None
     _displayed_mapping_fields: tuple[str, ...] = ()
     _unresolved_mappings: Mapping[str, tuple[str, str]] = {}
+    _automatic_imports: Mapping[str, bool] = {}
     _source_scope_form_signature: _SourceScopeSignature | None = None
     _pending_scope_selection: tuple[frozenset[int], frozenset[int]] | None = None
     _pending_scope_signature: _SourceScopeSignature | None = None
@@ -869,7 +871,16 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
         self._displayed_mapping_fields = tuple(
             field for field in (*fields, *extra_fields) if field in defaults
         )
-        return {**_FILTER_POLICY_DEFAULTS, **defaults} if thermostats else defaults
+        if thermostats:
+            return {**_FILTER_POLICY_DEFAULTS, **defaults}
+        self._automatic_imports = {
+            field: value
+            for field, value in _effective_imports(
+                self.config_entry, resource_id
+            ).items()
+            if field not in override
+        }
+        return {**defaults, **self._automatic_imports}
 
     def _unresolved_mapping_errors(self, values: Mapping[str, Any]) -> dict[str, str]:
         """Explain each field still holding a saved entity that no longer resolves."""
@@ -895,6 +906,10 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
         for field, error in self._unresolved_mapping_errors(submitted).items():
             # Follow the message shown, even if the ID was reused since.
             if error == "mapping_entity_removed":
+                del submitted[field]
+        # An untouched switch keeps following what Beestat supplies.
+        for field, value in self._automatic_imports.items():
+            if submitted.get(field) == value:
                 del submitted[field]
         try:
             updates = mapping_updates_with_entity_references(
@@ -1065,6 +1080,19 @@ def _thermostat_choices(entry: config_entries.ConfigEntry) -> _ResourceChoices:
         override_key=CONF_THERMOSTATS,
         fallback_label="Thermostat",
     )
+
+
+def _effective_imports(
+    entry: config_entries.ConfigEntry, sensor_id: int
+) -> dict[str, bool]:
+    """Return which measurements the running integration imports for a sensor."""
+
+    runtime = getattr(entry, "runtime_data", None)
+    data = runtime.coordinator.data if runtime is not None else None
+    for sensor in data.config.sensors if data is not None else ():
+        if sensor.sensor_id == sensor_id:
+            return {field: getattr(sensor, field) for field in SENSOR_IMPORT_FIELDS}
+    return {}
 
 
 def _sensor_choices(entry: config_entries.ConfigEntry) -> _ResourceChoices:

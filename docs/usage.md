@@ -16,7 +16,9 @@ open its options.
 - **Map a thermostat** selects its climate, temperature, occupancy, and motion
   entities and configures its filter policy.
 - **Map a room sensor** selects its local entities, optional owning-thermostat
-  override, and temperature, air-quality, CO2, and TVOC imports.
+  override, and temperature, air-quality, CO2, and TVOC imports. The import
+  switches show what is imported now; one you have never changed keeps
+  following what Beestat supplies.
 
 Map entities representing the same physical device. A device cannot supply two
 mappings of the same type; a thermostat probe from another integration needs a
