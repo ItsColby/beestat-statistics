@@ -43,6 +43,13 @@ from .entity_reference import (
 )
 from .url_validation import normalize_api_base
 
+SENSOR_IMPORT_FIELDS = (
+    CONF_INCLUDE_TEMPERATURE,
+    CONF_INCLUDE_AIR_QUALITY,
+    CONF_INCLUDE_CO2,
+    CONF_INCLUDE_VOC,
+)
+
 
 def thermostat_account_hashes(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """Return continuity anchors keyed by canonical thermostat ID."""
@@ -178,10 +185,7 @@ def update_sensor_override_options(
             CONF_THERMOSTAT_ID,
             *SENSOR_STABLE_ENTITY_FIELDS,
             *map(entity_reference_field, SENSOR_STABLE_ENTITY_FIELDS),
-            CONF_INCLUDE_TEMPERATURE,
-            CONF_INCLUDE_AIR_QUALITY,
-            CONF_INCLUDE_CO2,
-            CONF_INCLUDE_VOC,
+            *SENSOR_IMPORT_FIELDS,
         ),
     )
 

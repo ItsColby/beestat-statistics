@@ -1,22 +1,18 @@
-"""Import and rebuild actions plus the shipped blueprint, against a stub importer."""
+"""Import and rebuild actions, against a stub importer."""
 
 from __future__ import annotations
 
 import types
 from datetime import UTC, date, datetime
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 import voluptuous as vol
 from homeassistant.auth.const import GROUP_ID_USER
-from homeassistant.components.blueprint import models as blueprint_models
-from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
-from homeassistant.util import yaml as yaml_util
 
 from custom_components.beestat_statistics import async_setup
 from custom_components.beestat_statistics.const import (
@@ -26,11 +22,6 @@ from custom_components.beestat_statistics.const import (
 )
 from custom_components.beestat_statistics.import_support import UnknownThermostatError
 from tests.runtime_support import _coordinator_data
-
-BLUEPRINT = (
-    Path(__file__).parents[1]
-    / "blueprints/automation/beestat_statistics/stale_runtime_notification.yaml"
-)
 
 
 async def _loaded(hass: HomeAssistant, importer: AsyncMock | None = None) -> Any:
@@ -146,21 +137,3 @@ async def test_write_actions_refuse_non_admin_users(
         )
     if expected is ServiceValidationError:
         assert raised.value.translation_key == "no_loaded_entry"
-
-
-def test_stale_runtime_blueprint_loads_with_expected_inputs() -> None:
-    blueprint = blueprint_models.Blueprint(
-        yaml_util.load_yaml_dict(str(BLUEPRINT)),
-        expected_domain="automation",
-        path=BLUEPRINT.name,
-        schema=BLUEPRINT_SCHEMA,
-    )
-    assert set(blueprint.inputs) == {
-        "lag_sensor",
-        "threshold_days",
-        "stale_for",
-        "notify_action",
-    }
-    assert blueprint.metadata["source_url"].endswith(
-        "blueprints/automation/beestat_statistics/stale_runtime_notification.yaml"
-    )

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import types
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -62,7 +63,10 @@ from custom_components.beestat_statistics.const import (
     CONF_FILTER_POWER_ENTITY_ID,
     CONF_HOURLY_HISTORY,
     CONF_ID,
+    CONF_INCLUDE_AIR_QUALITY,
+    CONF_INCLUDE_CO2,
     CONF_INCLUDE_TEMPERATURE,
+    CONF_INCLUDE_VOC,
     CONF_MOTION_ENTITY_ID,
     CONF_OCCUPANCY_ENTITY_ID,
     CONF_POINT_LOOKBACK_DAYS,
@@ -2031,6 +2035,57 @@ async def test_options_flow_preserves_rejected_mapping_input(
     else:
         assert CONF_MOTION_ENTITY_ID not in saved
         assert entity_reference_field(CONF_MOTION_ENTITY_ID) not in saved
+
+
+async def test_options_flow_shows_effective_imports_and_saves_only_changes(
+    hass: HomeAssistant,
+) -> None:
+    """Unset switches show what is imported and stay unset unless changed."""
+
+    entry = _add_mock_entry(
+        hass, options={CONF_SENSORS: [{CONF_ID: 2002, CONF_INCLUDE_CO2: False}]}
+    )
+    entry.runtime_data = _runtime_data(
+        thermostats=[],
+        sensors=[
+            replace(
+                _configured_sensor(sensor_id=2002, name="Room A", slug="room_a"),
+                include_voc=True,
+            )
+        ],
+    )
+
+    async def save(changes: dict[str, bool]) -> tuple[dict[str, Any], dict[str, Any]]:
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "sensor_mapping"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_ID: "2002"}
+        )
+        shown = _suggested_values(result)
+        with patch.object(hass.config_entries, "async_schedule_reload"):
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {**shown, **changes}
+            )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        return shown, result["data"][CONF_SENSORS][0]
+
+    shown, saved = await save({})
+    assert shown == {
+        CONF_INCLUDE_TEMPERATURE: True,
+        CONF_INCLUDE_AIR_QUALITY: False,
+        CONF_INCLUDE_CO2: False,
+        CONF_INCLUDE_VOC: True,
+    }
+    assert saved == {CONF_ID: 2002, CONF_INCLUDE_CO2: False}
+
+    _, saved = await save({CONF_INCLUDE_TEMPERATURE: False, CONF_INCLUDE_CO2: True})
+    assert saved == {
+        CONF_ID: 2002,
+        CONF_INCLUDE_TEMPERATURE: False,
+        CONF_INCLUDE_CO2: True,
+    }
 
 
 @pytest.mark.parametrize("mapping_kind", ["thermostat", "sensor"])

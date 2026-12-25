@@ -35,14 +35,3 @@ compares the [watched paths](beestat-api-surface.json) at the pinned commit
 with upstream `master`. If they differ, the job prints a summary and patch
 and fails. Review the patch against the integration decisions, then set
 `commit` to the reviewed upstream SHA printed by the job to accept the change.
-
-## Prepare a release
-
-1. Set `version` in
-   [`manifest.json`](../custom_components/beestat_statistics/manifest.json) in a
-   "Prepare vX" change and merge it once the Validate workflow's Release gate
-   passes on `main`.
-2. If the supported Home Assistant Core moved, update `homeassistant` in
-   [`hacs.json`](../hacs.json) with the `ha-current` pins.
-3. Tag the merged commit `v` plus the manifest version and publish an immutable
-   [GitHub Release](https://github.com/ItsColby/beestat-statistics/releases) from that tag.
