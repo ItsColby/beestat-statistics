@@ -53,6 +53,7 @@ from custom_components.beestat_statistics.const import (
     CONF_API_BASE,
     CONF_CLIMATE_ENTITY_ID,
     CONF_CLIMATE_ENTITY_REF,
+    CONF_ENABLED,
     CONF_FILTER_BLOWER_POWER_W,
     CONF_FILTER_CHANGED_DATE,
     CONF_FILTER_LIFETIME_RUNTIME_HOURS,
@@ -1877,8 +1878,6 @@ async def test_options_flow_rejects_duplicate_explicit_device_claim(
     [
         ("mapping_source_unavailable", False),
         ("mapping_device_conflict", False),
-        # Only a device conflict resolves the saved mapping; the source error
-        # returns before any saved-mapping handling.
         ("mapping_device_conflict", True),
     ],
 )
@@ -1949,12 +1948,15 @@ async def test_options_flow_preserves_rejected_mapping_input(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_ID: str(item_id)}
     )
-    if saved_mapping_missing:
-        assert CONF_MOTION_ENTITY_ID not in _suggested_values(result)
-    else:
-        assert _suggested_values(result)[CONF_MOTION_ENTITY_ID] == (
-            sources["motion_a"].entity_id
-        )
+    assert _suggested_values(result)[CONF_MOTION_ENTITY_ID] == (
+        sources["motion_a"].entity_id
+    )
+    unresolved_errors = (
+        {CONF_MOTION_ENTITY_ID: "mapping_entity_removed"}
+        if saved_mapping_missing
+        else {}
+    )
+    assert result["errors"] == unresolved_errors
     assert _suggested_values(result)[setting] == (7 if thermostat else True)
     attempted = {
         CONF_TEMPERATURE_ENTITY_ID: (
@@ -1964,6 +1966,11 @@ async def test_options_flow_preserves_rejected_mapping_input(
         ),
         CONF_OCCUPANCY_ENTITY_ID: sources["occupancy_a"].entity_id,
         setting: 0 if thermostat else False,
+        **(
+            {CONF_MOTION_ENTITY_ID: sources["motion_a"].entity_id}
+            if saved_mapping_missing
+            else {}
+        ),
     }
     with patch.object(hass.config_entries, "async_schedule_reload") as reload:
         result = await hass.config_entries.options.async_configure(
@@ -1972,13 +1979,24 @@ async def test_options_flow_preserves_rejected_mapping_input(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == f"{mapping_kind}_mapping_detail"
-    assert result["errors"] == {"base": error}
+    assert result["errors"] == {"base": error, **unresolved_errors}
     assert _suggested_values(result) == attempted
     assert entry.options == saved_options
     reload.assert_not_called()
 
     corrected = dict(_suggested_values(result))
     corrected[CONF_TEMPERATURE_ENTITY_ID] = sources["temperature_a"].entity_id
+    if saved_mapping_missing:
+        # Reusing the ID while the form is open must not repin the kept mapping.
+        reused = er.async_get(hass).async_get_or_create(
+            "binary_sensor",
+            "homekit_controller",
+            "motion_replacement",
+            config_entry=source_entry,
+            device_id=devices["a"].id,
+            suggested_object_id="motion_a",
+        )
+        assert reused.entity_id == sources["motion_a"].entity_id
     with patch.object(hass.config_entries, "async_schedule_reload") as reload:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], corrected
@@ -2013,6 +2031,78 @@ async def test_options_flow_preserves_rejected_mapping_input(
     else:
         assert CONF_MOTION_ENTITY_ID not in saved
         assert entity_reference_field(CONF_MOTION_ENTITY_ID) not in saved
+
+
+@pytest.mark.parametrize("mapping_kind", ["thermostat", "sensor"])
+@pytest.mark.parametrize("id_reused", [False, True])
+async def test_options_flow_clears_or_replaces_removed_mapping_entity(
+    hass: HomeAssistant, mapping_kind: str, id_reused: bool
+) -> None:
+    """A removed entity is shown, then cleared or repinned to its ID's new owner."""
+
+    source_entry = MockConfigEntry(domain="homekit_controller")
+    source_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+
+    def add_source(unique_id: str) -> er.RegistryEntry:
+        return registry.async_get_or_create(
+            "sensor",
+            "homekit_controller",
+            unique_id,
+            config_entry=source_entry,
+            suggested_object_id="room_temperature",
+        )
+
+    removed = add_source("removed")
+    thermostat = mapping_kind == "thermostat"
+    section = CONF_THERMOSTATS if thermostat else CONF_SENSORS
+    item_id = 1001 if thermostat else 2002
+    entry = _add_mock_entry(
+        hass,
+        options={
+            section: [
+                {
+                    CONF_ID: item_id,
+                    # A source excluded from the integration stays editable.
+                    CONF_ENABLED: False,
+                    CONF_TEMPERATURE_ENTITY_ID: removed.entity_id,
+                    CONF_TEMPERATURE_ENTITY_REF: _stable_reference(removed),
+                }
+            ]
+        },
+    )
+    entry.runtime_data = _runtime_data(thermostats=[], sensors=[])
+    registry.async_remove(removed.entity_id)
+    replacement = add_source("replacement") if id_reused else None
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": f"{mapping_kind}_mapping"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_ID: str(item_id)}
+    )
+    suggested = _suggested_values(result)
+    assert suggested[CONF_TEMPERATURE_ENTITY_ID] == removed.entity_id
+    assert result["errors"] == {
+        CONF_TEMPERATURE_ENTITY_ID: (
+            "mapping_entity_id_reused" if id_reused else "mapping_entity_removed"
+        )
+    }
+
+    if not id_reused:
+        del suggested[CONF_TEMPERATURE_ENTITY_ID]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], suggested
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    saved = result["data"][section][0]
+    if replacement is not None:
+        assert replacement.entity_id == removed.entity_id
+        _assert_stable_mapping(saved, CONF_TEMPERATURE_ENTITY_ID, replacement)
+    else:
+        assert CONF_TEMPERATURE_ENTITY_ID not in saved
+        assert CONF_TEMPERATURE_ENTITY_REF not in saved
 
 
 async def test_options_flow_resolves_renamed_thermostat_mapping_default(

@@ -481,6 +481,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
     _thermostat_id: int | None = None
     _sensor_id: int | None = None
     _displayed_mapping_fields: tuple[str, ...] = ()
+    _unresolved_mappings: Mapping[str, tuple[str, str]] = {}
     _source_scope_form_signature: _SourceScopeSignature | None = None
     _pending_scope_selection: tuple[frozenset[int], frozenset[int]] | None = None
     _pending_scope_signature: _SourceScopeSignature | None = None
@@ -752,7 +753,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 suggestions,
             ),
-            errors=errors,
+            errors={**self._unresolved_mapping_errors(suggestions), **errors},
         )
 
     async def async_step_sensor_mapping(
@@ -828,7 +829,7 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 suggestions,
             ),
-            errors=errors,
+            errors={**self._unresolved_mapping_errors(suggestions), **errors},
         )
 
     def _mapping_defaults(
@@ -847,11 +848,37 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
         )
         rows = self.config_entry.options.get(key)
         override = effective_override_map(rows).get(resource_id, {})
-        defaults = resolve_mapping_fields(er.async_get(self.hass), override, fields)
+        registry = er.async_get(self.hass)
+        defaults = resolve_mapping_fields(registry, override, fields)
+        self._unresolved_mappings = {
+            field: (
+                str(override[field]),
+                "mapping_entity_removed"
+                if registry.async_get(str(override[field])) is None
+                else "mapping_entity_id_reused",
+            )
+            for field in fields
+            if override.get(field) and field not in defaults
+        }
+        defaults.update(
+            {
+                field: entity_id
+                for field, (entity_id, _) in self._unresolved_mappings.items()
+            }
+        )
         self._displayed_mapping_fields = tuple(
             field for field in (*fields, *extra_fields) if field in defaults
         )
         return {**_FILTER_POLICY_DEFAULTS, **defaults} if thermostats else defaults
+
+    def _unresolved_mapping_errors(self, values: Mapping[str, Any]) -> dict[str, str]:
+        """Explain each field still holding a saved entity that no longer resolves."""
+
+        return {
+            field: error
+            for field, (entity_id, error) in self._unresolved_mappings.items()
+            if values.get(field) == entity_id
+        }
 
     def _mapping_submission(
         self, resource_id: int, user_input: dict[str, Any], *, thermostats: bool
@@ -863,12 +890,15 @@ class BeestatStatisticsOptionsFlow(config_entries.OptionsFlowWithReload):
             if thermostats
             else (SENSOR_STABLE_ENTITY_FIELDS, update_sensor_override_options)
         )
+        entity_registry = er.async_get(self.hass)
+        submitted = {**dict.fromkeys(self._displayed_mapping_fields), **user_input}
+        for field, error in self._unresolved_mapping_errors(submitted).items():
+            # Follow the message shown, even if the ID was reused since.
+            if error == "mapping_entity_removed":
+                del submitted[field]
         try:
-            entity_registry = er.async_get(self.hass)
             updates = mapping_updates_with_entity_references(
-                entity_registry,
-                {**dict.fromkeys(self._displayed_mapping_fields), **user_input},
-                fields,
+                entity_registry, submitted, fields
             )
         except ValueError:
             return "mapping_source_unavailable"
