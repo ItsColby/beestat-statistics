@@ -328,7 +328,9 @@ observation. The response contains private raw history; review it before sharing
 - **Missing or conflicting mappings:** inspect the Repair and effective
   configuration, select registered entities for the correct physical device,
   and reload when instructed. Run Refresh runtime if options have no discovered
-  sources. Temporarily missing saved references are retained for recovery.
+  sources. The mapping form marks a saved registry reference whose entity was
+  removed from Home Assistant; clear or replace it, or leave it unchanged to
+  retain the reference for recovery. Excluding a source keeps its mappings, which stay editable.
 - **Old data:** compare source horizons with sync times. Runtime summary stale
   means more than one local day behind; cloud stale uses the larger of 120
   minutes or the configured interval plus 60 minutes. Repeated sync success

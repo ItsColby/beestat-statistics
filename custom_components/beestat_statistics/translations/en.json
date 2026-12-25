@@ -310,7 +310,7 @@
     },
     "missing_override_entities": {
       "title": "Beestat override entities are missing",
-      "description": "These saved entity mappings cannot be resolved: {entities}. Restore the entities or select their replacements in the integration's mapping options."
+      "description": "These saved entity mappings cannot be resolved: {entities}. Restore the entities, or replace or clear them in the integration's mapping options."
     },
     "insecure_api_base": {
       "title": "Beestat API URL is invalid or insecure",
@@ -576,6 +576,8 @@
     "error": {
       "mapping_device_conflict": "Choose entities for one physical device and avoid reusing it for sources of the same type. A thermostat probe from another integration needs matching hardware identity.",
       "power_statistics_unavailable": "The furnace power sensor has no long-term statistics. Choose a power sensor with a state class so Home Assistant records its statistics.",
+      "mapping_entity_removed": "This saved entity was removed from Home Assistant. Clear the field to remove the mapping, choose a replacement, or leave it to keep the mapping.",
+      "mapping_entity_id_reused": "This saved entity was removed from Home Assistant, and another entity now uses its ID. Saving maps that entity instead; clear the field to remove the mapping.",
       "mapping_source_unavailable": "A selected entity has no usable registry identity. Select an entity currently registered in Home Assistant.",
       "no_discovered_items": "No Beestat sources are available for this selection. Check the integration status and refresh runtime data."
     },
