@@ -17,7 +17,9 @@ _FINGERPRINT_COMPONENT_MAX = 48
 _DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 _RESPONSE_CHUNK_BYTES = 64 * 1024
 _RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429})
-_SAFE_PROVIDER_ERROR_CODES = frozenset({1000, 1003, 1005, 1505})
+# Beestat answers a rejected API key with HTTP 200 and one of these codes.
+_AUTH_PROVIDER_ERROR_CODES = frozenset({1000, 1003})
+_SAFE_PROVIDER_ERROR_CODES = frozenset({1005, 1505})
 
 
 class BeestatApiError(RuntimeError):
@@ -124,30 +126,6 @@ def _fingerprint_component(value: str) -> str:
     return sanitized[:_FINGERPRINT_COMPONENT_MAX]
 
 
-def _is_auth_error(value: Any) -> bool:
-    text = _error_text(value).lower()
-    return any(
-        marker in text
-        for marker in (
-            "api key",
-            "api_key",
-            "auth",
-            "credential",
-            "forbidden",
-            "permission",
-            "token",
-        )
-    )
-
-
-def _error_text(value: Any) -> str:
-    if isinstance(value, dict):
-        return " ".join(_error_text(item) for item in value.values())
-    if isinstance(value, list | tuple | set):
-        return " ".join(_error_text(item) for item in value)
-    return str(value)
-
-
 def redaction_replacements(
     *,
     api_key: str,
@@ -212,19 +190,13 @@ def _unwrap_response(
     if not isinstance(payload, dict):
         return payload
     if payload.get("error"):
-        detail = payload["error"]
-        if detail is True:
-            detail = payload.get("message") or payload.get("errors") or payload
-        if _is_auth_error(detail):
-            raise BeestatAuthError(f"{resource}.{method} authentication failed")
         raise BeestatApiError(f"{resource}.{method} returned an error")
     success = payload.get("success")
     if success is False or success == 0:
-        detail = payload.get("message") or payload.get("errors") or payload.get("error")
-        if _is_auth_error(detail):
-            raise BeestatAuthError(f"{resource}.{method} authentication failed")
         data = payload.get("data")
         error_code = data.get("error_code") if isinstance(data, dict) else None
+        if type(error_code) is int and error_code in _AUTH_PROVIDER_ERROR_CODES:
+            raise BeestatAuthError(f"{resource}.{method} authentication failed")
         code_detail = (
             f"; provider_error_code={error_code}"
             if type(error_code) is int and error_code in _SAFE_PROVIDER_ERROR_CODES

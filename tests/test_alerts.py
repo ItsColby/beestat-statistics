@@ -58,8 +58,14 @@ class AlertClassificationTest(unittest.TestCase):
                         expected,
                     )
 
-    def test_neighbouring_sensor_reading_codes_stay_unknown(self) -> None:
-        for code in (1026, 1030, 1031, 1032, 1033):
+    def test_utility_event_and_network_codes_are_informational(self) -> None:
+        for code in (6000, 6005, 6102, 6201, 6300, 7000, 7002):
+            with self.subTest(code=code):
+                alert = {"code": code, "text": "Heating or cooling service event"}
+                self.assertEqual(alerts.classify_active_alerts((alert,)), "info")
+
+    def test_neighbouring_problem_codes_stay_unknown(self) -> None:
+        for code in (1026, 1030, 1031, 1032, 1033, 6301):
             with self.subTest(code=code):
                 self.assertEqual(
                     alerts.classify_active_alerts(({"code": code},)), "unknown"
