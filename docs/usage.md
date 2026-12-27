@@ -152,16 +152,17 @@ when rooms are missing. Its attributes identify the profile and coverage used.
 
 Detail telemetry is disabled by default for new entities: current comfort
 profile, next scheduled time, reported sensor use and in-use count, room
-temperature spread, active alert count, and cloud data end and lag. Duplicate
-health details are also disabled by default: Active alert (count and category
-carry the same signal), Metadata sync last success (always equal to Runtime
-sync last success), and Skipped windows (also in Import partial and Status
-attributes). Enable any of them from the entity's settings; they then behave as
-described above. Equipment alert and the other health problem sensors, Runtime
-sync last success, Last import success, active alert category, scheduled comfort
-profile, and runtime summary latest date and lag days remain enabled.
-Existing entities keep their current enabled or disabled setting when the
-integration is updated.
+temperature spread, active alert count, cloud data end and lag, and the import
+counters Runtime summary row count, Imported series, Imported rows, and Source
+rows. Duplicate health details are also disabled by default: Active alert
+(count and category carry the same signal), Metadata sync last success (always
+equal to Runtime sync last success), and Skipped windows (also in Import
+partial and Status attributes). Enable any of them from the entity's settings;
+they then behave as described above. Equipment alert and the other health
+problem sensors, Runtime sync last success, Last import success, active alert
+category, scheduled comfort profile, and runtime summary latest date and lag
+days remain enabled. Existing entities keep their current enabled or disabled
+setting when the integration is updated.
 
 Selected cached Ecobee settings are also exposed as diagnostic entities,
 including differentials, compressor protection, dissipation times, hold behavior,
