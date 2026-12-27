@@ -23,15 +23,11 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
         self.api = api
 
     def test_auth_errors_start_reauth_path(self) -> None:
-        for payload in (
-            {"success": False, "error": True, "message": "Invalid API key"},
-            {
-                "error": {
-                    "code": "forbidden",
-                    "detail": "API key does not have permission",
-                }
-            },
-        ):
+        for code in (1000, 1003):
+            payload = {
+                "success": False,
+                "data": {"error_code": code, "error_message": "Rejected."},
+            }
             with (
                 self.subTest(payload=payload),
                 self.assertRaises(self.api.BeestatAuthError),
@@ -153,8 +149,6 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
         secret = "remote-response-secret"
         invalid = (9999, True, False, 1000.0, "1000", secret, None, [], {"code": 1000})
         nested_codes = (
-            (False, 1000, 1000),
-            (0, 1003, 1003),
             (False, 1005, 1005),
             (0, 1505, 1505),
             *((False, code, None) for code in invalid),
@@ -236,7 +230,7 @@ class ApiResponseTest(unittest.IsolatedAsyncioTestCase):
         for failure, success, retries in (
             (False, True, 2),
             (
-                {"success": False, "data": {"error_code": 1003}},
+                {"success": False, "data": {"error_code": 1005}},
                 {"success": True, "data": None},
                 4,
             ),

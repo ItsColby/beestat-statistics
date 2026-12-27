@@ -15,7 +15,15 @@ _MAINTENANCE_ALERT_CODES = frozenset(
 # 1027 "Remote sensor detected" and 1029 "Remote sensor re-established" report
 # a new or recovered sensor rather than a problem.
 _SENSOR_ALERT_CODES = frozenset({"1028"})
-_INFO_ALERT_CODES = frozenset({"1027", "1029"})
+# Same table: the 6000s here are demand-response, cost and network-join messages,
+# the 7000s registration and web messages.
+_INFO_ALERT_CODES = frozenset(
+    {
+        *("1027", "1029"),
+        *("6000", "6001", "6002", "6003", "6004", "6005", "6100", "6101", "6102"),
+        *("6200", "6201", "6300", "7000", "7001", "7002"),
+    }
+)
 # Highest first: an equipment or unrecognized alert is never hidden by a
 # remote-sensor, maintenance or informational one.
 _CATEGORY_PRIORITY = ("equipment", "unknown", "sensor", "maintenance", "info")

@@ -138,7 +138,7 @@ thermostat keep their daily imports.
 | Scheduled comfort profile / next scheduled time | Schedule projected from cached program data in the thermostat's timezone when supplied, with Home Assistant's timezone as fallback. |
 | Beestat-reported sensor in use / in-use sensor count | Cloud-reported participation; not a fresh local occupancy reading. |
 | Configured profile room temperature spread | Spread of mapped local temperatures for configured profile membership, updated as local readings change. Inspect coverage attributes before use. |
-| Active alert / count / category | Upstream alerts. The category is the highest-ranked of `equipment`, `unknown` (an unrecognized alert), `sensor` (a remote sensor not communicating), `maintenance` and `info` (a remote sensor detected or re-established), or `none`. |
+| Active alert / count / category | Upstream alerts. The category is the highest-ranked of `equipment`, `unknown` (an unrecognized alert), `sensor` (a remote sensor not communicating), `maintenance` and `info` (a remote sensor detected or re-established, or a utility, cost, network or registration message), or `none`. |
 | Equipment alert | On for an `equipment` or `unknown` category; a remote-sensor, maintenance or informational alert alone leaves it off. |
 | Runtime summary latest date / lag / stale | Age of daily summary coverage. |
 | Cloud data end / lag / stale | Age of the source's data horizon, independent of a successful request. |
