@@ -15,8 +15,8 @@ pre-commit run --all-files
 ```
 
 The Home Assistant suite needs Linux and Python 3.14. In a virtual environment,
-run `python -m pip install --group ha-current`, `python -m mypy`, and
-`python -m pytest tests`. Maintain the Core, harness and mypy pins together.
+run `python -m pip install --group ha-current`, `python -m pip check`,
+`python -m mypy`, and `python -m pytest tests`. Maintain the Core, harness and mypy pins together.
 
 [Upcoming Core](../.github/workflows/upcoming-core.yaml) is advisory.
 
