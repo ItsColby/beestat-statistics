@@ -1,6 +1,8 @@
 target-version = "py314"
 
 [lint]
+# Typography used on purpose in user-facing text: apostrophe, link arrow and en dash.
+allowed-confusables = ["’", "›", "–"]
 ignore = ["S101"]
 extend-select = [
   "A001",
